@@ -59,6 +59,11 @@ jobs:
       - name: Ensure a modern bash for release-notes.sh
         run: brew install bash
 
+      # package-release.sh generates the archive's third-party notices.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+
       - name: Build, package, and publish the macOS release + sync the tap formula
         env:
           GH_TOKEN: ${{ github.token }}
@@ -97,6 +102,11 @@ jobs:
       # binary in an arm64 alpine to confirm the Android companion embedded) can
       # execute an arm64 container on this amd64 runner.
       - uses: docker/setup-qemu-action@v3
+
+      # package-release.sh generates the archive's third-party notices.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
 
       - name: Build + upload the Linux musl artifacts (x86_64 + aarch64)
         env:

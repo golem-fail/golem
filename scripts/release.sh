@@ -10,9 +10,12 @@ set -euo pipefail
 # npm wrapper, the setup-golem Action) keys off these exact names, so treat them
 # as a stable contract:
 #
-#   golem-<version>-<target-triple>.tar.gz        (gzipped tar; contains only the
-#                                                   `golem` binary — companions
-#                                                   are baked inside it)
+#   golem-<version>-<target-triple>.tar.gz        (gzipped tar; the `golem`
+#                                                   binary at the root —
+#                                                   companions are baked inside
+#                                                   it — plus licence files and
+#                                                   third-party notices; layout
+#                                                   in package-release.sh)
 #   golem-<version>-<target-triple>.tar.gz.sha256 (shasum -a 256 format; the
 #                                                   payload line names the bare
 #                                                   tarball so `shasum -c` works
@@ -58,6 +61,9 @@ while [ $# -gt 0 ]; do
         *) echo "error: unknown argument: $1" >&2; exit 2 ;;
     esac
 done
+
+# Fail before the build, not after it, if packaging can't run.
+"$ROOT/scripts/package-release.sh" --check
 
 # ── Version + target ────────────────────────────────────────────────────────
 VERSION="$(grep -m1 '^version = "[0-9]*\.[0-9]*\.[0-9]*"' "$ROOT/Cargo.toml" \
@@ -154,18 +160,8 @@ BIN="$ROOT/target/release/golem"
 [ -x "$BIN" ] || { echo "error: built binary not found at $BIN" >&2; exit 1; }
 
 DIST="$ROOT/dist"
-mkdir -p "$DIST"
 TARBALL="golem-$VERSION-$TARGET.tar.gz"
-tar czf "$DIST/$TARBALL" -C "$ROOT/target/release" golem
-
-sha256_of() {
-    if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1"
-    else sha256sum "$1"; fi
-}
-( cd "$DIST" && sha256_of "$TARBALL" > "$TARBALL.sha256" )
-
-echo "✓ packaged $DIST/$TARBALL"
-echo "  $(cat "$DIST/$TARBALL.sha256")"
+"$ROOT/scripts/package-release.sh" "$BIN" "$DIST" "$TARBALL"
 
 # ── Homebrew formula sync ──────────────────────────────────────────────────────
 # Keep the tap in lock-step with the release: print the version/url/sha256 that
