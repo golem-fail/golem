@@ -102,6 +102,12 @@ async function main() {
   if (!fs.existsSync(extracted)) fail(`archive did not contain a 'golem' binary`);
   fs.copyFileSync(extracted, BIN);
   fs.chmodSync(BIN, 0o755);
+  // Optional: a GOLEM_BASE_URL mirror may serve an archive packaged before
+  // the notices shipped, and the binary alone still works.
+  const notices = path.join(tmp, 'THIRD-PARTY-NOTICES.md');
+  if (fs.existsSync(notices)) {
+    fs.copyFileSync(notices, path.join(VENDOR, 'THIRD-PARTY-NOTICES.md'));
+  }
   fs.rmSync(tmp, { recursive: true, force: true });
 
   console.error(`@golem-fail/golem: installed golem ${VERSION} → ${BIN}`);

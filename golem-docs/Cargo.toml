@@ -2,6 +2,7 @@
 name = "golem-docs"
 version.workspace = true
 license.workspace = true
+publish.workspace = true
 edition = "2021"
 description = "Builds the user docs pages from the parts in docs/src."
 
