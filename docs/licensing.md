@@ -43,7 +43,7 @@ Some material exists to be copied into your own projects, so it is licensed unde
 
 ## Third-party components
 
-golem depends on third-party components, such as Rust crates and Android and Gradle libraries. Each keeps its own licence.
+golem depends on third-party components, such as Rust crates and Android libraries. Each keeps its own licence. Every release archive includes golem's licence files and a `THIRD-PARTY-NOTICES.md` listing the components compiled into the binary, with their licence texts; the npm package installs it next to the binary.
 
 ## Contributing
 

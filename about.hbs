@@ -1,0 +1,28 @@
+# Third-party notices
+
+golem's binaries include the third-party components listed here. Each is used
+under the licence shown, and its notices and licence text are reproduced below.
+golem's own licences are described in LICENSE.
+
+This list covers every release target, so a given binary may not include all
+of these components.
+
+## Rust crates
+
+Source for each crate is available from crates.io or from the repository linked
+next to it.
+
+{{#each licenses}}
+### {{{name}}}
+
+Used by:
+
+{{#each used_by}}
+- {{{crate.name}}} {{{crate.version}}}: {{#if crate.repository}}{{{crate.repository}}}{{else}}https://crates.io/crates/{{{crate.name}}}{{/if}}
+{{/each}}
+
+~~~~text
+{{{text}}}
+~~~~
+
+{{/each}}

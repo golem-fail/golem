@@ -36,6 +36,7 @@ jobs:
       ios: ${{ steps.filter.outputs.ios }}
       android: ${{ steps.filter.outputs.android }}
       release: ${{ steps.filter.outputs.release }}
+      licenses: ${{ steps.filter.outputs.licenses }}
     steps:
       - id: filter
         uses: dorny/paths-filter@v3
@@ -83,8 +84,22 @@ jobs:
             # A release bump PR: every one changes the npm package's version.
             # Not ci.yml: the Linux build costs ~12 minutes, and a lane edit
             # here can wait for the next bump PR to prove itself.
+            # The release scripts only run in that job too, so a change to
+            # them proves itself on its own PR, not on the next tag.
             release:
               - 'npm/package.json'
+              - 'scripts/build-linux.sh'
+              - 'scripts/package-release.sh'
+            # What decides the third-party notices a release ships.
+            licenses:
+              - 'Cargo.lock'
+              - '**/Cargo.toml'
+              - 'about.toml'
+              - 'about.hbs'
+              - 'companions/android/app/build.gradle'
+              - 'companions/android/THIRD-PARTY-NOTICES.md'
+              - 'scripts/check-third-party-notices.sh'
+              - '.github/workflows/ci.yml'
 
   fmt:
     needs: classify
@@ -225,6 +240,21 @@ jobs:
             ./gradlew connectedDebugAndroidTest
             -Pandroid.testInstrumentationRunnerArguments.class=fail.golem.companion.CompanionSmokeTest
 
+  licenses:
+    needs: classify
+    if: ${{ needs.classify.outputs.licenses == 'true' }}
+    # A dependency under a licence about.toml doesn't accept would otherwise
+    # surface only when a release packages its notices, after the tag.
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup show
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+      - run: scripts/check-third-party-notices.sh
+
   linux-release-build:
     needs: classify
     if: ${{ needs.classify.outputs.release == 'true' }}
@@ -238,6 +268,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
       - run: scripts/build-linux.sh
 
   gate:
@@ -247,7 +280,7 @@ jobs:
     # a skipped job never reports, so the PR could never merge. This collates
     # instead: pass unless a dependency actually failed or was cancelled (skipped
     # is fine).
-    needs: [classify, fmt, clippy, test, doctest, ios-tests, android-tests, linux-release-build]
+    needs: [classify, fmt, clippy, test, doctest, ios-tests, android-tests, licenses, linux-release-build]
     if: ${{ always() }}
     runs-on: ubuntu-slim
     timeout-minutes: 5

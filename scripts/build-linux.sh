@@ -26,6 +26,7 @@ DIST="$ROOT/dist"
 mkdir -p "$DIST"
 
 command -v docker >/dev/null 2>&1 || { echo "error: docker not found" >&2; exit 1; }
+"$ROOT/scripts/package-release.sh" --check
 
 echo "→ building $IMAGE (linux/amd64)…"
 docker build --platform linux/amd64 -f docker/linux-build.Dockerfile \
@@ -57,10 +58,4 @@ if ! printf '%s\n' "$doctor_out" | grep -qE "Android companion.*embedded"; then
 fi
 
 echo "→ packaging…"
-tar czf "$DIST/$TARBALL" -C "$tmp" golem
-( cd "$DIST" \
-  && { if command -v shasum >/dev/null 2>&1; then shasum -a 256 "$TARBALL"; else sha256sum "$TARBALL"; fi; } \
-       > "$TARBALL.sha256" )
-
-echo "✓ packaged $DIST/$TARBALL"
-echo "  $(cat "$DIST/$TARBALL.sha256")"
+"$ROOT/scripts/package-release.sh" "$tmp/golem" "$DIST" "$TARBALL"
