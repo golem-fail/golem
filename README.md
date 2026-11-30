@@ -7,7 +7,7 @@
 [![npm](https://img.shields.io/npm/v/%40golem-fail%2Fgolem?logo=npm)](https://www.npmjs.com/package/@golem-fail/golem)
 [![npm downloads](https://img.shields.io/npm/dw/%40golem-fail%2Fgolem?logo=npm)](https://www.npmjs.com/package/@golem-fail/golem)
 [![installs](https://img.shields.io/github/downloads/golem-fail/golem/total?logo=github&label=installs)](https://github.com/golem-fail/golem/releases)
-[![license](https://img.shields.io/badge/license-FSL--1.1--Apache--2.0-blue)](LICENSE)
+[![license](https://img.shields.io/badge/license-AGPL--3.0--only%20OR%20FSL--1.1--ALv2-blue)](LICENSE)
 
 ```toml
 [[block]]
@@ -128,7 +128,7 @@ golem tree
 | [Error Codes](docs/error-codes.md) | The `EF408`-style code system and full registry. |
 | [Unsupported](docs/unsupported.md) | Known limitations. |
 
-**Contributing & internals:** [Architecture](docs/architecture.md) · [Companions](docs/companions.md) · [Contributing](docs/contributing.md) · [Versioning](docs/versioning.md)
+**Contributing & internals:** [Architecture](docs/architecture.md) · [Companions](docs/companions.md) · [Contributing](docs/contributing.md) · [Licensing](docs/licensing.md) · [Versioning](docs/versioning.md)
 
 ## Contributing
 
@@ -136,10 +136,22 @@ Building from source (`cargo install --path golem-cli`) is the **contributor** p
 
 See [Contributing](docs/contributing.md) for the build, test, and e2e workflow. In short: `cargo t` for unit tests (nextest), `cargo clippy --workspace --all-targets` to lint, and run an e2e flow live on a sim/emulator per the change matrix.
 
-Contributions are accepted under a [Developer Certificate of Origin](docs/contributing.md#developer-certificate-of-origin) — sign off your commits with `git commit -s`.
+Contributions are licensed under both of golem's licences and accepted under a [Developer Certificate of Origin](docs/contributing.md#developer-certificate-of-origin) — sign off your commits with `git commit -s`.
 
-## License
+## Licensing
 
-[FSL-1.1](LICENSE) — **source-available**: use, modify, and share golem freely for anything except building a competing product, and each release turns into open-source **Apache-2.0 two years** after it ships.
+golem is free to use, including commercially and inside your company.
 
-<sub>Full terms in [LICENSE](LICENSE); "source-available", not open source.</sub>
+| What | Licence |
+|---|---|
+| golem itself (CLI, core, MCP server) | Your choice of [AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt) **or** [FSL-1.1-ALv2](LICENSES/FSL-1.1-ALv2.txt). Each version also becomes Apache-2.0 two years after release. |
+| Device companions (`companions/`) | [Apache-2.0](companions/LICENSE) |
+| Templates, generated install scripts and project files, doc examples, e2e flows | [MIT-0](docs/licenses/MIT-0.txt): copy freely, no notice needed |
+| Your tests, config, apps, CI pipelines, integrations and test results | Yours. golem's licences don't apply to them, as long as they don't copy golem's own code. |
+
+**Which licence should I pick?**
+
+- **Using golem to test your apps**, modified or not: either works.
+- **Building a commercial product or service that competes with golem**: use the AGPL. You must share golem's source, including your changes, when you distribute it or let people use a modified version over a network. Or use a version once it has turned Apache-2.0.
+
+Details, including how this applies to earlier versions: [Licensing](docs/licensing.md).

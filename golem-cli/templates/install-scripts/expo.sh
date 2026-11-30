@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT-0
 # golem install script — Expo / React Native (local build + EAS cloud)
 #
 # Invoked by golem before each flow to build and install an Expo app onto a
