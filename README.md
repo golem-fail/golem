@@ -7,7 +7,7 @@
 [![npm](https://img.shields.io/npm/v/%40golem-fail%2Fgolem?logo=npm)](https://www.npmjs.com/package/@golem-fail/golem)
 [![npm downloads](https://img.shields.io/npm/dw/%40golem-fail%2Fgolem?logo=npm)](https://www.npmjs.com/package/@golem-fail/golem)
 [![installs](https://img.shields.io/github/downloads/golem-fail/golem/total?logo=github&label=installs)](https://github.com/golem-fail/golem/releases)
-[![license](https://img.shields.io/badge/license-FSL--1.1--Apache--2.0-blue)](LICENSE)
+[![license](https://img.shields.io/badge/license-AGPL--3.0--only%20OR%20FSL--1.1--ALv2-blue)](LICENSE)
 
 ```toml
 [[block]]
@@ -136,10 +136,26 @@ Building from source (`cargo install --path golem-cli`) is the **contributor** p
 
 See [Contributing](docs/contributing.md) for the build, test, and e2e workflow. In short: `cargo t` for unit tests (nextest), `cargo clippy --workspace --all-targets` to lint, and run an e2e flow live on a sim/emulator per the change matrix.
 
-Contributions are accepted under a [Developer Certificate of Origin](docs/contributing.md#developer-certificate-of-origin) — sign off your commits with `git commit -s`.
+Contributions are licensed under both of golem's licences and accepted under a [Developer Certificate of Origin](docs/contributing.md#developer-certificate-of-origin) — sign off your commits with `git commit -s`.
 
-## License
+## Licensing
 
-[FSL-1.1](LICENSE) — **source-available**: use, modify, and share golem freely for anything except building a competing product, and each release turns into open-source **Apache-2.0 two years** after it ships.
+golem is dual-licensed: you choose either [AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt) or [FSL-1.1-ALv2](LICENSES/FSL-1.1-ALv2.txt) (SPDX `AGPL-3.0-only OR FSL-1.1-ALv2`), and you only need to follow the one you choose. Commercial and internal use is welcome under either.
 
-<sub>Full terms in [LICENSE](LICENSE); "source-available", not open source.</sub>
+- **AGPL-3.0-only** is an OSI-approved open-source licence and allows any use, including in a competing commercial product or service. If you distribute golem, modified or not, you must pass its source on under the AGPL. If you modify golem and let people use your modified version over a network, you must offer them its source too. Running unmodified golem in-house carries neither obligation.
+- **FSL-1.1-ALv2** allows any use, including private modification, except a *Competing Use*: broadly, offering golem, or something built from it, in a commercial product or service that substitutes for golem or offers substantially similar functionality (the licence text has the exact definition). It has no source-sharing obligation.
+- **Apache-2.0 after two years.** Under the FSL, each version also becomes available under Apache-2.0 two years after it was first published, with no Competing Use restriction and no copyleft obligations.
+
+The choice covers every earlier version, commit and release too, and keeps their original Apache-2.0 dates; see [LICENSE](LICENSE). Third-party components keep their own licences.
+
+**What golem's licences don't reach.** Using golem does not, by itself, apply either licence's obligations to:
+
+- your TOML test definitions and configuration files;
+- the apps and source code you test;
+- your CI/CD pipelines and automation scripts;
+- integrations you build independently on golem's CLI, MCP server or other public interfaces;
+- test reports, screenshots, logs and other results golem produces.
+
+These can stay proprietary and be used commercially under their own licences, provided they don't incorporate golem's code or otherwise form a work derived from golem. This describes the scope of the two standard licences; it is not an exception to or change of either.
+
+**Templates and examples are [MIT-0](docs/licenses/MIT-0.txt).** The install scripts and project files golem generates for you, and the code examples in these docs, in golem's help and MCP output and in the e2e flows, are there to be copied into your projects. They are licensed separately under MIT No Attribution, so you can keep, change and ship them under any terms without a notice. See [LICENSE](LICENSE) for the exact list.
