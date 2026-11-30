@@ -128,7 +128,7 @@ golem tree
 | [Error Codes](docs/error-codes.md) | The `EF408`-style code system and full registry. |
 | [Unsupported](docs/unsupported.md) | Known limitations. |
 
-**Contributing & internals:** [Architecture](docs/architecture.md) · [Companions](docs/companions.md) · [Contributing](docs/contributing.md) · [Versioning](docs/versioning.md)
+**Contributing & internals:** [Architecture](docs/architecture.md) · [Companions](docs/companions.md) · [Contributing](docs/contributing.md) · [Licensing](docs/licensing.md) · [Versioning](docs/versioning.md)
 
 ## Contributing
 
@@ -140,24 +140,18 @@ Contributions are licensed under both of golem's licences and accepted under a [
 
 ## Licensing
 
-golem is dual-licensed: you choose either [AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt) or [FSL-1.1-ALv2](LICENSES/FSL-1.1-ALv2.txt) (SPDX `AGPL-3.0-only OR FSL-1.1-ALv2`), and you only need to follow the one you choose. Commercial and internal use is welcome under either.
+golem is free to use, including commercially and inside your company.
 
-- **AGPL-3.0-only** is an OSI-approved open-source licence and allows any use, including in a competing commercial product or service. If you distribute golem, modified or not, you must pass its source on under the AGPL. If you modify golem and let people use your modified version over a network, you must offer them its source too. Running unmodified golem in-house carries neither obligation.
-- **FSL-1.1-ALv2** allows any use, including private modification, except a *Competing Use*: broadly, offering golem, or something built from it, in a commercial product or service that substitutes for golem or offers substantially similar functionality (the licence text has the exact definition). It has no source-sharing obligation.
-- **Apache-2.0 after two years.** Under the FSL, each version also becomes available under Apache-2.0 two years after it was first published, with no Competing Use restriction and no copyleft obligations.
+| What | Licence |
+|---|---|
+| golem itself (CLI, core, MCP server) | Your choice of [AGPL-3.0-only](LICENSES/AGPL-3.0-only.txt) **or** [FSL-1.1-ALv2](LICENSES/FSL-1.1-ALv2.txt). Each version also becomes Apache-2.0 two years after release. |
+| Device companions (`companions/`) | [Apache-2.0](companions/LICENSE) |
+| Templates, generated install scripts and project files, doc examples, e2e flows | [MIT-0](docs/licenses/MIT-0.txt): copy freely, no notice needed |
+| Your tests, config, apps, CI pipelines, integrations and test results | Yours. golem's licences don't apply to them, as long as they don't copy golem's own code. |
 
-The choice covers every earlier version, commit and release too, and keeps their original Apache-2.0 dates; see [LICENSE](LICENSE). Third-party components keep their own licences.
+**Which licence should I pick?**
 
-**What golem's licences don't reach.** Using golem does not, by itself, apply either licence's obligations to:
+- **Using golem to test your apps**, modified or not: either works.
+- **Building a commercial product or service that competes with golem**: use the AGPL. You must share golem's source, including your changes, when you distribute it or let people use a modified version over a network. Or use a version once it has turned Apache-2.0.
 
-- your TOML test definitions and configuration files;
-- the apps and source code you test;
-- your CI/CD pipelines and automation scripts;
-- integrations you build independently on golem's CLI, MCP server or other public interfaces;
-- test reports, screenshots, logs and other results golem produces.
-
-These can stay proprietary and be used commercially under their own licences, provided they don't incorporate golem's code or otherwise form a work derived from golem. This describes the scope of the two standard licences; it is not an exception to or change of either.
-
-**The device companions are [Apache-2.0](companions/LICENSE).** The small Android and iOS apps golem installs on a device to drive it, in [`companions/`](companions/), are licensed separately under Apache-2.0.
-
-**Templates and examples are [MIT-0](docs/licenses/MIT-0.txt).** The install scripts and project files golem generates for you, and the code examples in these docs, in golem's help and MCP output and in the e2e flows, are there to be copied into your projects. They are licensed separately under MIT No Attribution, so you can keep, change and ship them under any terms without a notice. See [LICENSE](LICENSE) for the exact list.
+Details, including how this applies to earlier versions: [Licensing](docs/licensing.md).
