@@ -1,10 +1,11 @@
 name: DCO
 
 # Enforce the Developer Certificate of Origin: every non-merge commit in a pull
-# request must carry a `Signed-off-by:` trailer matching its author. Protects the
-# project's right to ship + eventually relicense under Apache-2.0 (see LICENSE /
-# docs/contributing.md). Self-contained (no external app), runs on ubuntu
-# (1x minutes), so it's active immediately — not gated like the release workflow.
+# request must carry a `Signed-off-by:` trailer matching its author. Records that
+# each contribution is offered under both of golem's licences, AGPL-3.0-only and
+# FSL-1.1-ALv2 (see LICENSE / docs/contributing.md). Self-contained (no external
+# app), runs on ubuntu (1x minutes), so it's active immediately — not gated like
+# the release workflow.
 
 on:
   pull_request:

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT-0
 # golem install script — NativeScript
 #
 # Invoked by golem before each flow to build and install a NativeScript app

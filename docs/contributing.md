@@ -130,7 +130,7 @@ You can also write the note as a `Release-Note:` git trailer in a commit; a [syn
 
 ## Developer Certificate of Origin
 
-golem is [source-available under FSL-1.1](../LICENSE) (Apache-2.0 future license). To keep the project's right to ship and eventually relicense under Apache-2.0, contributions are accepted under the [Developer Certificate of Origin](https://developercertificate.org/) — a lightweight sign-off (no CLA paperwork).
+golem is dual-licensed under your choice of AGPL-3.0-only or FSL-1.1-ALv2 (see [LICENSE](../LICENSE)). By contributing, you license your contribution under both, so every recipient can choose either licence for it, as they can for the rest of golem; under the FSL, it becomes available under Apache-2.0 along with the version it ships in. Changes to the device companions in `companions/` are contributed under Apache-2.0, and changes to the templates and examples that [LICENSE](../LICENSE) lists as MIT-0 are contributed under MIT-0, matching the licence of the files you change. There is no CLA and no copyright assignment: you keep the copyright in your contribution. Contributions are accepted under the [Developer Certificate of Origin](https://developercertificate.org/), a lightweight sign-off.
 
 Sign off every commit with `git commit -s`, which appends a line taken from your git identity:
 
@@ -138,7 +138,7 @@ Sign off every commit with `git commit -s`, which appends a line taken from your
 Signed-off-by: Your Name <you@example.com>
 ```
 
-By signing off you certify the DCO 1.1: that you wrote the contribution or have the right to submit it under the project's license, and that you understand it is public and recorded.
+By signing off you certify the DCO 1.1: that you wrote the contribution or have the right to submit it under the project's licences, and that you understand it is public and recorded.
 
 **Keeping your email private.** The sign-off needs a stable, attributable identity — not necessarily a personal address. Use GitHub's private no-reply email (`ID+username@users.noreply.github.com`, from GitHub → Settings → Emails → *Keep my email addresses private*) as your `git config user.email`; `-s` will use it and your real address stays out of the history.
 

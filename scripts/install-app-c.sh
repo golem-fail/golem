@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: MIT-0
 # golem install script — Capacitor / Ionic
 #
 # Invoked by golem before each flow to build and install a Capacitor app onto
