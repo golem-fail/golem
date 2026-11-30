@@ -158,4 +158,6 @@ The choice covers every earlier version, commit and release too, and keeps their
 
 These can stay proprietary and be used commercially under their own licences, provided they don't incorporate golem's code or otherwise form a work derived from golem. This describes the scope of the two standard licences; it is not an exception to or change of either.
 
+**The device companions are [Apache-2.0](companions/LICENSE).** The small Android and iOS apps golem installs on a device to drive it, in [`companions/`](companions/), are licensed separately under Apache-2.0.
+
 **Templates and examples are [MIT-0](docs/licenses/MIT-0.txt).** The install scripts and project files golem generates for you, and the code examples in these docs, in golem's help and MCP output and in the e2e flows, are there to be copied into your projects. They are licensed separately under MIT No Attribution, so you can keep, change and ship them under any terms without a notice. See [LICENSE](LICENSE) for the exact list.

@@ -130,7 +130,7 @@ You can also write the note as a `Release-Note:` git trailer in a commit; a [syn
 
 ## Developer Certificate of Origin
 
-golem is dual-licensed under your choice of AGPL-3.0-only or FSL-1.1-ALv2 (see [LICENSE](../LICENSE)). By contributing, you license your contribution under both, so every recipient can choose either licence for it, as they can for the rest of golem; under the FSL, it becomes available under Apache-2.0 along with the version it ships in. Changes to the templates and examples that [LICENSE](../LICENSE) lists as MIT-0 are contributed under MIT-0 as well. There is no CLA and no copyright assignment: you keep the copyright in your contribution. Contributions are accepted under the [Developer Certificate of Origin](https://developercertificate.org/), a lightweight sign-off.
+golem is dual-licensed under your choice of AGPL-3.0-only or FSL-1.1-ALv2 (see [LICENSE](../LICENSE)). By contributing, you license your contribution under both, so every recipient can choose either licence for it, as they can for the rest of golem; under the FSL, it becomes available under Apache-2.0 along with the version it ships in. Changes to the device companions in `companions/` are contributed under Apache-2.0, and changes to the templates and examples that [LICENSE](../LICENSE) lists as MIT-0 are contributed under MIT-0, matching the licence of the files you change. There is no CLA and no copyright assignment: you keep the copyright in your contribution. Contributions are accepted under the [Developer Certificate of Origin](https://developercertificate.org/), a lightweight sign-off.
 
 Sign off every commit with `git commit -s`, which appends a line taken from your git identity:
 

@@ -22,6 +22,16 @@ comply only with the licence you choose. Each applies exactly as written. This
 notice adds no exception, permission or restriction to either licence.
 
 
+Device companions: Apache-2.0
+-----------------------------
+
+The on-device companion apps in companions/ (the Android and iOS
+companions that golem installs on a simulator, emulator or device) are
+licensed under the Apache License, Version 2.0, instead. The full text is in
+companions/LICENSE. This covers their source and the companion apps built
+from it, including the copies embedded in golem's binaries.
+
+
 Templates and examples: MIT-0
 -----------------------------
 
@@ -40,7 +50,8 @@ docs/licenses/MIT-0.txt:
 
 MIT-0 lets you use, modify and distribute this material, in any project and
 under any terms, without keeping a copyright or licence notice. Everything
-else in golem remains under the licence choice above.
+not covered by this section or the companions section remains under the
+licence choice above.
 
 
 Previously published versions
@@ -52,8 +63,9 @@ packages built from them, such as GitHub release archives and the npm
 package. Those versions were made available under FSL-1.1-ALv2 alone; where
 they contain a LICENSE file, it names only that licence. This notice adds the
 AGPL-3.0-only option to them without rewriting Git history or changing any
-published release. The MIT-0 grant for templates and examples applies to the
-same material in those versions too.
+published release. The Apache-2.0 grant for the companions and the MIT-0
+grant for templates and examples apply to the same material in those
+versions too.
 
 Rights already granted are preserved. Adding the AGPL-3.0-only option does not
 reset or postpone the FSL-1.1-ALv2 change date: each version still becomes
