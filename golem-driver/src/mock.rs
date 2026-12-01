@@ -88,6 +88,8 @@ pub struct MockPlatformDriver {
     app_running: Mutex<Option<bool>>,
     /// What `companion_alive` returns. `None` (cannot tell) by default.
     companion_alive: Mutex<Option<bool>>,
+    /// What `wait_until_free` answers.
+    frees_up: Mutex<Option<bool>>,
     foreground: Mutex<Option<String>>,
 }
 
@@ -117,6 +119,7 @@ impl MockPlatformDriver {
             launch_warning: Mutex::new(None),
             app_running: Mutex::new(None),
             companion_alive: Mutex::new(None),
+            frees_up: Mutex::new(None),
             foreground: Mutex::new(None),
             recording_path: Mutex::new("mock_recording.mp4".to_string()),
             type_verify: Mutex::new(None),
@@ -130,6 +133,11 @@ impl MockPlatformDriver {
     /// Set what `companion_alive` returns.
     pub fn set_companion_alive(&self, alive: Option<bool>) {
         *self.companion_alive.lock().expect("lock poisoned") = alive;
+    }
+
+    /// Set what `wait_until_free` answers after a timed-out request.
+    pub fn set_frees_up(&self, frees: Option<bool>) {
+        *self.frees_up.lock().expect("lock poisoned") = frees;
     }
 
     /// Make setting `permission` report that it kills the companion.
@@ -440,6 +448,11 @@ impl PlatformDriver for MockPlatformDriver {
 
     async fn companion_alive(&self) -> Option<bool> {
         *self.companion_alive.lock().expect("lock poisoned")
+    }
+
+    async fn wait_until_free(&self, _within: std::time::Duration) -> Option<bool> {
+        self.record_call("wait_until_free", vec![]);
+        *self.frees_up.lock().expect("lock poisoned")
     }
 
     async fn app_running(&self, _bundle_id: &str) -> anyhow::Result<Option<bool>> {

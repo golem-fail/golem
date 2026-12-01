@@ -144,6 +144,12 @@ pub fn is_companion_death_err(e: &anyhow::Error) -> bool {
     is_companion_death(golem_events::extract_code(e))
 }
 
+/// How long golem waits for a companion whose request timed out to take
+/// requests again, before it restarts it. On iOS an XCUITest call can block
+/// for a few seconds while a system prompt comes up, and a restart costs
+/// 10 to 25 s.
+pub const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+
 /// Restart-and-reconnect hook the executor calls when it detects a recoverable
 /// companion death. Implemented by the CLI (relaunch the companion, then
 /// [`PlatformDriver::reconnect`] the shared driver to its new port); `None` in
@@ -337,6 +343,10 @@ impl PlatformDriver for WitnessDriver<'_> {
 
     async fn companion_alive(&self) -> Option<bool> {
         self.inner.companion_alive().await
+    }
+
+    async fn wait_until_free(&self, within: std::time::Duration) -> Option<bool> {
+        self.inner.wait_until_free(within).await
     }
 
     async fn app_running(&self, bundle_id: &str) -> anyhow::Result<Option<bool>> {

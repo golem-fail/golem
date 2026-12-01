@@ -250,6 +250,18 @@ impl CompanionClient {
     ///
     /// Returns `Ok(health)` if the companion is running and responsive.
     /// Returns `Err` if the companion is not reachable or returns unexpected data.
+    /// Whether the companion's main thread is free: the iOS companion runs
+    /// every XCUITest call on it, so a call that hangs blocks all the others.
+    pub async fn main_thread_free(&self) -> bool {
+        let url = format!("{}/main-free", self.base_url());
+        self.client
+            .get(&url)
+            .timeout(std::time::Duration::from_secs(3))
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success())
+    }
+
     pub async fn check_health(&self) -> Result<CompanionHealth> {
         let base_url = self.base_url();
         let url = format!("{base_url}/health");

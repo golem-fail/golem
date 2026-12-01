@@ -136,6 +136,13 @@ pub trait PlatformDriver: Send + Sync {
     /// Stop/force-kill the app
     async fn stop_app(&self, bundle_id: &str) -> anyhow::Result<()>;
 
+    /// Wait up to `within` for the companion to take requests again, after
+    /// one timed out. `Some(true)` once it does, `Some(false)` if it never
+    /// does, `None` when the driver cannot tell.
+    async fn wait_until_free(&self, _within: std::time::Duration) -> Option<bool> {
+        None
+    }
+
     /// Whether the companion answers its health check. `None` when the
     /// driver has no companion to ask (the stub).
     async fn companion_alive(&self) -> Option<bool> {
