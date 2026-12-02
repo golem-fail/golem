@@ -335,8 +335,19 @@ impl DraftEdit {
                 at, step, comment, ..
             } => {
                 let step = step.as_deref().map(line).transpose()?;
+                let shorter = match &step {
+                    Some(s) => draft.shorter_timeout(at, s)?,
+                    None => None,
+                };
                 let place = draft.step_edit(at, step.as_deref(), comment.as_deref())?;
-                return Ok(near(draft, place));
+                let listing = near(draft, place);
+                return Ok(match shorter {
+                    Some((before, after)) => Some(format!(
+                        "note: {at} is unverified: its timeout went from {before}ms to {after}ms, shorter, so run it again\n{}",
+                        listing.unwrap_or_default()
+                    )),
+                    None => listing,
+                });
             }
             DraftEdit::StepDelete { at } => {
                 let place = draft.step_delete(at)?;
@@ -2514,7 +2525,12 @@ async fn draft_run(
             ),
             None => ("ran to the end".to_string(), None),
         },
-        Err(e) => (format!("failed: {e:#}"), None),
+        // A failure outside a step, as in a branch check: right after the
+        // last step that passed, where the flow stopped.
+        Err(e) => (
+            format!("failed: {e:#}"),
+            passed.last().map(|(block, i)| (block.clone(), i + 2)),
+        ),
     };
     let placed = at.is_some_and(|(block, step)| work.draft.place_cursor(&flow, &block, step));
     if !placed {
@@ -4386,6 +4402,44 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
             restarted.contains("\nbranch: one → two (arm 0 if_var target equals \"Submit\", "),
             "{restarted}"
         );
+        s.close("closed", false).await;
+    }
+
+    // A failure outside a step, as in a branch check, leaves the cursor
+    // after the last step that passed, not at the end of the draft.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn draft_run_failing_in_a_branch_leaves_the_cursor_where_it_stopped() {
+        let (dir, _) = flow_dir();
+        let path = dir.path().join("s.test.toml");
+        let text = std::fs::read_to_string(&path).expect("flow");
+        std::fs::write(
+            &path,
+            text.replace(r#"equals = "Submit""#, r#"equals = "Nope""#),
+        )
+        .expect("write");
+        let s = open_flow(dir.path(), Some("one"), false);
+        let _ = opened(&s).await;
+        let out = match run(
+            &s,
+            Op::DraftRun {
+                restart: true,
+                stop_at: None,
+            },
+        )
+        .await
+        .result
+        {
+            OpResult::Edited(t) => t,
+            other => panic!("{other:?}"),
+        };
+        assert!(
+            out.contains("EF406") || out.contains("no branch arm matched"),
+            "{out}"
+        );
+        let cursor = out.find("▸ cursor").expect("a cursor");
+        let one = out.find("one:1 ✓").expect("one:1 passed");
+        let two = out.find("two:1").expect("two:1 listed");
+        assert!(one < cursor && cursor < two, "{out}");
         s.close("closed", false).await;
     }
 
