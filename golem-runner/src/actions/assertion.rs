@@ -34,9 +34,17 @@ pub(crate) async fn handle_assert_not_visible(
 /// Whether an alert shows whose text matches `pattern` (any alert when
 /// `None`), as `assert_alert` matches it.
 pub(crate) fn alert_matches(root: &golem_element::Element, pattern: Option<&str>) -> bool {
-    golem_driver::common::find_alert(root).is_some_and(|alert| {
-        pattern.is_none_or(|p| glob_match(p, alert.text.as_deref().unwrap_or("")))
-    })
+    golem_driver::common::find_alert(root)
+        .is_some_and(|alert| pattern.is_none_or(|p| text_matches(&alert, p)))
+}
+
+/// Whether the alert's title or message matches `pattern`.
+fn text_matches(alert: &golem_element::Element, pattern: &str) -> bool {
+    let texts = golem_driver::common::alert_texts(alert);
+    if texts.is_empty() {
+        return glob_match(pattern, "");
+    }
+    texts.iter().any(|t| glob_match(pattern, t))
 }
 
 /// Assert that no alert shows (or none whose text matches `on_text`).
@@ -75,13 +83,12 @@ pub(crate) async fn handle_assert_alert(step: &Step, driver: &dyn PlatformDriver
         let (root, _meta) = driver.get_hierarchy().await?;
         if let Some(alert) = golem_driver::common::find_alert(&root) {
             if let Some(ref expected_pattern) = step.on_text {
-                let alert_text = alert.text.as_deref().unwrap_or("");
-                if !glob_match(expected_pattern, alert_text) {
+                if !text_matches(&alert, expected_pattern) {
                     crate::fail_code!(
                         golem_events::FailureCode::FlowAssertionMismatch,
-                        "assert_alert failed: alert text {:?} does not match pattern {:?}",
-                        alert_text,
+                        "assert_alert failed: no text of the alert matches {:?}; it shows {:?}",
                         expected_pattern,
+                        golem_driver::common::alert_texts(&alert),
                     );
                 }
             }
@@ -343,6 +350,45 @@ mod tests {
             .expect("assert_alert SHALL succeed when alert text matches glob pattern");
     }
 
+    // iOS shows a title and a message as two texts in the alert (#495).
+    #[tokio::test]
+    async fn assert_alert_matches_the_title_or_the_message() {
+        let mut root = make_element("View", Bounds::new(0, 0, 375, 812));
+        let mut alert = make_element("Alert", Bounds::new(50, 200, 275, 150));
+        alert.children = vec![
+            make_element_with_text(
+                "StaticText",
+                "Allow tracking?",
+                Bounds::new(60, 210, 255, 20),
+            ),
+            make_element_with_text(
+                "StaticText",
+                "We use data for ads",
+                Bounds::new(60, 240, 255, 20),
+            ),
+            make_element_with_text("Button", "Allow", Bounds::new(60, 300, 255, 40)),
+        ];
+        root.children.push(alert);
+        let driver = MockPlatformDriver::new(root);
+        for pattern in ["Allow tracking*", "*data for ads"] {
+            let mut step = make_step("assert_alert");
+            step.on_text = Some(pattern.to_string());
+            handle_assert_alert(&step, &driver)
+                .await
+                .unwrap_or_else(|e| panic!("{pattern}: {e}"));
+        }
+        let mut step = make_step("assert_alert");
+        step.on_text = Some("Allow".to_string());
+        let err = handle_assert_alert(&step, &driver)
+            .await
+            .expect_err("a button label SHALL NOT match");
+        assert!(
+            err.to_string()
+                .ends_with(r#"it shows ["Allow tracking?", "We use data for ads"]"#),
+            "{err}"
+        );
+    }
+
     #[tokio::test]
     async fn assert_alert_fails_with_mismatched_text_pattern() {
         let mut root = make_element("View", Bounds::new(0, 0, 375, 812));
@@ -361,7 +407,7 @@ mod tests {
         );
         let err_msg = format!("{}", result.expect_err("should be error"));
         assert!(
-            err_msg.contains("does not match"),
+            err_msg.contains("no text of the alert matches"),
             "error SHALL mention pattern mismatch, got: {err_msg}"
         );
     }
@@ -407,7 +453,7 @@ mod tests {
         );
         let err_msg = format!("{}", result.expect_err("should be error"));
         assert!(
-            err_msg.contains("does not match"),
+            err_msg.contains("no text of the alert matches"),
             "error SHALL mention pattern mismatch, got: {err_msg}"
         );
     }
