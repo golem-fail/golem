@@ -53,6 +53,8 @@ pub struct GolemMcp {
     /// The policy of the last `session_open`, else of the server's
     /// project: `help` leaves out what it denies.
     policy: Arc<std::sync::Mutex<golem_parser::policy::Policy>>,
+    /// The project of the last `session_open`, else the server's.
+    session_project: Arc<std::sync::Mutex<PathBuf>>,
     #[allow(dead_code)] // read by the `tool_handler` macro
     tool_router: ToolRouter<Self>,
 }
@@ -517,6 +519,24 @@ fn compact_schemas<S>(mut router: ToolRouter<S>) -> ToolRouter<S> {
     router
 }
 
+/// `err` from `session_open`, with where golem read the apps from when it
+/// does not know the app: the MCP server's project, unless `project` named
+/// another.
+fn with_project_hint(err: &str, project: &std::path::Path, project_given: bool) -> String {
+    if !err.starts_with("unknown app") {
+        return err.to_string();
+    }
+    let toml = project.join("golem.toml");
+    if project_given {
+        format!("{err}\nhint: golem read {}", toml.display())
+    } else {
+        format!(
+            "{err}\nhint: golem read {}, the server's project; pass project = the directory of the app's golem.toml",
+            toml.display()
+        )
+    }
+}
+
 /// One line naming what the project has to reuse, for `session_open`: the
 /// model rarely calls `reuse_list` on its own, and then writes again the
 /// steps a mixin holds.
@@ -575,6 +595,7 @@ impl GolemMcp {
                     .policy(&options.project_root)
                     .unwrap_or_default(),
             )),
+            session_project: Arc::new(std::sync::Mutex::new(options.project_root.clone())),
             options,
             tool_router: compact_schemas(Self::tool_router()),
         }
@@ -616,10 +637,15 @@ impl GolemMcp {
         meta: rmcp::model::RequestMetaObject,
         client: rmcp::Peer<rmcp::RoleServer>,
     ) -> Result<CallToolResult, ErrorData> {
+        let project_given = p.project.is_some();
         let project_root = p
             .project
             .map(PathBuf::from)
             .unwrap_or_else(|| self.options.project_root.clone());
+        *self
+            .session_project
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = project_root.clone();
         let mut msg = serde_json::json!({
             "query": {
                 "os": p.os,
@@ -677,7 +703,11 @@ impl GolemMcp {
         if let Some(t) = ticker {
             t.abort();
         }
-        let reply = reply?;
+        let mut reply = reply?;
+        if let Some(err) = reply["result"]["error"].as_str() {
+            let hinted = with_project_hint(err, &project_root, project_given);
+            reply["result"]["error"] = serde_json::json!(hinted);
+        }
         let mut result = self.render(&reply, false)?;
         if result.is_error != Some(true) && reply["status"] == "done" {
             result.content.push(ContentBlock::text(OPENED_HINT));
@@ -889,10 +919,16 @@ impl GolemMcp {
         &self,
         Parameters(p): Parameters<ExportParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        let project = self
+            .session_project
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let path = project.join(&p.path).display().to_string();
         let reply = self
             .op(
                 "session_export",
-                serde_json::json!({ "path": p.path, "overwrite": p.overwrite, "mixins": p.mixins, "fixtures": p.fixtures }),
+                serde_json::json!({ "path": path, "overwrite": p.overwrite, "mixins": p.mixins, "fixtures": p.fixtures }),
             )
             .await?;
         self.render(&reply, false)
@@ -1226,10 +1262,15 @@ impl GolemMcp {
         }
         if let Some(mut note) = crate::session_cmd::note_text(reply) {
             if r["opened"] == true {
+                let project = self
+                    .session_project
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
                 note.push_str(&crate::project_setup::session_lines(
-                    &crate::project_setup::check(&self.options.project_root),
+                    &crate::project_setup::check(&project),
                 ));
-                if let Some(line) = reuse_summary(&self.options.project_root) {
+                if let Some(line) = reuse_summary(&project) {
                     note.push_str(&line);
                 }
                 let policy = self.policy.lock().unwrap_or_else(|e| e.into_inner());
@@ -1529,6 +1570,22 @@ pub async fn serve(options: McpOptions) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn an_unknown_app_says_which_golem_toml_golem_read() {
+        let root = std::path::Path::new("/work/repo");
+        assert_eq!(
+            with_project_hint("unknown app \"requester\": golem.toml has no [[apps]]; set bundle instead", root, false),
+            "unknown app \"requester\": golem.toml has no [[apps]]; set bundle instead\n\
+             hint: golem read /work/repo/golem.toml, the server's project; pass project = the directory of the app's golem.toml"
+        );
+        assert_eq!(
+            with_project_hint("unknown app \"x\"; golem.toml [[apps]] has: a", root, true),
+            "unknown app \"x\"; golem.toml [[apps]] has: a\nhint: golem read /work/repo/golem.toml"
+        );
+        assert_eq!(with_project_hint("no device", root, false), "no device");
+    }
+
     use super::*;
 
     #[test]
