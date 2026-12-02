@@ -96,7 +96,7 @@ pub fn encode_tree(root: &Element, header: &TreeHeader) -> String {
         let bounds = *e.effective_bounds();
         while enclosing
             .last()
-            .is_some_and(|outer| !encloses(outer, &bounds))
+            .is_some_and(|outer| *outer == bounds || !outer.encloses(&bounds))
         {
             enclosing.pop();
         }
@@ -165,16 +165,6 @@ fn one_line(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('\n', "\\n")
-}
-
-/// `outer` holds `inner` and is larger. Equal bounds do not nest: a stack
-/// of full-screen wrappers would otherwise indent every line below it.
-fn encloses(outer: &Bounds, inner: &Bounds) -> bool {
-    outer != inner
-        && inner.x >= outer.x
-        && inner.y >= outer.y
-        && inner.x + inner.width <= outer.x + outer.width
-        && inner.y + inner.height <= outer.y + outer.height
 }
 
 #[cfg(test)]

@@ -204,15 +204,20 @@ async fn resolve(
                     },
                 });
             }
-            if results.len() > 1 {
+            let matched: Vec<&Element> = results.iter().map(|r| &r.element).collect();
+            let distinct = distinct_on_screen(&matched);
+            if distinct.len() > 1 {
                 if let Some(ctx) = ctx {
+                    // The pick itself, or a match drawn around it, is no other.
+                    let picked = first.element.effective_bounds();
                     ctx.substep(golem_events::SubstepEvent::AmbiguousMatch {
-                        count: results.len(),
+                        count: distinct.len(),
                         picked: describe_match(&first.element),
-                        others: results[1..]
-                            .iter()
+                        others: distinct
+                            .into_iter()
+                            .filter(|e| !e.effective_bounds().encloses(picked))
                             .take(3)
-                            .map(|r| describe_match(&r.element))
+                            .map(describe_match)
                             .collect(),
                     });
                 }
@@ -467,6 +472,25 @@ fn miss_error(
             near_miss_hints(selector, root, viewport),
         ),
     )
+}
+
+/// The matches as separate things on screen. A match whose frame is the
+/// same as, or around, another match's is the same element drawn twice, as
+/// React Native draws a text and its accessibility container: only the
+/// innermost counts.
+fn distinct_on_screen<'a>(matches: &[&'a Element]) -> Vec<&'a Element> {
+    let mut out: Vec<&Element> = Vec::new();
+    for &m in matches {
+        let b = m.effective_bounds();
+        let holds_another = matches.iter().any(|o| {
+            let ob = o.effective_bounds();
+            ob != b && b.encloses(ob)
+        });
+        if !holds_another && !out.iter().any(|k| k.effective_bounds() == b) {
+            out.push(m);
+        }
+    }
+    out
 }
 
 /// A match as an ambiguity note names it: `"label" @x,y (type)`.
@@ -908,6 +932,35 @@ mod tests {
         assert!(ambiguity_notes(vec![button, heading], Some(1))
             .await
             .is_empty());
+    }
+
+    // React Native draws a text and its accessibility container with the
+    // same frame, or one inside the other: one element, no note (#492).
+    #[tokio::test]
+    async fn the_same_element_drawn_twice_is_one_match() {
+        let container = make_element_with_text("Other", "Log in", Bounds::new(100, 620, 80, 40));
+        let same = make_element_with_text("Text", "Log in", Bounds::new(100, 620, 80, 40));
+        let inner = make_element_with_text("Text", "Log in", Bounds::new(110, 630, 40, 20));
+        assert!(ambiguity_notes(vec![container.clone(), same, inner], None)
+            .await
+            .is_empty());
+        let elsewhere = make_element_with_text("Text", "Log in", Bounds::new(100, 70, 80, 40));
+        let notes = ambiguity_notes(vec![container, elsewhere], None).await;
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].0, 2);
+    }
+
+    // A match that holds two separate matches SHALL still be ambiguous: the
+    // two inside are different elements.
+    #[tokio::test]
+    async fn a_container_around_two_matches_is_ambiguous() {
+        let row = make_element_with_text("Other", "Log in", Bounds::new(0, 600, 375, 80));
+        let left = make_element_with_text("Button", "Log in", Bounds::new(10, 620, 80, 40));
+        let right = make_element_with_text("Button", "Log in", Bounds::new(280, 620, 80, 40));
+        let notes = ambiguity_notes(vec![row, left, right], None).await;
+        assert_eq!(notes.len(), 1, "{notes:?}");
+        assert_eq!(notes[0].0, 2);
+        assert_eq!(notes[0].2.len(), 2, "both inner matches SHALL be named");
     }
 
     // The note SHALL reach the step's log, which `act` renders.

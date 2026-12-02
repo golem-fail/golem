@@ -90,6 +90,14 @@ pub struct Bounds {
 }
 
 impl Bounds {
+    /// True when `inner` lies wholly inside these bounds (edges may touch).
+    pub fn encloses(&self, inner: &Bounds) -> bool {
+        self.x <= inner.x
+            && self.y <= inner.y
+            && self.right() >= inner.right()
+            && self.bottom() >= inner.bottom()
+    }
+
     pub fn new(x: i32, y: i32, width: i32, height: i32) -> Self {
         Self {
             x,
@@ -288,7 +296,7 @@ impl Element {
                             // SAME-or-larger bounds (e.g. Compose's separate
                             // clickable vs label nodes at identical bounds, or an
                             // ancestor-shaped sibling) isn't occluding — skip it.
-                            && !encloses(&mj.bounds, &b)
+                            && !mj.bounds.encloses(&b)
                             && mj.bounds.contains_point(x, y)
                     });
                     HitPoint {
@@ -316,15 +324,6 @@ struct HitMeta {
     subtree_end: usize,
     /// Pre-order indices of direct children (natural order).
     children: Vec<usize>,
-}
-
-/// True when `outer` fully encloses `inner` (used to skip wrapper/coincident
-/// "occluders" — a real occluder only partially covers the target).
-fn encloses(outer: &Bounds, inner: &Bounds) -> bool {
-    outer.x <= inner.x
-        && outer.y <= inner.y
-        && outer.right() >= inner.right()
-        && outer.bottom() >= inner.bottom()
 }
 
 fn collect_hit_meta(el: &Element, out: &mut Vec<HitMeta>) -> usize {
