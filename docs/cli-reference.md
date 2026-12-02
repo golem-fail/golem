@@ -425,7 +425,7 @@ One background process, the daemon, owns the devices. Every `golem run` is a cli
 
 | Environment variable | Description |
 |----------------------|-------------|
-| `GOLEM_SOCKET` | The daemon's socket (default `~/.golem/golem.sock`). A different socket gives a separate daemon with its own devices; its lock and log sit next to it. |
+| `GOLEM_SOCKET` | The daemon's socket (default `~/.golem/golem.sock`). A different socket gives a separate daemon with its own devices; its lock and log sit next to it. At most 103 bytes on macOS, 107 on Linux, as for any Unix socket. |
 | `GOLEM_DAEMON_IDLE_SECS` | Seconds with no client before the daemon exits (default 45). |
 | `GOLEM_DAEMON_WAIT` | Seconds a command waits for an outdated daemon to finish its runs and exit (default 300). |
 | `GOLEM_SESSION_MAX_DEVICES` | The most devices that sessions hold at once, across every client of the daemon (default 3). Read when the daemon starts. |

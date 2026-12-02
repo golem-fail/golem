@@ -162,6 +162,12 @@ pub async fn connect_or_start(
     starter: &dyn DaemonStarter,
     opts: &ClientOptions,
 ) -> Result<UnixStream> {
+    ipc::check_socket_path(socket).map_err(|m| {
+        golem_events::coded(
+            golem_events::FailureCode::HostOrchestratorIpc,
+            anyhow::anyhow!(m),
+        )
+    })?;
     let started = tokio::time::Instant::now();
     let mut announced = false;
     loop {

@@ -106,6 +106,8 @@ struct Facts {
     android_companion: Option<usize>,
     /// `Ok` if `~/.golem` is writable, else a human-readable reason.
     golem_writable: Option<std::result::Result<(), String>>,
+    /// The daemon socket's path, or why the OS cannot bind it.
+    socket: Option<std::result::Result<String, String>>,
     // build
     cargo: Option<String>,
     xcodebuild: Option<String>,
@@ -212,6 +214,15 @@ fn evaluate_runtime(f: &Facts) -> Vec<Check> {
             reason,
             "fix permissions on ~/.golem (golem extracts embedded companions there)",
         )),
+    }
+    match &f.socket {
+        Some(Ok(path)) => checks.push(Check::ok("daemon socket", path)),
+        Some(Err(reason)) => checks.push(Check::fail(
+            "daemon socket",
+            reason,
+            "export GOLEM_SOCKET=/tmp/golem.sock",
+        )),
+        None => {}
     }
 
     // The MCP policy: a config that does not load stops `golem mcp`.
@@ -740,6 +751,11 @@ async fn probe(run_runtime: bool, run_build: bool) -> Facts {
         f.android_companion = golem_orchestrator::companions::has_android_companion()
             .then(golem_orchestrator::companions::android_companion_size);
         f.golem_writable = Some(probe_golem_writable());
+        let socket = golem_orchestrator::ipc::socket_path();
+        f.socket = Some(
+            golem_orchestrator::ipc::check_socket_path(&socket)
+                .map(|()| socket.display().to_string()),
+        );
         f.mcp_policy = Some(probe_mcp_policy());
         f.project = std::env::current_dir()
             .ok()
@@ -850,6 +866,7 @@ mod tests {
             ios_companion: Some(9_400_000),
             android_companion: Some(12_000_000),
             golem_writable: Some(Ok(())),
+            socket: None,
             mcp_policy: None,
             project: None,
             cargo: Some("1.83.0".to_string()),
@@ -969,6 +986,22 @@ mod tests {
     }
 
     // 5. A non-writable state dir fails the gate regardless of drivability.
+    #[test]
+    fn a_socket_path_too_long_fails() {
+        let mut f = base_facts();
+        f.socket = Some(Err("the daemon socket path is 122 bytes".into()));
+        let checks = evaluate_runtime(&f);
+        let c = checks
+            .iter()
+            .find(|c| c.label == "daemon socket")
+            .expect("a socket check");
+        assert!(matches!(c.status, Status::Fail));
+        assert_eq!(
+            c.remedy.as_deref(),
+            Some("export GOLEM_SOCKET=/tmp/golem.sock")
+        );
+    }
+
     #[test]
     fn unwritable_state_dir_fails() {
         let mut f = base_facts();
