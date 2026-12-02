@@ -2423,7 +2423,7 @@ Source: [src/selectors/10-two-syntaxes.md](src/selectors/10-two-syntaxes.md)
 
 </details>
 
-<details><summary><code>help("selectors", "core")</code> · Core selectors · 1677 chars</summary>
+<details><summary><code>help("selectors", "core")</code> · Core selectors · 1675 chars</summary>
 
 Source: [src/selectors/20-core.md](src/selectors/20-core.md)
 
@@ -2432,7 +2432,7 @@ Source: [src/selectors/20-core.md](src/selectors/20-core.md)
 
 | Selector | Grouped key | Matches |
 |----------|-------------|---------|
-| `on_text` | `text` | Visible text. Glob (`*`, `?`), case-insensitive, anchored (full-string — use globs for partial: `"Item *"`, `"*@*"`). |
+| `on_text` | `text` | Visible text. Glob (`*`, `?`), case-sensitive, anchored (full-string — use globs for partial: `"Item *"`, `"*@*"`). |
 | `on_accessibility_label` | `accessibility_label` | The element's accessibility label (aria-label, Android `contentDescription`) or its identifier (iOS `accessibilityIdentifier`, Android `resource-id`). `golem tree` shows these as `label=` and `id=`. **See the guidance below — prefer `text`.** |
 | `on_index` | `index` | The Nth match (0-based) after all other filters. |
 

@@ -545,6 +545,18 @@ pub(crate) async fn timeout_miss(
     driver: &dyn PlatformDriver,
     timeout_ms: u64,
 ) -> Option<anyhow::Error> {
+    if step.action == "assert_no_alert" {
+        let (root, _) = get_hierarchy_bounded(driver).await.ok()?;
+        let alert = golem_driver::common::find_alert(&root)?;
+        return Some(golem_events::coded(
+            golem_events::FailureCode::FlowUnexpectedlyPresent,
+            anyhow::anyhow!(
+                "an alert still shows after {:.1}s: {:?}",
+                timeout_ms as f64 / 1000.0,
+                golem_driver::common::alert_texts(&alert)
+            ),
+        ));
+    }
     if step.action == "assert_alert" {
         let pattern = step
             .on_text
@@ -1088,6 +1100,33 @@ mod tests {
             golem_events::extract_code(&err),
             Some(golem_events::FailureCode::FlowElementCovered),
             "SHALL have a code whose fix is to answer the alert, not to scroll"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_timed_out_assert_no_alert_quotes_the_alert() {
+        let mut root = make_element("View", Bounds::new(0, 0, 375, 812));
+        let mut alert = make_element("Alert", Bounds::new(50, 300, 275, 200));
+        alert.children = vec![
+            make_element_with_text(
+                "StaticText",
+                "Allow tracking?",
+                Bounds::new(60, 310, 255, 20),
+            ),
+            make_element_with_text("Button", "Allow", Bounds::new(60, 440, 255, 40)),
+        ];
+        root.children = vec![alert];
+        let driver = MockPlatformDriver::new(root);
+        let err = timeout_miss(&make_step("assert_no_alert"), &driver, 3_000)
+            .await
+            .expect("a miss");
+        assert_eq!(
+            err.to_string(),
+            r#"an alert still shows after 3.0s: ["Allow tracking?"]"#
+        );
+        assert_eq!(
+            golem_events::extract_code(&err),
+            Some(golem_events::FailureCode::FlowUnexpectedlyPresent)
         );
     }
 
