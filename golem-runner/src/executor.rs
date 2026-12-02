@@ -250,6 +250,7 @@ pub(crate) async fn run_step_recovery(
     use crate::recovery::{decide, is_companion_death, RecoveryDecision, MAX_COMPANION_RESTARTS};
     let mut result = initial;
     let mut reruns = 0u32;
+    let mut stalls = 0u32;
     loop {
         let code = match &result {
             // Success / warn / ignore: the step advanced — nothing to recover.
@@ -301,12 +302,29 @@ pub(crate) async fn run_step_recovery(
                     ),
                 ));
             }
+            RecoveryDecision::Retry if busy => {
+                // One more run for a stall. A second one means the step's
+                // timeout is too short for how slowly the companion answers
+                // now: a timeout, not a dead companion.
+                stalls += 1;
+                if stalls > 1 {
+                    let timeout_ms = crate::policy::effective_timeout(step, base_timeout_ms);
+                    return Err(golem_events::coded(
+                        golem_events::FailureCode::FlowStepTimeout,
+                        anyhow::anyhow!(
+                            "Step timed out after {timeout_ms}ms: golem's companion answered more slowly than that twice. Raise the step's timeout"
+                        ),
+                    ));
+                }
+                witness.reset();
+                reruns += 1;
+                result =
+                    execute_step_with_policy(step, step_driver, vars, base_timeout_ms, ctx, apps)
+                        .await;
+            }
             RecoveryDecision::Retry => {
                 *zero_progress += 1;
-                if busy {
-                    // Counted all the same, so a companion that keeps timing
-                    // out still runs into the restart budget.
-                } else if let Err(e) = restart_and_emit(recovery, ctx, *zero_progress).await {
+                if let Err(e) = restart_and_emit(recovery, ctx, *zero_progress).await {
                     // Can't retry against a companion we couldn't bring back.
                     return Err(golem_events::coded(
                         golem_events::FailureCode::DeviceCompanionUnrecoverable,
@@ -6424,6 +6442,41 @@ action = "screenshot"
         assert!(passed);
         assert_eq!(restarts, 1);
         assert!(waits.is_empty());
+    }
+
+    // A step timeout too short for a slow companion: one rerun, then a
+    // timeout, not "companion kept dying" (ED506).
+    #[tokio::test]
+    async fn a_companion_that_keeps_stalling_is_a_step_timeout() {
+        let driver = MockPlatformDriver::new(hierarchy_with_text(&["OK"]));
+        driver.set_error_coded("get_hierarchy", FailureCode::DeviceCompanionWedged, "slow");
+        driver.set_frees_up(Some(true));
+        let fake = FakeRecovery::new();
+        let mut ctx = test_ctx(Path::new("."));
+        ctx.recovery = Some(&fake);
+        let flow = make_flow(vec![make_block(Some("b"), vec![tap_step("OK")])]);
+        let result = execute_flow(
+            &flow,
+            &driver,
+            &mut VariableStore::new(),
+            None,
+            DEFAULT_TIMEOUT,
+            &mut ctx,
+            None,
+        )
+        .await
+        .expect("execute_flow");
+        assert!(!result.success);
+        assert_eq!(result.failed_code, Some(FailureCode::FlowStepTimeout));
+        assert!(
+            result
+                .failed_reason
+                .as_deref()
+                .is_some_and(|r| r.contains("answered more slowly than that twice")),
+            "{:?}",
+            result.failed_reason
+        );
+        assert_eq!(fake.restart_count(), 0);
     }
 
     #[tokio::test]
