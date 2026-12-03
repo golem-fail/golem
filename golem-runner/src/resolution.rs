@@ -47,9 +47,9 @@ const POLL_INTERVAL: Duration = Duration::from_millis(250);
 pub async fn resolve_element(
     step: &Step,
     driver: &dyn PlatformDriver,
-    sink: Option<&dyn SubstepSink>,
+    ctx: Option<&crate::context::ExecutionContext<'_>>,
 ) -> Result<(Element, (i32, i32))> {
-    let emitter = sink.and_then(|s| s.emitter());
+    let emitter = ctx.and_then(|c| c.emitter);
     let selector = build_selector(step);
     let timeout_ms = step.timeout.unwrap_or(DEFAULT_POLL_TIMEOUT_MS);
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
@@ -192,8 +192,8 @@ pub async fn resolve_element(
                 });
             }
             if results.len() > 1 {
-                if let Some(sink) = sink {
-                    sink.substep(golem_events::SubstepEvent::AmbiguousMatch {
+                if let Some(ctx) = ctx {
+                    ctx.substep(golem_events::SubstepEvent::AmbiguousMatch {
                         count: results.len(),
                         picked: describe_match(&first.element),
                         others: results[1..]
@@ -454,32 +454,6 @@ fn miss_error(
             near_miss_hints(selector, root, viewport),
         ),
     )
-}
-
-/// Where `resolve_element` sends its substeps. The ambiguity note goes to
-/// `substep`, which an [`ExecutionContext`] also records for the step's
-/// result (what `act` shows); the other events go to the device emitter only.
-pub trait SubstepSink: Sync {
-    fn substep(&self, event: golem_events::SubstepEvent);
-    fn emitter(&self) -> Option<&golem_events::emitter::DeviceEmitter>;
-}
-
-impl SubstepSink for golem_events::emitter::DeviceEmitter {
-    fn substep(&self, event: golem_events::SubstepEvent) {
-        golem_events::emitter::DeviceEmitter::substep(self, event);
-    }
-    fn emitter(&self) -> Option<&golem_events::emitter::DeviceEmitter> {
-        Some(self)
-    }
-}
-
-impl SubstepSink for crate::context::ExecutionContext<'_> {
-    fn substep(&self, event: golem_events::SubstepEvent) {
-        crate::context::ExecutionContext::substep(self, event);
-    }
-    fn emitter(&self) -> Option<&golem_events::emitter::DeviceEmitter> {
-        self.emitter
-    }
 }
 
 /// A match as an ambiguity note names it: `"label" @x,y (type)`.
@@ -874,32 +848,33 @@ mod tests {
         children: Vec<Element>,
         on_index: Option<usize>,
     ) -> Vec<(usize, String, Vec<String>)> {
-        use golem_events::channel::event_channel;
-        use golem_events::{DeviceId, EventKind, SubstepEvent};
         let mut root = make_element("View", Bounds::new(0, 0, 375, 812));
         root.children = children;
         let driver = MockPlatformDriver::new(root);
         let mut step = make_step("tap");
         step.on_text = Some("Log in".to_string());
         step.on_index = on_index;
-        let (sender, subs) = event_channel();
-        let mut rx = subs.subscribe();
-        let emitter = golem_events::emitter::DeviceEmitter::new(sender, DeviceId("d".into()));
-        resolve_element(&step, &driver, Some(&emitter as &dyn SubstepSink))
+        let ctx = crate::context::test_ctx(std::path::Path::new("."));
+        *ctx.substep_log.lock().expect("lock") = Some(Vec::new());
+        resolve_element(&step, &driver, Some(&ctx))
             .await
             .expect("SHALL resolve");
-        let mut notes = Vec::new();
-        while let Ok(ev) = rx.try_recv() {
-            if let EventKind::Substep(SubstepEvent::AmbiguousMatch {
-                count,
-                picked,
-                others,
-            }) = ev.kind
-            {
-                notes.push((count, picked, others));
-            }
-        }
-        notes
+        let log = ctx
+            .substep_log
+            .lock()
+            .expect("lock")
+            .take()
+            .unwrap_or_default();
+        log.into_iter()
+            .filter_map(|e| match e {
+                golem_events::SubstepEvent::AmbiguousMatch {
+                    count,
+                    picked,
+                    others,
+                } => Some((count, picked, others)),
+                _ => None,
+            })
+            .collect()
     }
 
     // Several visible matches SHALL name the one acted on and the others;
