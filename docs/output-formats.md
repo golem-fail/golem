@@ -88,7 +88,7 @@ R:PASS 2/0/0
 
 A skipped step is `-action:target`, gaining the failure code of whatever was ignored when there is one — ` -accept_alert F408`. The code only: TOON is a scan format, and the prose is in the other outputs.
 
-After a block's steps, ` >goto arm:N d:waited condition` (or ` >goto else d:…`, ` >goto next d:…`) says where its branch went and what decided it.
+After a block's steps, ` >target arm:N d:waited condition` (or ` >target else d:…`, ` >target next d:…`) says which block its branch went to and what decided it.
 
 The closing `total:` line reads `total:N×pass,N×fail,N×skip d:duration`, gaining a `,N×blocked` token — a subset of `fail` — when flows failed because their app never installed.
 

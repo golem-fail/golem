@@ -12,7 +12,7 @@
 //!  ~action:target d:duration message
 //!  !action:target d:duration error
 //!  -action:target
-//!  >goto arm:N|else|next d:wait_ms [condition]
+//!  >target arm:N|else|next d:wait_ms [condition]
 //! R:PASS|FAIL|SKIP passed/warned/failed [skip_reason]
 //!
 //! total:N×pass,N×fail,N×skip[,N×blocked] d:duration

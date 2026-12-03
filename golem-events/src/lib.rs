@@ -162,10 +162,6 @@ impl A11yAudit {
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DeviceId(pub String);
 
-/// `--repeat` context attached to FlowStarted/FlowFinished. `index`
-/// is 0-based; `total` is the value passed to `--repeat` (1..=100).
-/// `Option<RepeatContext>` is `None` at the default `--repeat 1` so
-/// existing logs/events are unchanged.
 /// Which part of a block's branch decided where the flow went.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(tag = "by", rename_all = "snake_case")]
@@ -189,6 +185,10 @@ impl BranchTaken {
     }
 }
 
+/// `--repeat` context attached to FlowStarted/FlowFinished. `index`
+/// is 0-based; `total` is the value passed to `--repeat` (1..=100).
+/// `Option<RepeatContext>` is `None` at the default `--repeat 1` so
+/// existing logs/events are unchanged.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RepeatContext {
     pub index: u32,
