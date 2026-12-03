@@ -581,7 +581,7 @@ fn check_overlapping(siblings: &[&Element], out: &mut Vec<A11yIssue>) {
         for j in (i + 1)..siblings.len() {
             let a = siblings[i].effective_bounds();
             let b = siblings[j].effective_bounds();
-            if a.intersects(b) && !coincident(a, b) && !encloses(a, b) && !encloses(b, a) {
+            if a.intersects(b) && !coincident(a, b) && !a.encloses(b) && !b.encloses(a) {
                 let mut iss = issue(
                     "overlapping_interactive",
                     Severity::Warning,
@@ -607,15 +607,6 @@ fn check_overlapping(siblings: &[&Element], out: &mut Vec<A11yIssue>) {
 /// of a wrapper/content node split that is one visual target.
 fn coincident(a: &Bounds, b: &Bounds) -> bool {
     a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height
-}
-
-/// `outer` fully encloses `inner` (inner sits entirely within outer). Used to
-/// exclude ancestor-wrapper pairs from overlap reporting.
-fn encloses(outer: &Bounds, inner: &Bounds) -> bool {
-    inner.x >= outer.x
-        && inner.y >= outer.y
-        && inner.right() <= outer.right()
-        && inner.bottom() <= outer.bottom()
 }
 
 // ── Screenshot-based check: contrast ───────────────────────────────

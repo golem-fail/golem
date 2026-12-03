@@ -208,14 +208,6 @@ fn overlaps_y(a: &Bounds, b: &Bounds) -> bool {
     a.y < b.bottom() && b.y < a.bottom()
 }
 
-/// True when `outer` fully encloses `inner`.
-fn encloses(outer: &Bounds, inner: &Bounds) -> bool {
-    outer.x <= inner.x
-        && outer.y <= inner.y
-        && outer.right() >= inner.right()
-        && outer.bottom() >= inner.bottom()
-}
-
 /// Apply all relational filters to the results, then sort the survivors.
 ///
 /// A relational anchor (`below`/`above`/`right_of`/`left_of`/`contains`/
@@ -312,7 +304,7 @@ fn apply_relational_filters(
             // box *around* the anchor, not the anchor.
             results.retain(|r| {
                 let b = r.element.effective_bounds();
-                *b != t && encloses(b, &t)
+                *b != t && b.encloses(&t)
             });
         } else {
             // ≥N: the smallest element enclosing at least `min` visible matches
@@ -328,7 +320,7 @@ fn apply_relational_filters(
                 let b = r.element.effective_bounds();
                 let mut n = 0usize;
                 for t in &match_bounds {
-                    if b != t && encloses(b, t) {
+                    if b != t && b.encloses(t) {
                         n += 1;
                         if n >= min {
                             break;
@@ -347,7 +339,7 @@ fn apply_relational_filters(
         let t = *found.element.effective_bounds();
         results.retain(|r| {
             let b = r.element.effective_bounds();
-            *b != t && encloses(&t, b)
+            *b != t && t.encloses(b)
         });
     }
 
