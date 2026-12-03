@@ -547,15 +547,9 @@ pub(crate) async fn timeout_miss(
 ) -> Option<anyhow::Error> {
     if step.action == "assert_no_alert" {
         let (root, _) = get_hierarchy_bounded(driver).await.ok()?;
-        let alert = golem_driver::common::find_alert(&root)?;
-        return Some(golem_events::coded(
-            golem_events::FailureCode::FlowUnexpectedlyPresent,
-            anyhow::anyhow!(
-                "an alert still shows after {:.1}s: {:?}",
-                timeout_ms as f64 / 1000.0,
-                golem_driver::common::alert_texts(&alert)
-            ),
-        ));
+        let alert = golem_driver::common::find_alert(&root)
+            .filter(|_| crate::actions::alert_matches(&root, step.on_text.as_deref()))?;
+        return Some(crate::actions::alert_still_shows(timeout_ms, &alert));
     }
     if step.action == "assert_alert" {
         let pattern = step
@@ -1127,6 +1121,12 @@ mod tests {
         assert_eq!(
             golem_events::extract_code(&err),
             Some(golem_events::FailureCode::FlowUnexpectedlyPresent)
+        );
+        let mut other = make_step("assert_no_alert");
+        other.on_text = Some("*location*".to_string());
+        assert!(
+            timeout_miss(&other, &driver, 3_000).await.is_none(),
+            "an alert the step does not name SHALL NOT be quoted as still showing"
         );
     }
 

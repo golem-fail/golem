@@ -697,7 +697,7 @@ See Branching (help("flow", "branching")) and Alerts (help("act", "alerts")). `c
 
 ### act
 
-<details><summary><code>help("act")</code> · Actions · 2651 chars · + 10 items, 41 sub-items</summary>
+<details><summary><code>help("act")</code> · Actions · 2649 chars · + 10 items, 41 sub-items</summary>
 
 Source: [src/actions-reference/00-intro.llm.md](src/actions-reference/00-intro.llm.md) (LLM text)
 
@@ -712,7 +712,7 @@ A step is one TOML inline table on one line. It is the same text as a step in a 
 
 Target an element with a selector:
 
-- `on_text = "Sign in"`: the text a user reads. Glob (`*`, `?`), case-insensitive, full string: `"Item *"`. Prefer it.
+- `on_text = "Sign in"`: the text a user reads. Glob (`*`, `?`), case-sensitive, full string: `"Item *"`. Prefer it.
 - `on_accessibility_label = "login"`: the accessibility label or id. Use it only to test that label (screen readers), or when the element has no text.
 - `on_below`, `on_above`, `on_right_of`, `on_left_of`: near another element. `on_index` picks one of several matches, from 0.
 - A group: `on = { text = "OK", below = "Confirm?" }`. help("selectors") has the rest.
@@ -3177,7 +3177,7 @@ Items (help("flow", item)):
 - timeout-multipliers: Each action's default timeout, as a multiple of step_timeout
 ````
 
-<details><summary><code>help("flow", "selectors")</code> · Selectors · 675 chars</summary>
+<details><summary><code>help("flow", "selectors")</code> · Selectors · 673 chars</summary>
 
 Source: [src/test-structure/30-step/10-selectors.md](src/test-structure/30-step/10-selectors.md)
 
@@ -3188,7 +3188,7 @@ Find the element a step acts on. Prefer `on_text`; use `on_accessibility_label` 
 
 | Selector | Description |
 |----------|-------------|
-| `on_text` | Match by visible text (glob, case-insensitive). **Preferred.** |
+| `on_text` | Match by visible text (glob, case-sensitive). **Preferred.** |
 | `on_accessibility_label` | Match the accessibility label or the identifier (glob). |
 | `on_below` / `on_above` / `on_right_of` / `on_left_of` | Position relative to an anchor element |
 
