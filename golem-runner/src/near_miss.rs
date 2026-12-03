@@ -65,11 +65,12 @@ pub(crate) fn hints(wanted: &str, visible: &[&str]) -> Vec<String> {
         }
     }
     // 3. A similar text, most similar first.
+    let wanted_lower = wanted.to_lowercase();
     let mut similar: Vec<(f64, &str)> = unique
         .iter()
         .map(|c| {
             (
-                strsim::normalized_damerau_levenshtein(&wanted.to_lowercase(), &c.to_lowercase()),
+                strsim::normalized_damerau_levenshtein(&wanted_lower, &c.to_lowercase()),
                 *c,
             )
         })

@@ -446,7 +446,7 @@ fn miss_error(
 /// timeout cut it off first (the resolver waits as long as the step): one
 /// more tree fetch, only on a failure. `None` when the step has no text or
 /// label selector, or its element is visible (the timeout had another
-/// cause).
+/// cause), or `auto_scroll` was still scrolling to it.
 pub(crate) async fn timeout_miss(
     step: &Step,
     driver: &dyn PlatformDriver,
@@ -458,9 +458,17 @@ pub(crate) async fn timeout_miss(
     }
     let (root, meta) = get_hierarchy_bounded(driver).await.ok()?;
     let (viewport, _, matches) = visible_matches(&root, meta.keyboard_height, &selector);
-    matches
-        .is_empty()
-        .then(|| miss_error(&selector, &root, &viewport, timeout_ms as f64 / 1000.0))
+    if !matches.is_empty()
+        || (step.auto_scroll == Some(true) && !find_elements(&root, &selector).is_empty())
+    {
+        return None;
+    }
+    Some(miss_error(
+        &selector,
+        &root,
+        &viewport,
+        timeout_ms as f64 / 1000.0,
+    ))
 }
 
 /// "\nhint: …" lines naming the visible texts (or labels) the selector
@@ -782,6 +790,28 @@ mod tests {
         assert!(timeout_miss(&make_step("launch"), &driver, 2000)
             .await
             .is_none());
+    }
+
+    // An off-screen element under auto_scroll SHALL be a plain timeout: the
+    // scroll ran out of time, and "use auto_scroll" would be wrong.
+    #[tokio::test]
+    async fn a_timed_out_auto_scroll_is_not_told_to_use_auto_scroll() {
+        let mut root = make_element("View", Bounds::new(0, 0, 375, 812));
+        root.children.push(make_element_with_text(
+            "Button",
+            "Choose",
+            Bounds::new(10, 3000, 100, 40),
+        ));
+        let driver = MockPlatformDriver::new(root);
+        let mut step = make_step("tap");
+        step.on_text = Some("Choose".to_string());
+        let off = timeout_miss(&step, &driver, 2000).await.expect("a miss");
+        assert_eq!(
+            golem_events::extract_code(&off),
+            Some(golem_events::FailureCode::FlowElementOffscreen)
+        );
+        step.auto_scroll = Some(true);
+        assert!(timeout_miss(&step, &driver, 2000).await.is_none());
     }
 
     // ── 4. resolve_element returns error when no elements match ──────
