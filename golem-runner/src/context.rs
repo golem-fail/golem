@@ -92,6 +92,9 @@ pub struct ExecutionContext<'a> {
     /// [`crate::single_step::execute_single_step`] reads a step's substeps
     /// from here: a caller with no event stream still gets them.
     pub substep_log: Mutex<Option<Vec<SubstepEvent>>>,
+    /// Set when the step's resolver found its element. A step that times
+    /// out after that is not reported as finding nothing.
+    pub resolved: AtomicBool,
     /// The environment and working directory `bash` and `run` start from,
     /// in place of this process's own. `None` inherits.
     pub child_env: Option<&'a golem_common::command::ChildEnv>,
@@ -182,6 +185,7 @@ impl<'a> ExecutionContext<'a> {
             dev: false,
             recovery: None,
             substep_log: Mutex::new(None),
+            resolved: AtomicBool::new(false),
             child_env: None,
             stop_at: None,
             stopped_at: None,
