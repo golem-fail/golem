@@ -6,8 +6,8 @@ What an MCP client receives from `golem mcp`, on one page: the instructions, the
 | Text | Characters |
 |------|-----------:|
 | Instructions | 477 |
-| Tool list (32 tools, as `tools/list` JSON) | 13616 |
-| Both, kept in context by most clients | 14093 |
+| Tool list (32 tools, as `tools/list` JSON) | 13639 |
+| Both, kept in context by most clients | 14116 |
 
 ## Instructions
 
@@ -237,12 +237,12 @@ Run the draft on the device: no setup, no teardown, app as is. Passing steps bec
 
 ### `draft_show`
 
-Draft as .test.toml text: the opened flow, or a new flow with block main.
+Draft as .test.toml text, after a comment with its status counts: the opened flow, or a new one.
 
-<details><summary>As <code>tools/list</code> sends it · 143 chars</summary>
+<details><summary>As <code>tools/list</code> sends it · 166 chars</summary>
 
 ```json
-{"name":"draft_show","description":"Draft as .test.toml text: the opened flow, or a new flow with block main.","inputSchema":{"type":"object"}}
+{"name":"draft_show","description":"Draft as .test.toml text, after a comment with its status counts: the opened flow, or a new one.","inputSchema":{"type":"object"}}
 ```
 
 </details>

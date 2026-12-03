@@ -640,12 +640,7 @@ impl Draft {
         };
         let shown = &all[range];
 
-        let mut out = format!("draft · {} steps", all.len());
-        let counts = self.counts().to_string();
-        if !counts.is_empty() {
-            out.push_str(&format!(": {counts}"));
-        }
-        out.push_str(&format!(" · cursor {}\n", self.cursor_text()));
+        let mut out = format!("{}\n", self.summary());
         for b in 0..self.block_count() {
             out.push_str(&self.block_header(b));
             let n = self.steps_len(b);
@@ -685,6 +680,21 @@ impl Draft {
             }
         }
         Ok(out)
+    }
+
+    /// `draft · 6 steps: 5 ✓ passed, 1 ? unverified · cursor before main:3`.
+    pub fn summary(&self) -> String {
+        let c = self.counts();
+        let mut out = format!(
+            "draft · {} steps",
+            c.passed + c.not_run + c.unverified + c.stale
+        );
+        let counts = c.to_string();
+        if !counts.is_empty() {
+            out.push_str(&format!(": {counts}"));
+        }
+        out.push_str(&format!(" · cursor {}", self.cursor_text()));
+        out
     }
 
     fn cursor_text(&self) -> String {

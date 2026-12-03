@@ -872,7 +872,7 @@ impl GolemMcp {
     }
 
     #[tool(
-        description = "Draft as .test.toml text: the opened flow, or a new flow with block main."
+        description = "Draft as .test.toml text, after a comment with its status counts: the opened flow, or a new one."
     )]
     async fn draft_show(
         &self,
