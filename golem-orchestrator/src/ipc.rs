@@ -1617,7 +1617,6 @@ mod tests {
         assert_eq!(over.repeat, 100, "repeat above 100 SHALL clamp down to 100");
     }
 
-    // 11. max_device_wait_ms becomes a Duration of that many milliseconds.
     #[test]
     fn pin_udids_are_read_and_absent_means_any_device() {
         let f = parse_submit_config(&serde_json::json!({"pin_udids": ["A", "B"]}));
@@ -1625,6 +1624,7 @@ mod tests {
         assert_eq!(parse_submit_config(&serde_json::json!({})).pin_udids, None);
     }
 
+    // 11. max_device_wait_ms becomes a Duration of that many milliseconds.
     #[test]
     fn parse_submit_config_max_device_wait_is_millis() {
         let f = parse_submit_config(&serde_json::json!({"max_device_wait_ms": 2500}));

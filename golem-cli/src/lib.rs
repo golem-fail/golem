@@ -688,10 +688,6 @@ fn record_no_record_conflict_warning(record: bool, no_record: bool) -> Option<&'
     }
 }
 
-/// Build the wire `config_json` from a resolved [`SuiteConfig`] plus the
-/// raw `--platform` / `--coverage` strings (carried verbatim for the
-/// server to re-derive), the already-parsed `--max-wait` milliseconds,
-/// and whether JUnit output is requested.
 /// The target query of `golem run --device/--os/--type`.
 fn run_target_query(
     device: Option<&str>,
@@ -707,6 +703,10 @@ fn run_target_query(
     })
 }
 
+/// Build the wire `config_json` from a resolved [`SuiteConfig`] plus the
+/// raw `--platform` / `--coverage` strings (carried verbatim for the
+/// server to re-derive), the already-parsed `--max-wait` milliseconds,
+/// and whether JUnit output is requested.
 fn build_config_json(
     config: &SuiteConfig,
     platform: Option<&str>,
