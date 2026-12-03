@@ -190,6 +190,26 @@ pub(crate) async fn restart_and_emit(
     outcome
 }
 
+/// A step timeout `e`, saying that the step ran again after its companion
+/// stopped answering: its time then covers several runs, each with its own
+/// timeout. Another failure is about the step, not its time: as it is.
+fn after_reruns(e: anyhow::Error, reruns: u32) -> anyhow::Error {
+    if reruns == 0
+        || golem_events::extract_code(&e) != Some(golem_events::FailureCode::FlowStepTimeout)
+    {
+        return e;
+    }
+    let message = format!(
+        "{}; the step ran {} times because golem's companion stopped answering, and each run has its own timeout",
+        golem_events::clean_msg(&e),
+        reruns + 1
+    );
+    golem_events::coded(
+        golem_events::FailureCode::FlowStepTimeout,
+        anyhow::anyhow!(message),
+    )
+}
+
 /// Whether a companion whose request timed out takes requests again within
 /// [`BUSY_WAIT`](crate::recovery::BUSY_WAIT), so a restart is not needed.
 async fn waited_until_free(driver: &dyn PlatformDriver, ctx: &ExecutionContext<'_>) -> bool {
@@ -229,6 +249,7 @@ pub(crate) async fn run_step_recovery(
 ) -> Result<StepOutcome> {
     use crate::recovery::{decide, is_companion_death, RecoveryDecision, MAX_COMPANION_RESTARTS};
     let mut result = initial;
+    let mut reruns = 0u32;
     loop {
         let code = match &result {
             // Success / warn / ignore: the step advanced — nothing to recover.
@@ -237,7 +258,7 @@ pub(crate) async fn run_step_recovery(
         };
         if !is_companion_death(code) {
             // A genuine test/app failure — leave it for normal handling.
-            return result;
+            return result.map_err(|e| after_reruns(e, reruns));
         }
         let state = witness.take_state();
         let decision = decide(state, *zero_progress, MAX_COMPANION_RESTARTS);
@@ -293,6 +314,7 @@ pub(crate) async fn run_step_recovery(
                     ));
                 }
                 witness.reset();
+                reruns += 1;
                 result =
                     execute_step_with_policy(step, step_driver, vars, base_timeout_ms, ctx, apps)
                         .await;
@@ -6358,6 +6380,34 @@ action = "screenshot"
             }
         }
         (fake.restart_count(), waits, passed)
+    }
+
+    #[test]
+    fn a_failure_after_a_rerun_says_the_step_ran_again() {
+        let timeout = golem_events::coded(
+            FailureCode::FlowStepTimeout,
+            anyhow::anyhow!("Step timed out after 10000ms"),
+        );
+        let e = after_reruns(timeout, 1);
+        assert_eq!(
+            e.to_string(),
+            "Step timed out after 10000ms; the step ran 2 times because golem's companion stopped answering, and each run has its own timeout"
+        );
+        assert_eq!(
+            golem_events::extract_code(&e),
+            Some(FailureCode::FlowStepTimeout)
+        );
+        let plain = after_reruns(anyhow::anyhow!("x"), 0);
+        assert_eq!(plain.to_string(), "x");
+        let mismatch = golem_events::coded(
+            FailureCode::FlowAssertionMismatch,
+            anyhow::anyhow!("expected 3, got 2"),
+        );
+        assert_eq!(
+            after_reruns(mismatch, 1).to_string(),
+            "expected 3, got 2",
+            "a failure other than a timeout SHALL NOT mention timeouts"
+        );
     }
 
     #[tokio::test]
