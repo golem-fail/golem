@@ -118,6 +118,7 @@ golem tree
 |-----|--------------|
 | [Installing golem](docs/distribution.md) | Install channels (brew, npm, curl, GitHub Action), runtime prerequisites, `golem doctor`. |
 | [CLI Reference](docs/cli-reference.md) | Every command and flag — `run`, `tree`, `probe`, `session`, `mcp`, `devices`, `init`, `create`, `install-script`, `doctor`. |
+| [Set Up a Project](docs/setup.md) | A new project in order: `golem.toml`, the install script, the first flow, first-launch prompts. |
 | [Test Structure](docs/test-structure.md) | Flow anatomy: blocks, steps, selectors, coverage strategies, subflows, data-driven tests, variables, fake-data generators, multi-app flows. |
 | [Selectors](docs/selectors.md) | The full selector reference: text/label/index/state, traits, relational + geometric `contains`/`inside`, nesting, and resolution order. |
 | [Actions Reference](docs/actions-reference.md) | The complete action vocabulary, grouped by category. |

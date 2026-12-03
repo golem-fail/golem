@@ -570,6 +570,7 @@ Each call that `help` answers, folded, with the answer as the LLM gets it and th
 help(topic) lists a topic's items; help(topic, item) gives one item.
 
 Topics:
+- setup: a new project in order: golem.toml, install script, first flow, first-launch prompts
 - act: the step notation and every action, in groups
 - selectors: how a step finds its element: text, label, anchors, traits
 - flow: the .test.toml file: blocks, branches, steps, vars, data, teardown, devices
@@ -577,6 +578,122 @@ Topics:
 - fake: fake data such as ${fake:email}, person, address, credit_card
 - codes: failure codes such as EF404: what each means and its fix
 ```
+
+### setup
+
+<details><summary><code>help("setup")</code> · Set Up a Project · 406 chars · + 4 items</summary>
+
+Source: [src/setup/00-intro.md](src/setup/00-intro.md)
+
+```text
+# Set Up a Project
+
+The steps in order. Each step links to the page that has the detail.
+
+Items (help("setup", item)):
+- project: golem init, then the app's [[apps]] entry
+- install: golem install-script writes it; golem runs it before each flow
+- first-flow: golem create, or record one over MCP; then golem run
+- first-launch-prompts: Preset permissions so prompts never show, or answer them in the flow
+```
+
+<details><summary><code>help("setup", "project")</code> · 1. golem.toml and the app · 400 chars</summary>
+
+Source: [src/setup/10-project.md](src/setup/10-project.md)
+
+````text
+## 1. `golem.toml` and the app
+
+`golem init` writes `golem.toml`, `flows/` and `.golem/`. Add each app to `[[apps]]`. Flows and steps refer to it by its `name`:
+
+```toml
+[[apps]]
+name = "app"
+bundle = "com.example.myapp"      # Expo: ios.bundleIdentifier / android.package in app.json
+```
+
+See Project config (help("flow", "project-config")) and the apps registry (help("install", "apps-registry")).
+````
+
+</details>
+
+<details><summary><code>help("setup", "install")</code> · 2. The install script · 570 chars</summary>
+
+Source: [src/setup/20-install.md](src/setup/20-install.md)
+
+````text
+## 2. The install script
+
+Without a script, golem expects the app to be installed already. A script builds and installs it before each flow:
+
+```bash
+golem install-script --list                                  # templates
+golem install-script --template expo --app app --path .      # no prompts; adds it to [[apps]]
+golem install-script --print expo                            # or: the template on stdout
+```
+
+See Quick start (help("install", "quick-start")) and Frameworks (help("install", "frameworks")). `golem doctor` checks the tools the scripts and golem need.
+````
+
+</details>
+
+<details><summary><code>help("setup", "first-flow")</code> · 3. The first flow · 431 chars</summary>
+
+Source: [src/setup/30-first-flow.md](src/setup/30-first-flow.md)
+
+````text
+## 3. The first flow
+
+`golem create <name>` writes `flows/<name>.test.toml`. Its `[[flow.apps.devices]]` say where it runs. See Flow (help("flow", "flow")).
+
+From an agent over MCP: `session_open`, record steps with `act`, then `export_flow` writes the checked file.
+
+```bash
+golem run flows/                       # every flow
+golem run flows/x.test.toml --device "iPhone 17"   # one device when several run
+```
+
+See `golem run`.
+````
+
+</details>
+
+<details><summary><code>help("setup", "first-launch-prompts")</code> · 4. First-launch prompts · 933 chars</summary>
+
+Source: [src/setup/40-first-launch-prompts.md](src/setup/40-first-launch-prompts.md)
+
+````text
+## 4. First-launch prompts
+
+A fresh app often asks for notifications, tracking (iOS) or location at launch. Preset them on the app, so no prompt shows:
+
+```toml
+[[flow.apps]]
+name = "app"
+permissions = { notifications = "allow", tracking = "deny" }
+```
+
+To test a prompt, set it to `ask` and answer it with `accept_alert` or `dismiss_alert`. See App permissions (help("act", "app-permissions")) for the modes and the iOS tools they need.
+
+A prompt you cannot preset, such as one from a third-party SDK, may or may not show. Branch on it, with a `timeout` and an else:
+
+```toml
+[[block]]
+name = "start"
+steps = [{ action = "launch", app = "app" }]
+branch = [
+  { if_alert = "*", timeout = 5000, goto = "answer_prompt" },
+  { goto = "home" },
+]
+```
+
+See Branching (help("flow", "branching")) and Alerts (help("act", "alerts")). `clear_data` (help("act", "clear_data")) does not bring back every prompt on iOS; it lists what it resets.
+````
+
+</details>
+
+</details>
+
 
 ### act
 
@@ -1202,7 +1319,7 @@ Terminate the app's process. The next `launch` starts it fresh. Without `app`, t
 
 </details>
 
-<details><summary><code>help("act", "clear_data")</code> · clear_data — Clear app data · 689 chars</summary>
+<details><summary><code>help("act", "clear_data")</code> · clear_data — Clear app data · 1337 chars</summary>
 
 Source: [src/actions-reference/40-app-lifecycle/40-clear_data.md](src/actions-reference/40-app-lifecycle/40-clear_data.md)
 
@@ -1216,6 +1333,17 @@ Clear the app's storage and cache. Without `app`, the flow's first app.
 ```
 
 iOS: simulator only; gate on `_hardware`. Android works on emulators and physical devices.
+
+What it resets:
+
+| | Android (`pm clear`) | iOS simulator |
+|---|---|---|
+| App files, cache, preferences | yes | yes: the data container, WebKit storage included |
+| Runtime permissions | yes, notifications included | camera, photos, location, tracking and the other privacy grants (`simctl privacy reset all`) |
+| Notification permission | yes | **no**: iOS keeps it outside the app's privacy grants |
+| Keychain, app-group containers | n/a | no |
+
+So after `clear_data` on iOS, the notification prompt does not show again. To see it, launch with `permissions = { notifications = "ask" }` (see App permissions (help("act", "app-permissions"))).
 
 To reset state on a physical iOS device, either drive the app's own "sign out" / "reset" affordance, or reinstall it (the install script runs before every flow; `GOLEM_REBUILD` forces a fresh build). Gate the step on device class if one flow must cover both:
 
@@ -3979,7 +4107,7 @@ The script installs only an artifact that the current build wrote. It fails if t
 
 </details>
 
-<details><summary><code>help("install", "expo")</code> · expo · 2290 chars</summary>
+<details><summary><code>help("install", "expo")</code> · expo · 2354 chars</summary>
 
 Source: [src/app-install/90-frameworks/40-expo.md](src/app-install/90-frameworks/40-expo.md)
 
@@ -3991,7 +4119,7 @@ Expo / React Native, one script for both platforms. `EXPO_BUILD_MODE` picks the 
 - `local` (default): `expo prebuild`, then a **Release** native build, then `simctl` or `adb` install. The build embeds the JS bundle, so the app runs without Metro. It needs no Expo account and no signing account on a simulator or emulator.
 - `eas`: an EAS cloud build, downloaded and installed. It uses the latest finished build unless `GOLEM_REBUILD=1`, and needs `EXPO_TOKEN`. **golem's own CI does not test this mode**, so try it on your project first.
 
-The script finds the package manager from the lockfile, and the iOS scheme from the generated project.
+The script finds the package manager from the lockfile. `IOS_SCHEME` may stay empty: the script then reads the scheme from the project that `expo prebuild` generates.
 
 The template is for Expo only: it needs `expo prebuild`. A **bare React Native** project (no `expo` dependency) commits its own `ios/` and `android/`; use **native-ios** and **native-android** for it.
 
