@@ -18,5 +18,8 @@
     "ios": "expo run:ios",
     "web": "expo start --web"
   },
-  "private": true
+  "private": true,
+  "overrides": {
+    "minimatch@10": "^11.0.10"
+  }
 }
