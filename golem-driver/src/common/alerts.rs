@@ -112,6 +112,17 @@ fn collect_non_button_text(el: &Element, texts: &mut Vec<String>) {
     }
 }
 
+/// An alert's texts other than its buttons, in order: the title, then the
+/// message. The alert's own text when it has no other.
+pub fn alert_texts(alert: &Element) -> Vec<String> {
+    let mut texts = Vec::new();
+    collect_non_button_text(alert, &mut texts);
+    if texts.is_empty() {
+        texts.extend(alert.text.clone().filter(|t| !t.is_empty()));
+    }
+    texts
+}
+
 /// Find all buttons in an alert element.
 pub fn find_alert_buttons(alert: &Element) -> Vec<Element> {
     let mut buttons = Vec::new();
