@@ -59,6 +59,17 @@ fn classify_transport(
     }
 }
 
+/// How the error for a companion's own watchdog starts. A coded error keeps
+/// only its message, so the message is how a caller tells it apart.
+pub const COMPANION_WATCHDOG: &str = "golem's companion stopped a call that ran past its own limit";
+
+/// Whether `e` is the companion's watchdog: the companion answered, so it is
+/// alive, but gave up on one call. A host-side request timeout is not.
+pub fn is_companion_watchdog(e: &anyhow::Error) -> bool {
+    golem_events::extract_code(e) == Some(golem_events::FailureCode::DeviceCompanionWedged)
+        && format!("{e:#}").contains(COMPANION_WATCHDOG)
+}
+
 /// Tag a non-success companion HTTP status where the meaning is unambiguous.
 /// A `504` is the companion's own main-thread watchdog (`runOnMain` deadline)
 /// firing — alive but wedged → `DeviceCompanionWedged` (D503). Other statuses
@@ -67,7 +78,7 @@ pub(crate) fn coded_status_err(status: reqwest::StatusCode, msg: String) -> anyh
     if status.as_u16() == COMPANION_WATCHDOG_HTTP_STATUS {
         golem_events::coded(
             golem_events::FailureCode::DeviceCompanionWedged,
-            anyhow::anyhow!(msg),
+            anyhow::anyhow!("{COMPANION_WATCHDOG}: {msg}"),
         )
     } else {
         anyhow::anyhow!(msg)
