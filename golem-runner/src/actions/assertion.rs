@@ -27,10 +27,6 @@ pub(crate) async fn handle_assert_not_visible(
     poll_for_absence(step, driver).await
 }
 
-/// Assert that an alert/dialog is currently displayed.
-///
-/// If the step has a `text` field, the alert element's text is glob-matched
-/// against it. If no `text` is provided, any alert satisfies the assertion.
 /// Whether an alert shows whose text matches `pattern` (any alert when
 /// `None`), as `assert_alert` matches it.
 pub(crate) fn alert_matches(root: &golem_element::Element, pattern: Option<&str>) -> bool {
@@ -50,13 +46,18 @@ pub(crate) fn alert_still_shows(timeout_ms: u64, alert: &golem_element::Element)
     )
 }
 
-/// Whether the alert's title or message matches `pattern`.
+/// Whether the alert's title or message matches `pattern`, compared as
+/// alert labels are: ignoring case and the typographic apostrophe, since an
+/// OS prompt's wording and capitals vary by OS version.
 fn text_matches(alert: &golem_element::Element, pattern: &str) -> bool {
+    let pattern = super::alert_buttons::normalize(pattern);
     let texts = golem_driver::common::alert_texts(alert);
     if texts.is_empty() {
-        return glob_match(pattern, "");
+        return glob_match(&pattern, "");
     }
-    texts.iter().any(|t| glob_match(pattern, t))
+    texts
+        .iter()
+        .any(|t| glob_match(&pattern, &super::alert_buttons::normalize(t)))
 }
 
 /// Assert that no alert shows (or none whose text matches `on_text`).
@@ -370,7 +371,7 @@ mod tests {
             ),
             make_element_with_text(
                 "StaticText",
-                "We use data for ads",
+                "We don’t sell data for ads",
                 Bounds::new(60, 240, 255, 20),
             ),
             make_element_with_text("Button", "Allow", Bounds::new(60, 300, 255, 40)),
@@ -385,13 +386,23 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{pattern}: {e}"));
         }
         let mut step = make_step("assert_alert");
+        step.on_text = Some("*TRACKING*".to_string());
+        handle_assert_alert(&step, &driver)
+            .await
+            .expect("case SHALL NOT matter");
+        let mut step = make_step("assert_alert");
+        step.on_text = Some("*don't sell*".to_string());
+        handle_assert_alert(&step, &driver)
+            .await
+            .expect("a straight apostrophe SHALL match iOS's curly one");
+        let mut step = make_step("assert_alert");
         step.on_text = Some("Allow".to_string());
         let err = handle_assert_alert(&step, &driver)
             .await
             .expect_err("a button label SHALL NOT match");
         assert!(
             err.to_string()
-                .ends_with(r#"it shows ["Allow tracking?", "We use data for ads"]"#),
+                .ends_with(r#"it shows ["Allow tracking?", "We don’t sell data for ads"]"#),
             "{err}"
         );
     }
