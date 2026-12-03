@@ -272,8 +272,12 @@ pub(crate) async fn run_step_recovery(
                 return Err(e);
             }
         }
+        let stayed_busy = result
+            .as_ref()
+            .is_err_and(|e| format!("{e:#}").contains(crate::resolution::STAYED_BUSY));
         let busy = code == Some(golem_events::FailureCode::DeviceCompanionWedged)
             && decision != RecoveryDecision::GiveUp
+            && !stayed_busy
             && waited_until_free(step_driver, ctx).await;
         match decision {
             RecoveryDecision::DeemDone => {
@@ -303,11 +307,23 @@ pub(crate) async fn run_step_recovery(
                 ));
             }
             RecoveryDecision::Retry if busy => {
-                // One more run for a stall. A second one means the step's
-                // timeout is too short for how slowly the companion answers
+                // One more run for a stall. A second one is either the
+                // companion's own limit, which no step timeout changes, or a
+                // step timeout too short for how slowly the companion answers
                 // now: a timeout, not a dead companion.
                 stalls += 1;
                 if stalls > 1 {
+                    if result
+                        .as_ref()
+                        .is_err_and(crate::resolution::is_fixed_limit_stall)
+                    {
+                        return Err(golem_events::coded(
+                            golem_events::FailureCode::DeviceCompanionWedged,
+                            anyhow::anyhow!(
+                                "a call to golem's companion stalled in two runs of this step: each ran past a fixed limit, which the step's timeout does not change. The app's screen may be slow to read"
+                            ),
+                        ));
+                    }
                     let timeout_ms = crate::policy::effective_timeout(step, base_timeout_ms);
                     return Err(golem_events::coded(
                         golem_events::FailureCode::FlowStepTimeout,
@@ -6471,6 +6487,76 @@ action = "screenshot"
             result.failed_reason
         );
         assert_eq!(fake.restart_count(), 0);
+    }
+
+    // A screen the companion's own limit cuts off every time: the message
+    // SHALL NOT send the reader to the step's timeout, which does not change
+    // that limit.
+    #[tokio::test]
+    async fn a_read_the_companion_always_gives_up_on_does_not_blame_the_timeout() {
+        let driver = MockPlatformDriver::new(hierarchy_with_text(&["OK"]));
+        driver.set_error_coded(
+            "get_hierarchy",
+            FailureCode::DeviceCompanionWedged,
+            &format!("{}: hierarchy", golem_driver::common::COMPANION_WATCHDOG),
+        );
+        driver.set_frees_up(Some(true));
+        let fake = FakeRecovery::new();
+        let mut ctx = test_ctx(Path::new("."));
+        ctx.recovery = Some(&fake);
+        let flow = make_flow(vec![make_block(Some("b"), vec![tap_step("OK")])]);
+        let result = execute_flow(
+            &flow,
+            &driver,
+            &mut VariableStore::new(),
+            None,
+            DEFAULT_TIMEOUT,
+            &mut ctx,
+            None,
+        )
+        .await
+        .expect("execute_flow");
+        assert!(!result.success);
+        assert_eq!(result.failed_code, Some(FailureCode::DeviceCompanionWedged));
+        let reason = result.failed_reason.unwrap_or_default();
+        assert!(
+            reason.contains("the step's timeout does not change"),
+            "{reason}"
+        );
+        assert!(!reason.contains("Raise the step's timeout"), "{reason}");
+        assert_eq!(fake.restart_count(), 0);
+    }
+
+    // A read that already waited for a companion that stayed busy SHALL
+    // restart it without waiting a second time.
+    #[tokio::test]
+    async fn a_read_that_waited_in_vain_restarts_without_a_second_wait() {
+        let driver = MockPlatformDriver::new(hierarchy_with_text(&["OK"]));
+        driver.set_error_on_calls(
+            "get_hierarchy",
+            FailureCode::DeviceCompanionWedged,
+            &format!("{}: hierarchy", golem_driver::common::COMPANION_WATCHDOG),
+            &[1],
+        );
+        driver.set_frees_up(Some(false));
+        let fake = FakeRecovery::new();
+        let mut ctx = test_ctx(Path::new("."));
+        ctx.recovery = Some(&fake);
+        let flow = make_flow(vec![make_block(Some("b"), vec![tap_step("OK")])]);
+        let result = execute_flow(
+            &flow,
+            &driver,
+            &mut VariableStore::new(),
+            None,
+            DEFAULT_TIMEOUT,
+            &mut ctx,
+            None,
+        )
+        .await
+        .expect("execute_flow");
+        assert!(result.success, "{:?}", result.failed_reason);
+        assert_eq!(fake.restart_count(), 1);
+        assert_eq!(count_calls(&driver, "wait_until_free"), 1);
     }
 
     #[tokio::test]
