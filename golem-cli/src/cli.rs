@@ -5,7 +5,7 @@ use std::path::PathBuf;
 // remove, or rename a command or flag, update that doc to match.
 
 #[derive(Parser, Debug)]
-#[command(name = "golem", about = "Mobile UI testing framework")]
+#[command(name = "golem", version, about = "Mobile UI testing framework")]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Commands,
@@ -902,6 +902,16 @@ mod tests {
             panic!("expected Run");
         };
         assert_eq!(run_hi.repeat, 100, "repeat=100 SHALL be accepted");
+    }
+
+    // `--version` and `-V` SHALL print golem's version, as agents check first.
+    #[test]
+    fn version_flag_prints_the_version() {
+        for flag in ["--version", "-V"] {
+            let err = Cli::try_parse_from(["golem", flag]).expect_err("clap exits");
+            assert_eq!(err.kind(), clap::error::ErrorKind::DisplayVersion);
+            assert!(err.to_string().contains(env!("CARGO_PKG_VERSION")), "{err}");
+        }
     }
 
     // 20. `--repeat 0` is below the range and SHALL be rejected
