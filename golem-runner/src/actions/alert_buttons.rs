@@ -133,9 +133,9 @@ pub(crate) fn rule_of_label(label: &str, step_buttons: &[String], answer: Answer
     }
 }
 
-fn by_label<'a>(buttons: &'a [Element], wanted: &[String]) -> Option<&'a Element> {
+fn by_label<'a, S: AsRef<str>>(buttons: &'a [Element], wanted: &[S]) -> Option<&'a Element> {
     wanted.iter().find_map(|w| {
-        let w = normalize(w);
+        let w = normalize(w.as_ref());
         buttons.iter().find(|b| normalize(label_of(b)) == w)
     })
 }
@@ -161,8 +161,7 @@ pub(crate) fn pick<'a>(
     }) {
         return Some((b, Rule::Id));
     }
-    let built: Vec<String> = built_in(answer).iter().map(|s| s.to_string()).collect();
-    if let Some(b) = by_label(buttons, &built) {
+    if let Some(b) = by_label(buttons, built_in(answer)) {
         return Some((b, Rule::BuiltIn));
     }
     match (answer, buttons) {
@@ -186,7 +185,7 @@ pub(crate) fn no_match_error(answer: Answer, labels: &[String]) -> anyhow::Error
         golem_events::FailureCode::FlowAlertInteraction,
         anyhow::anyhow!(
             "{action} failed: no button of the alert is one golem knows. Its buttons: {list}. \
-             Name the one to tap: {{ action = \"{action}\", buttons = [{example}] }}",
+             Name the one to tap, e.g. {{ action = \"{action}\", buttons = [{example}] }}",
             action = answer.action(),
         ),
     )
