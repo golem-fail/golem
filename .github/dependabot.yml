@@ -1,11 +1,12 @@
 # Dependabot scope.
 #
 # Only golem itself is worth automatic dependency PRs. `test-app`,
-# `test-app-e` and `test-app/src-tauri` are FIXTURES: apps that exist to be
-# driven by golem's own e2e on a simulator. Nothing in them ships — the npm
-# package contains `bin/` and `install.js`, and the release tarballs contain
-# the `golem` binary — so an advisory against a fixture's dependency has no
-# user-facing surface. It is a counter in the security tab, not a risk.
+# `test-app-c`, `test-app-e`, `test-app-n` and `test-app/src-tauri` are
+# FIXTURES: apps that exist to be driven by golem's own e2e on a simulator.
+# Nothing in them ships — the npm package contains `bin/` and `install.js`,
+# and the release tarballs contain the `golem` binary — so an advisory against
+# a fixture's dependency has no user-facing surface. It is a counter in the
+# security tab, not a risk.
 #
 # Left unscoped, those bumps arrive as PRs nobody can verify: `classify`
 # routes a lockfile-only diff as non-Rust, so every build check skips and
@@ -25,6 +26,22 @@ version: 2
 updates:
   - package-ecosystem: "npm"
     directory: "/test-app-e"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "*"
+
+  - package-ecosystem: "npm"
+    directory: "/test-app-c"
+    schedule:
+      interval: "monthly"
+    open-pull-requests-limit: 0
+    ignore:
+      - dependency-name: "*"
+
+  - package-ecosystem: "npm"
+    directory: "/test-app-n"
     schedule:
       interval: "monthly"
     open-pull-requests-limit: 0
