@@ -326,7 +326,7 @@ Poll until no element matching the selectors is visible on screen, or `timeout` 
 
 ### `assert_alert` — Assert alert is displayed
 
-Verify an alert or dialog shows. With `on_text`, its title or its message must match the glob; button labels do not count.
+Verify an alert or dialog shows. With `on_text`, its title or its message must match the glob, ignoring case; button labels do not count.
 
 ```toml
 { action = "assert_alert" }
@@ -335,7 +335,7 @@ Verify an alert or dialog shows. With `on_text`, its title or its message must m
 
 ### `assert_no_alert` — Assert no alert is displayed
 
-Verify that no alert or dialog shows, from the app or from the OS. It waits for a showing alert to go, up to the step's `timeout`. With `on_text`, only an alert whose title or message matches the glob fails it.
+Verify that no alert or dialog shows, from the app or from the OS. It waits for a showing alert to go, up to the step's `timeout`. With `on_text`, only an alert whose title or message matches the glob, ignoring case, fails it.
 
 ```toml
 { action = "assert_no_alert" }
