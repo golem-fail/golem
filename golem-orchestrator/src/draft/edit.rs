@@ -715,7 +715,7 @@ steps = [
     }
 
     // A timeout that looks larger can be shorter than the step's effective
-    // one; the reply says so, as the status changes (#450's blind test).
+    // one; the reply says so, as the status changes.
     #[test]
     fn a_shorter_effective_timeout_is_named() {
         let (_dir, d) = passed(FLOW);
