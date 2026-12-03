@@ -19,7 +19,7 @@ use crate::context::ExecutionContext;
 
 pub(crate) use app_lifecycle::apply_permissions_map;
 use app_lifecycle::{handle_clear_data, handle_launch, handle_stop};
-pub(crate) use assertion::alert_matches;
+pub(crate) use assertion::{alert_matches, alert_still_shows};
 use assertion::{
     handle_assert_alert, handle_assert_no_alert, handle_assert_not_visible, handle_assert_visible,
 };

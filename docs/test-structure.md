@@ -302,7 +302,7 @@ Find the element a step acts on. Prefer `on_text`; use `on_accessibility_label` 
 
 | Selector | Description |
 |----------|-------------|
-| `on_text` | Match by visible text (glob, case-insensitive). **Preferred.** |
+| `on_text` | Match by visible text (glob, case-sensitive). **Preferred.** |
 | `on_accessibility_label` | Match the accessibility label or the identifier (glob). |
 | `on_below` / `on_above` / `on_right_of` / `on_left_of` | Position relative to an anchor element |
 

@@ -38,6 +38,18 @@ pub(crate) fn alert_matches(root: &golem_element::Element, pattern: Option<&str>
         .is_some_and(|alert| pattern.is_none_or(|p| text_matches(&alert, p)))
 }
 
+/// An `assert_no_alert` failure: `alert` still shows after `timeout_ms`.
+pub(crate) fn alert_still_shows(timeout_ms: u64, alert: &golem_element::Element) -> anyhow::Error {
+    golem_events::coded(
+        golem_events::FailureCode::FlowUnexpectedlyPresent,
+        anyhow::anyhow!(
+            "an alert still shows after {:.1}s: {:?}",
+            timeout_ms as f64 / 1000.0,
+            golem_driver::common::alert_texts(alert)
+        ),
+    )
+}
+
 /// Whether the alert's title or message matches `pattern`.
 fn text_matches(alert: &golem_element::Element, pattern: &str) -> bool {
     let texts = golem_driver::common::alert_texts(alert);
@@ -61,12 +73,7 @@ pub(crate) async fn handle_assert_no_alert(step: &Step, driver: &dyn PlatformDri
             return Ok(());
         };
         if tokio::time::Instant::now() >= deadline {
-            crate::fail_code!(
-                golem_events::FailureCode::FlowUnexpectedlyPresent,
-                "an alert still shows after {:.1}s: {:?}",
-                timeout_ms as f64 / 1000.0,
-                alert.text.as_deref().unwrap_or(""),
-            );
+            return Err(alert_still_shows(timeout_ms, &alert));
         }
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
