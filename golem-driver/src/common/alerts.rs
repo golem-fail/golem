@@ -59,7 +59,8 @@ pub fn cover_with_alerts(root: &mut Element, alerts: Vec<Element>) {
 /// the screen's origin and holds a button. An activity's window fills the
 /// screen; a dialog's (an `AlertDialog`, a Compose dialog, the permission
 /// prompt) is inset. Inner layouts are not checked: any screen has inset
-/// frames that hold buttons.
+/// frames that hold buttons. Assumes a full-screen activity window: an app
+/// in split screen or a freeform window would read as a dialog.
 pub fn find_alert(root: &Element) -> Option<Element> {
     if let Some(alert) = find_typed_alert(root) {
         return Some(alert);

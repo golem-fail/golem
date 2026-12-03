@@ -884,7 +884,7 @@ mod tests {
     }
 
     // 44. A full-screen Android window is the app's own screen, though it
-    //     holds inset frames with buttons (test-app-b's Compose screen did).
+    //     holds inset frames with buttons.
     #[test]
     fn find_alert_skips_a_full_screen_window() {
         let tree = el(json!({
