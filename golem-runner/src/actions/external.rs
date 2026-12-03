@@ -578,6 +578,27 @@ pub(crate) async fn handle_accept_alert(
     driver: &dyn PlatformDriver,
     ctx: &crate::context::ExecutionContext<'_>,
 ) -> Result<()> {
+    answer_alert(step, driver, ctx, Answer::Accept).await
+}
+
+/// Refuse the current alert, with the button `alert_buttons::pick` names.
+pub(crate) async fn handle_dismiss_alert(
+    step: &Step,
+    driver: &dyn PlatformDriver,
+    ctx: &crate::context::ExecutionContext<'_>,
+) -> Result<()> {
+    answer_alert(step, driver, ctx, Answer::Dismiss).await
+}
+
+/// How often an alert step asks again while no alert is up.
+const ALERT_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
+async fn answer_alert(
+    step: &Step,
+    driver: &dyn PlatformDriver,
+    ctx: &crate::context::ExecutionContext<'_>,
+    answer: Answer,
+) -> Result<()> {
     let buttons_param = step_buttons(step)?;
     // Two-phase resolve:
     //
@@ -624,16 +645,16 @@ pub(crate) async fn handle_accept_alert(
         // Preferred over the poke below because the UI-interruption-monitor
         // fires only at iOS's discretion.
         // `CheckTree` on platforms without a system-alert layer.
-        match answer_system_alert(driver, Answer::Accept, &buttons_param, ctx).await? {
+        match answer_system_alert(driver, answer, &buttons_param, ctx).await? {
             SystemAlertStep::Done => return Ok(()),
             SystemAlertStep::Poll => {
-                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                tokio::time::sleep(ALERT_POLL).await;
                 continue;
             }
             SystemAlertStep::CheckTree => {}
         }
         if let Some(alert) = alert {
-            return tap_alert_button(&alert, Answer::Accept, &buttons_param, driver, ctx).await;
+            return tap_alert_button(&alert, answer, &buttons_param, driver, ctx).await;
         }
         // Re-poke every iteration: a system permission prompt (iOS) appears
         // asynchronously after the triggering action, so a single early poke
@@ -644,11 +665,12 @@ pub(crate) async fn handle_accept_alert(
         // (in-app alerts are tapped + returned above), so it can't disturb a
         // UIAlertController the test means to drive; the poke's own tap lands
         // at the app-frame top edge, clear of app UI. Not with `buttons`: the
-        // monitor answers with its own labels, not the step's.
-        if buttons_param.is_empty() {
+        // monitor answers with its own labels, not the step's. Not to
+        // dismiss: the monitor only accepts.
+        if answer == Answer::Accept && buttons_param.is_empty() {
             let _ = driver.poke_for_system_alert().await;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        tokio::time::sleep(ALERT_POLL).await;
     }
 }
 
@@ -808,37 +830,6 @@ async fn wait_for_alert_gone(driver: &dyn PlatformDriver) -> Result<()> {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
     Ok(())
-}
-
-/// Refuse the current alert, with the button `alert_buttons::pick` names.
-pub(crate) async fn handle_dismiss_alert(
-    step: &Step,
-    driver: &dyn PlatformDriver,
-    ctx: &crate::context::ExecutionContext<'_>,
-) -> Result<()> {
-    let buttons_param = step_buttons(step)?;
-    // No internal deadline — the step's timeout governs (see
-    // accept_alert for rationale).
-    loop {
-        // The tree first, then SpringBoard (see accept_alert).
-        let alert = match crate::resolution::get_hierarchy_bounded(driver).await {
-            Err(e) if crate::recovery::is_companion_death_err(&e) => return Err(e),
-            Err(_) => None,
-            Ok((root, _meta)) => golem_driver::common::find_alert(&root),
-        };
-        match answer_system_alert(driver, Answer::Dismiss, &buttons_param, ctx).await? {
-            SystemAlertStep::Done => return Ok(()),
-            SystemAlertStep::Poll => {
-                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                continue;
-            }
-            SystemAlertStep::CheckTree => {}
-        }
-        if let Some(alert) = alert {
-            return tap_alert_button(&alert, Answer::Dismiss, &buttons_param, driver, ctx).await;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-    }
 }
 
 #[cfg(test)]
@@ -1312,6 +1303,35 @@ mod tests {
     }
 
     // ── dismiss_alert tests ───────────────────────────────────────────
+
+    // A tree read that fails, as one can while a system prompt comes up,
+    // SHALL be polled again, not fail the step; as accept_alert does.
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn dismiss_alert_reads_the_tree_again_after_a_failed_read() {
+        let mut root = make_element("View", Bounds::new(0, 0, 375, 812));
+        let mut alert = make_element("Alert", Bounds::new(50, 200, 275, 150));
+        alert.children.push(make_element_with_text(
+            "Button",
+            "Cancel",
+            Bounds::new(60, 310, 80, 30),
+        ));
+        root.children.push(alert);
+        let driver = MockPlatformDriver::new(root);
+        driver.set_error_on_calls(
+            "get_hierarchy",
+            golem_events::FailureCode::FlowStepTimeout,
+            "tree read timed out",
+            &[1],
+        );
+        let ctx = test_ctx(Path::new("."));
+        handle_dismiss_alert(&make_step("dismiss_alert"), &driver, &ctx)
+            .await
+            .expect("dismiss_alert SHALL ride out one failed read");
+        assert_eq!(
+            driver.get_calls().iter().filter(|c| c.0 == "tap").count(),
+            1
+        );
+    }
 
     #[tokio::test(flavor = "current_thread", start_paused = true)]
     async fn dismiss_alert_taps_first_button() {

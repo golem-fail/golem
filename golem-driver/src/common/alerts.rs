@@ -143,8 +143,9 @@ fn is_compose_answer(el: &Element) -> bool {
     el.clickable && el.children.iter().any(unlabelled_button)
 }
 
-/// A Compose dialog button: a clickable node holding its label as a text
-/// node and an unlabelled `Button` node that only carries the role. It is
+/// A dialog button made of a clickable node holding its label as a text
+/// node and an unlabelled `Button` node that only carries the role, as
+/// Jetpack Compose reports one; any toolkit with that shape reads the same. It is
 /// one button, labelled with its text and tapped on the clickable node.
 fn compose_answer(el: &Element) -> Option<Element> {
     if !is_compose_answer(el) {
