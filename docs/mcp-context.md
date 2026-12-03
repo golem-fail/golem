@@ -3057,7 +3057,7 @@ A device must match every key given. A skipped block's `next` and `[[block.branc
 
 </details>
 
-<details><summary><code>help("flow", "branching")</code> · Branching · 2887 chars</summary>
+<details><summary><code>help("flow", "branching")</code> · Branching · 3085 chars</summary>
 
 Source: [src/test-structure/20-block/20-branching.md](src/test-structure/20-block/20-branching.md)
 
@@ -3080,7 +3080,7 @@ The app opens on either screen. golem waits for the first one to show, and goes 
 
 **The arms race.** golem checks the arms after the block's steps finish (for a `for_each` block, after the last row; for a `run_flow` block, after the child flow returns). It first waits for the screen to settle, then reads one tree on each poll and checks each arm on it, in order. The first arm that matches wins.
 
-- `if_visible`, `if_not_visible` and `if_alert` wait for their condition up to the timeout of `assert_visible`. Set `timeout` (in ms) on the arm to change that. `timeout = 0` checks once.
+- `if_visible`, `if_not_visible` and `if_alert` wait for their condition up to the timeout of `assert_visible`. Set `timeout` (in ms) on the arm to change that. `timeout = 0` checks once. The timeout starts before the screen settles and covers the checks, not the tree read in progress, so an arm can wait a second or two longer on a slow screen. The results record how long it waited.
 - `if_var` arms are checked once, at once. A `timeout` on one is an error.
 
 | Condition | Matches when |

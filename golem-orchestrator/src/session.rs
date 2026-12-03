@@ -2317,9 +2317,11 @@ async fn act(work: &mut Work, step: &str, tree: bool, comment: Option<&str>) -> 
         toon.push_str(indent);
         toon.push_str(line.trim_start());
         toon.push('\n');
+        let (restart_ms, stalled) = golem_report::recovery(&report.substeps);
         let notes = [
+            recovery_note(restart_ms, stalled),
             step_passed
-                .then(|| slow_warning(report.duration_ms, *timeout_ms))
+                .then(|| slow_warning(report.duration_ms.saturating_sub(restart_ms), *timeout_ms))
                 .flatten(),
             fix_line(&report.outcome),
         ];
@@ -2577,6 +2579,21 @@ fn fix_line(outcome: &golem_report::StepOutcome) -> Option<String> {
         _ => return None,
     };
     (code != golem_events::FailureCode::Uncoded).then(|| format!("fix: {}", code.fix()))
+}
+
+/// A note for a step whose time includes getting the companion back, which
+/// its timeout does not count.
+fn recovery_note(restart_ms: u64, stalled: bool) -> Option<String> {
+    if restart_ms > 0 {
+        return Some(format!(
+            "note: {:.1}s of it went on restarting golem's companion; the timeout does not count that",
+            restart_ms as f64 / 1000.0
+        ));
+    }
+    stalled.then(|| {
+        "note: golem's companion stalled and then answered; the timeout does not count the wait"
+            .to_string()
+    })
 }
 
 fn slow_warning(duration_ms: u64, timeout_ms: u64) -> Option<String> {
@@ -4238,6 +4255,31 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
             slow_warning(9_000, 10_000).as_deref(),
             Some("warning: took 9s of its 10s timeout · consider timeout = 18000")
         );
+    }
+
+    #[test]
+    fn time_spent_on_the_companion_is_named_and_not_counted_as_slow() {
+        assert_eq!(recovery_note(0, false), None);
+        assert_eq!(
+            recovery_note(13_113, false).as_deref(),
+            Some("note: 13.1s of it went on restarting golem's companion; the timeout does not count that")
+        );
+        assert!(recovery_note(0, true).is_some_and(|n| n.contains("stalled")));
+        let substeps = [
+            golem_report::SubstepDetail::CompanionRestarted {
+                attempt: 1,
+                max: 3,
+                reconnect_ms: 13_113,
+            },
+            golem_report::SubstepDetail::CompanionBusy { waited_ms: 40 },
+        ];
+        let (recovery, stalled) = golem_report::recovery(&substeps);
+        assert!(stalled);
+        assert_eq!(
+            slow_warning(28_847 - recovery, 10_000),
+            Some("warning: took 15.7s of its 10s timeout · consider timeout = 32000".to_string())
+        );
+        assert_eq!(slow_warning(16_000 - recovery, 10_000), None);
     }
 
     #[test]

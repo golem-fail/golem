@@ -545,6 +545,18 @@ pub struct BranchEntry {
     pub after_steps: usize,
 }
 
+/// Time a step spent restarting its companion, and whether the companion
+/// stalled and then answered. The step's timeout counts neither.
+pub fn recovery(substeps: &[SubstepDetail]) -> (u64, bool) {
+    substeps
+        .iter()
+        .fold((0, false), |(ms, stalled), s| match s {
+            SubstepDetail::CompanionRestarted { reconnect_ms, .. } => (ms + reconnect_ms, stalled),
+            SubstepDetail::CompanionBusy { .. } => (ms, true),
+            _ => (ms, stalled),
+        })
+}
+
 impl FlowReport {
     /// Flow was deliberately spared by a coverage-group gate — a peer
     /// run in a `coverage = "one"` group already met the goal. These

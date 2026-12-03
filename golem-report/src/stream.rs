@@ -24,6 +24,19 @@ const BOLD_YELLOW: &str = "\x1b[1;33m"; // SKIP / WARN, [install ...] tag
 const BOLD_MAGENTA: &str = "\x1b[1;35m"; // bundle ID identity
 const BOLD: &str = "\x1b[1m"; // action names, device name
 
+/// `(companion restart 11.6s)` or `(companion stalled)` for a step whose
+/// time includes getting the companion back, which its timeout does not
+/// count; `None` when it has none. A stall has no time: most of it went on
+/// the request that timed out, which golem does not time separately.
+fn recovery_tag<'a>(subs: impl Iterator<Item = &'a golem_events::SubstepEvent>) -> Option<String> {
+    let details: Vec<crate::SubstepDetail> = subs.map(crate::SubstepDetail::from).collect();
+    match crate::recovery(&details) {
+        (0, false) => None,
+        (0, true) => Some("(companion stalled)".to_string()),
+        (r, _) => Some(format!("(companion restart {:.1}s)", r as f64 / 1000.0)),
+    }
+}
+
 // Threshold (ms) above which a successful step is annotated SLOW.
 const SLOW_THRESHOLD_MS: u64 = 5_000;
 
@@ -639,6 +652,16 @@ pub async fn stream_human(
                                 "SLOW".to_string()
                             });
                         }
+                        if let Some(note) = pending_substeps
+                            .get(&event.device_id.0)
+                            .and_then(|subs| recovery_tag(subs.iter().map(|(_, s)| s)))
+                        {
+                            tags.push(if use_color {
+                                format!("{BOLD_YELLOW}{note}{RESET}")
+                            } else {
+                                note
+                            });
+                        }
                         let tag_str = if tags.is_empty() {
                             String::new()
                         } else {
@@ -1168,6 +1191,26 @@ fn format_host_diagnostic(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_step_that_recovered_its_companion_says_so() {
+        use golem_events::SubstepEvent;
+        let restart = SubstepEvent::CompanionRestarted {
+            attempt: 1,
+            max: 3,
+            reconnect_ms: 11_582,
+        };
+        let busy = SubstepEvent::CompanionBusy { waited_ms: 5_100 };
+        assert_eq!(recovery_tag([].iter()), None);
+        assert_eq!(
+            recovery_tag([busy.clone()].iter()).as_deref(),
+            Some("(companion stalled)")
+        );
+        assert_eq!(
+            recovery_tag([restart].iter()).as_deref(),
+            Some("(companion restart 11.6s)")
+        );
+    }
 
     // 1. flow_index_width: 0 total still needs one digit (max(1)).
     #[test]
