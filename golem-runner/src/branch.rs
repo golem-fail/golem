@@ -75,6 +75,16 @@ pub async fn evaluate_branch(
         let tree = if wants_tree {
             match read_tree(driver, first).await {
                 Ok(t) => Some(t),
+                // A stall, as while an OS prompt comes up: wait for the
+                // companion, then poll again, as a step does.
+                Err(e)
+                    if golem_events::extract_code(&e)
+                        == Some(golem_events::FailureCode::DeviceCompanionWedged)
+                        && driver.wait_until_free(crate::recovery::BUSY_WAIT).await
+                            == Some(true) =>
+                {
+                    None
+                }
                 Err(e) if crate::recovery::is_companion_death_err(&e) => return Err(e),
                 Err(_) if deadlines.iter().flatten().any(|d| Instant::now() < *d) => None,
                 Err(e) => return Err(e),
@@ -598,6 +608,25 @@ mod tests {
             }
         );
         assert_eq!(d.waited_ms, 0);
+    }
+
+    // The read after a permission prompt can stall; the branch waits for the
+    // companion and goes on, as a step does, instead of failing the flow.
+    #[tokio::test(start_paused = true)]
+    async fn a_stalled_read_waits_for_the_companion_and_goes_on() {
+        let driver = MockPlatformDriver::new(hierarchy_with_text(&["Home"]));
+        driver.set_error_on_calls(
+            "get_hierarchy",
+            golem_events::FailureCode::DeviceCompanionWedged,
+            "slow",
+            &[1],
+        );
+        driver.set_frees_up(Some(true));
+        let block = block_of(vec![cond_if_visible("Home", "home")]);
+        let d = evaluate_branch(&block, &driver, &make_vars(&[]), 10_000)
+            .await
+            .expect("Home shows after the stall");
+        assert_eq!(d.goto, "home");
     }
 
     #[tokio::test]
