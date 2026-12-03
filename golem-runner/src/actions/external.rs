@@ -612,10 +612,8 @@ pub(crate) async fn handle_accept_alert(
         // alert is up.
         //
         // A system prompt (iOS SpringBoard) blocks the app's own hierarchy
-        // fetch, so this can error while the prompt is up. Tolerate a *transient*
-        // error and keep poking rather than aborting the accept — bailing here
-        // was why a slow-to-appear permission prompt intermittently went
-        // unhandled. But a companion DEATH won't answer a re-poll: propagate
+        // fetch, so this can error while the prompt is up: keep polling. But a
+        // companion DEATH won't answer a re-poll: propagate
         // it so the step surfaces the death code (not a swallowed EF408) and the
         // step loop's commit-aware recovery can fire.
         let alert = match crate::resolution::get_hierarchy_bounded(driver).await {
@@ -626,7 +624,7 @@ pub(crate) async fn handle_accept_alert(
         // SpringBoard answers its alert by label: the tree's last button is
         // not always the affirmative (the photo prompt's is the middle one).
         // Preferred over the poke below because the UI-interruption-monitor
-        // fires only at iOS's discretion (~40% misses on the photo prompt).
+        // fires only at iOS's discretion.
         // `CheckTree` on platforms without a system-alert layer.
         match answer_system_alert(driver, Answer::Accept).await? {
             SystemAlertStep::Done => return Ok(()),
