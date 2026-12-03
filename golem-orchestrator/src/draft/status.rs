@@ -689,7 +689,7 @@ impl Draft {
 
     fn cursor_text(&self) -> String {
         match &self.insertion {
-            None => "in a new block \"main\"".to_string(),
+            None => "in a new block \"main\", which the next act makes".to_string(),
             Some(ins) => {
                 let len = self.steps_len(ins.block);
                 match ins.at.filter(|at| *at < len) {

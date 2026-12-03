@@ -2508,10 +2508,13 @@ async fn draft_run(
     let (outcome, at) = match &result {
         Ok(r) if !r.success => (
             format!(
-                "failed at {}:{} {}: {}",
+                "failed at {}:{} {}: {}{}",
                 r.failed_block.as_deref().unwrap_or("?"),
                 r.failed_step.map_or(0, |i| i + 1),
                 r.failed_action.as_deref().unwrap_or("?"),
+                r.failed_code
+                    .map(|c| format!("{} ", c.render(golem_events::Severity::Error)))
+                    .unwrap_or_default(),
                 r.failed_reason.as_deref().unwrap_or_default()
             ),
             r.failed_block
@@ -2523,7 +2526,7 @@ async fn draft_run(
                 format!("stopped before {s}"),
                 Some((s.block.clone(), s.step)),
             ),
-            None => ("ran to the end".to_string(), None),
+            None => (ran_to_the_end(&work.draft), None),
         },
         // A failure outside a step, as in a branch check: right after the
         // last step that passed, where the flow stopped.
@@ -2548,6 +2551,17 @@ async fn draft_run(
         if passed.len() == 1 { "" } else { "s" },
         taken.join("\n")
     )))
+}
+
+/// A run that reached the end of its path. Steps it did not pass stay
+/// as they were: a branch the run did not take skips them.
+fn ran_to_the_end(draft: &crate::draft::Draft) -> String {
+    let c = draft.counts();
+    match c.not_run + c.unverified + c.stale {
+        0 => "ran to the end".to_string(),
+        1 => "ran to the end; 1 step is not on the path it took".to_string(),
+        n => format!("ran to the end; {n} steps are not on the path it took"),
+    }
 }
 
 /// A warning for a step that passed in half its timeout or more: on a
@@ -2709,6 +2723,25 @@ mod tests {
             runtime_id: None,
             device_type_id: None,
         }
+    }
+
+    // A run that reached its end SHALL say when steps of the draft did not
+    // run, as on a branch it did not take: the draft lists them as not run.
+    #[test]
+    fn ran_to_the_end_counts_the_steps_it_did_not_run() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("f.test.toml");
+        std::fs::write(
+            &path,
+            "[flow]\nname = \"f\"\n\n[[block]]\nname = \"main\"\nsteps = [\n  { action = \"tap\", on_text = \"A\" },\n]\n",
+        )
+        .expect("write");
+        let draft = crate::draft::Draft::from_file(&path).expect("draft");
+        assert_eq!(
+            ran_to_the_end(&draft),
+            "ran to the end; 1 step is not on the path it took"
+        );
+        assert_eq!(ran_to_the_end(&new_draft(&device(), &[])), "ran to the end");
     }
 
     // A registered app's draft names it only; its bundle stays in
@@ -4393,7 +4426,7 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
         );
         assert!(
             restarted.starts_with(
-                "draft_run · 2 steps passed · failed at two:2 fail: the second step of two"
+                "draft_run · 2 steps passed · failed at two:2 fail: EF400 the second step of two"
             ),
             "{restarted}"
         );
