@@ -5774,6 +5774,77 @@ action = "screenshot"
         );
     }
 
+    // iOS: the companion taps "Allow" on a permission prompt, then stalls and
+    // dies on the next tree read. The answer landed, so the step is done; a
+    // retry would wait for an alert that is gone and time out.
+    #[tokio::test]
+    async fn recovery_an_alert_answered_before_a_death_is_done() {
+        let driver = MockPlatformDriver::new(hierarchy_with_text(&["Home"]));
+        driver.set_system_alert(golem_driver::SystemAlertAnswer::Tapped("Allow".into()));
+        let first_read = first_read_after_answer().await;
+        driver.set_error_on_calls(
+            "get_hierarchy",
+            FailureCode::DeviceCompanionWedged,
+            "wedged",
+            &[first_read, first_read + 1, first_read + 2],
+        );
+        let fake = FakeRecovery::new();
+        let mut vars = VariableStore::new();
+        let mut ctx = test_ctx(Path::new("."));
+        ctx.recovery = Some(&fake);
+        let step = Step {
+            action: "accept_alert".to_string(),
+            ..Default::default()
+        };
+        let flow = make_flow(vec![make_block(Some("b"), vec![step])]);
+
+        let result = execute_flow(
+            &flow,
+            &driver,
+            &mut vars,
+            None,
+            DEFAULT_TIMEOUT,
+            &mut ctx,
+            None,
+        )
+        .await
+        .expect("execute_flow SHALL not hard-error");
+
+        assert!(result.success, "{:?}", result.failed_reason);
+        assert_eq!(fake.restart_count(), 1);
+        assert_eq!(count_calls(&driver, "accept_system_alert"), 1);
+    }
+
+    /// The number of the first `get_hierarchy` call after `accept_alert`
+    /// gets its answer, in a clean run of the same flow.
+    async fn first_read_after_answer() -> u32 {
+        let probe = MockPlatformDriver::new(hierarchy_with_text(&["Home"]));
+        probe.set_system_alert(golem_driver::SystemAlertAnswer::Tapped("Allow".into()));
+        let step = Step {
+            action: "accept_alert".to_string(),
+            ..Default::default()
+        };
+        let flow = make_flow(vec![make_block(Some("b"), vec![step])]);
+        let mut ctx = test_ctx(Path::new("."));
+        let _ = execute_flow(
+            &flow,
+            &probe,
+            &mut VariableStore::new(),
+            None,
+            DEFAULT_TIMEOUT,
+            &mut ctx,
+            None,
+        )
+        .await;
+        probe
+            .get_calls()
+            .iter()
+            .take_while(|c| c.0 != "accept_system_alert")
+            .filter(|c| c.0 == "get_hierarchy")
+            .count() as u32
+            + 1
+    }
+
     // double_tap (Bug 2 mirror): the second tap dies with a clean connect-refused
     // (NotCommitted) — the double-tap did not complete, so the step retries.
     // type_text-style false-pass cannot occur because both taps go through the
