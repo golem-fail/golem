@@ -278,7 +278,7 @@ Expo / React Native, one script for both platforms. `EXPO_BUILD_MODE` picks the 
 - `local` (default): `expo prebuild`, then a **Release** native build, then `simctl` or `adb` install. The build embeds the JS bundle, so the app runs without Metro. It needs no Expo account and no signing account on a simulator or emulator.
 - `eas`: an EAS cloud build, downloaded and installed. It uses the latest finished build unless `GOLEM_REBUILD=1`, and needs `EXPO_TOKEN`. **golem's own CI does not test this mode**, so try it on your project first.
 
-The script finds the package manager from the lockfile, and the iOS scheme from the generated project.
+The script finds the package manager from the lockfile. `IOS_SCHEME` may stay empty: the script then reads the scheme from the project that `expo prebuild` generates.
 
 The template is for Expo only: it needs `expo prebuild`. A **bare React Native** project (no `expo` dependency) commits its own `ios/` and `android/`; use **native-ios** and **native-android** for it.
 

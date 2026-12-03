@@ -25,6 +25,11 @@ include!(concat!(env!("OUT_DIR"), "/help_parts.rs"));
 /// (topic, page, what it covers).
 const TOPICS: &[(&str, &str, &str)] = &[
     (
+        "setup",
+        "setup",
+        "a new project in order: golem.toml, install script, first flow, first-launch prompts",
+    ),
+    (
         "act",
         "actions-reference",
         "the step notation and every action, in groups",
