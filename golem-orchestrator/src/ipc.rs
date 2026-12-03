@@ -1764,8 +1764,6 @@ mod tests {
         assert!(queue_wait_from_json(&serde_json::Value::Null).is_zero());
     }
 
-    // 15. socket_path_in builds `<base>/.golem/golem.sock` under the
-    //     supplied base and materializes the `.golem` directory.
     #[test]
     fn a_socket_path_longer_than_the_os_allows_is_refused() {
         assert!(check_socket_path(Path::new("/tmp/golem.sock")).is_ok());
@@ -1780,6 +1778,8 @@ mod tests {
         );
     }
 
+    // 15. socket_path_in builds `<base>/.golem/golem.sock` under the
+    //     supplied base and materializes the `.golem` directory.
     #[test]
     fn socket_path_in_builds_path_under_supplied_base() {
         let base = std::env::temp_dir().join(format!("golem-sockpath-test-{}", std::process::id()));

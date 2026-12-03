@@ -985,7 +985,6 @@ mod tests {
         assert_eq!(exit_code(&checks), 1);
     }
 
-    // 5. A non-writable state dir fails the gate regardless of drivability.
     #[test]
     fn a_socket_path_too_long_fails() {
         let mut f = base_facts();
@@ -1002,6 +1001,7 @@ mod tests {
         );
     }
 
+    // 5. A non-writable state dir fails the gate regardless of drivability.
     #[test]
     fn unwritable_state_dir_fails() {
         let mut f = base_facts();
