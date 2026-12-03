@@ -190,21 +190,24 @@ pub(crate) async fn restart_and_emit(
     outcome
 }
 
-/// `e`, saying that the step ran again after its companion stopped
-/// answering: its time then covers several runs, each with its own timeout.
+/// A step timeout `e`, saying that the step ran again after its companion
+/// stopped answering: its time then covers several runs, each with its own
+/// timeout. Another failure is about the step, not its time: as it is.
 fn after_reruns(e: anyhow::Error, reruns: u32) -> anyhow::Error {
-    if reruns == 0 {
+    if reruns == 0
+        || golem_events::extract_code(&e) != Some(golem_events::FailureCode::FlowStepTimeout)
+    {
         return e;
     }
-    let runs = reruns + 1;
     let message = format!(
-        "{}; the step ran {runs} times because golem's companion stopped answering, and each run has its own timeout",
-        golem_events::clean_msg(&e)
+        "{}; the step ran {} times because golem's companion stopped answering, and each run has its own timeout",
+        golem_events::clean_msg(&e),
+        reruns + 1
     );
-    match golem_events::extract_code(&e) {
-        Some(code) => golem_events::coded(code, anyhow::anyhow!(message)),
-        None => anyhow::anyhow!(message),
-    }
+    golem_events::coded(
+        golem_events::FailureCode::FlowStepTimeout,
+        anyhow::anyhow!(message),
+    )
 }
 
 /// Whether a companion whose request timed out takes requests again within
@@ -6396,6 +6399,15 @@ action = "screenshot"
         );
         let plain = after_reruns(anyhow::anyhow!("x"), 0);
         assert_eq!(plain.to_string(), "x");
+        let mismatch = golem_events::coded(
+            FailureCode::FlowAssertionMismatch,
+            anyhow::anyhow!("expected 3, got 2"),
+        );
+        assert_eq!(
+            after_reruns(mismatch, 1).to_string(),
+            "expected 3, got 2",
+            "a failure other than a timeout SHALL NOT mention timeouts"
+        );
     }
 
     #[tokio::test]

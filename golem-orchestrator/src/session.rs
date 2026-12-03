@@ -2591,7 +2591,8 @@ fn recovery_note(restart_ms: u64, stalled: bool) -> Option<String> {
         ));
     }
     stalled.then(|| {
-        "note: golem's companion stalled for a few seconds and then answered; the timeout does not count the wait".to_string()
+        "note: golem's companion stalled and then answered; the timeout does not count the wait"
+            .to_string()
     })
 }
 

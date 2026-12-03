@@ -29,17 +29,8 @@ const BOLD: &str = "\x1b[1m"; // action names, device name
 /// count; `None` when it has none. A stall has no time: most of it went on
 /// the request that timed out, which golem does not time separately.
 fn recovery_tag<'a>(subs: impl Iterator<Item = &'a golem_events::SubstepEvent>) -> Option<String> {
-    let (mut restart, mut stalled) = (0u64, false);
-    for s in subs {
-        match s {
-            golem_events::SubstepEvent::CompanionRestarted { reconnect_ms, .. } => {
-                restart += reconnect_ms;
-            }
-            golem_events::SubstepEvent::CompanionBusy { .. } => stalled = true,
-            _ => {}
-        }
-    }
-    match (restart, stalled) {
+    let details: Vec<crate::SubstepDetail> = subs.map(crate::SubstepDetail::from).collect();
+    match crate::recovery(&details) {
         (0, false) => None,
         (0, true) => Some("(companion stalled)".to_string()),
         (r, _) => Some(format!("(companion restart {:.1}s)", r as f64 / 1000.0)),
@@ -1199,6 +1190,7 @@ fn format_host_diagnostic(
 
 #[cfg(test)]
 mod tests {
+    use super::*;
 
     #[test]
     fn a_step_that_recovered_its_companion_says_so() {
@@ -1219,8 +1211,6 @@ mod tests {
             Some("(companion restart 11.6s)")
         );
     }
-
-    use super::*;
 
     // 1. flow_index_width: 0 total still needs one digit (max(1)).
     #[test]
