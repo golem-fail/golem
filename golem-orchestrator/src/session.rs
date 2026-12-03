@@ -1016,9 +1016,8 @@ impl Work {
 }
 
 /// A new draft for a session on `device`, with the session's first app.
-/// A draft for the session's app. Its bundle is written only for an app
-/// `golem.toml` does not register (`bundle_app` names such an app by its
-/// bundle): a copy of a registered bundle is a second place to update.
+/// Its bundle is written only for an app `golem.toml` does not register:
+/// `bundle_app` names such an app by its bundle.
 fn new_draft(device: &DeviceInfo, apps: &[golem_parser::AppConfig]) -> crate::draft::Draft {
     let os = format!("{}:latest", device.platform);
     let app = apps.first().and_then(|a| {
@@ -2646,8 +2645,6 @@ mod tests {
         }
     }
 
-    /// An empty project directory, shared by the tests that need no
-    /// project files: the system temp root holds other tests' files.
     // A registered app's draft names it only; its bundle stays in
     // golem.toml. A session opened with only a bundle keeps it (#444).
     #[test]
@@ -2664,6 +2661,8 @@ mod tests {
         assert!(text.contains("bundle = \"com.example.only\""), "{text}");
     }
 
+    /// An empty project directory, shared by the tests that need no
+    /// project files: the system temp root holds other tests' files.
     fn empty_project() -> PathBuf {
         let dir = std::env::temp_dir().join("golem-session-tests-empty-project");
         std::fs::create_dir_all(&dir).expect("empty project");

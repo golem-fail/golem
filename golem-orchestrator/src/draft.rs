@@ -63,8 +63,9 @@ pub struct Exported {
 impl Draft {
     /// An empty draft: `[flow]` with `name`, and one `[[flow.apps]]` entry
     /// for the app the session drives when there is one.
-    /// `app` is the app's name, its bundle when `golem.toml` does not set
-    /// it, and the devices' `os`.
+    ///
+    /// `app` is (name, bundle, os); `bundle` only when `golem.toml` does not
+    /// register the app.
     pub fn new(name: &str, app: Option<(&str, Option<&str>, &str)>) -> Draft {
         let mut text = format!("[flow]\nname = {}\n", toml_string(name));
         if let Some((app_name, bundle, os)) = app {
