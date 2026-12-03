@@ -186,7 +186,6 @@ fn has_button_descendant(el: &Element) -> bool {
 
 #[cfg(test)]
 mod tests {
-
     use super::*;
     use golem_element::{filter_viewport, Bounds, Viewport};
 
