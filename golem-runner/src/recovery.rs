@@ -239,16 +239,18 @@ impl<'a> WitnessDriver<'a> {
             *self.state.lock().expect("witness state poisoned") = s;
         }
     }
-}
 
-impl WitnessDriver<'_> {
-    /// A tapped button is a mutation; no alert, or no button to tap, is not.
+    /// A tapped button, or an error that may have followed a tap, is the
+    /// step's mutation; no alert, or no button to tap, changes nothing.
     fn note_alert_answer(
         &self,
         method: &'static str,
         result: &anyhow::Result<golem_driver::SystemAlertAnswer>,
     ) {
-        if !matches!(result, Ok(a) if !matches!(a, golem_driver::SystemAlertAnswer::Tapped(_))) {
+        if matches!(
+            result,
+            Err(_) | Ok(golem_driver::SystemAlertAnswer::Tapped(_))
+        ) {
             self.note_mutation(method, result);
         }
     }
@@ -408,8 +410,7 @@ impl PlatformDriver for WitnessDriver<'_> {
     }
 
     // An alert button tap in the companion commits the step: a death after it
-    // (iOS can stall the tree right after a permission grant) must not re-run
-    // `accept_alert`, whose alert is gone by then.
+    // must not re-run `accept_alert`, whose alert is gone by then.
     async fn accept_system_alert(
         &self,
         labels: &[String],
