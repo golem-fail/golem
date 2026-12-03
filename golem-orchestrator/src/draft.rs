@@ -1446,6 +1446,17 @@ steps = [{ action = "assert_visible", on_text = "Done" }]
         let (_dir, mut d) = draft_of(&looped);
         let err = d.block_split_at("main:2", "tail").expect_err("for_each");
         assert!(format!("{err:#}").contains("for_each"), "{err:#}");
+        for (key, value) in [("run_flow", "\"other.test.toml\""), ("save_to", "\"out\"")] {
+            let text = INLINE.replace(
+                "name = \"main\"\nsteps",
+                &format!("name = \"main\"\n{key} = {value}\nsteps"),
+            );
+            let (_dir, mut d) = draft_of(&text);
+            let before = d.text();
+            let err = d.block_split_at("main:2", "tail").expect_err(key);
+            assert!(format!("{err:#}").contains(key), "{err:#}");
+            assert_eq!(d.text(), before, "a refused split SHALL change nothing");
+        }
     }
 
     #[test]

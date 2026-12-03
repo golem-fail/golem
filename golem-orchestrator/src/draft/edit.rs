@@ -334,6 +334,15 @@ impl Draft {
     /// `record`, so its steps run as before; the old block gets `next = to`
     /// and keeps `max_iterations`. Returns the new block's index.
     pub fn block_split(&mut self, name: &str, at: usize, to: &str) -> Result<usize> {
+        let before = self.clone();
+        let result = self.split(name, at, to);
+        if result.is_err() {
+            *self = before;
+        }
+        result
+    }
+
+    fn split(&mut self, name: &str, at: usize, to: &str) -> Result<usize> {
         let b = self
             .block_index(name)
             .with_context(|| format!("the draft has no block named {name:?}"))?;
