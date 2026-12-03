@@ -770,6 +770,19 @@ impl PlatformDriver for IosDriver {
         Ok(())
     }
 
+    async fn wait_until_free(&self, within: std::time::Duration) -> Option<bool> {
+        let deadline = tokio::time::Instant::now() + within;
+        loop {
+            if self.client.main_thread_free().await {
+                return Some(true);
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Some(false);
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        }
+    }
+
     async fn companion_alive(&self) -> Option<bool> {
         Some(self.client.check_health().await.is_ok())
     }

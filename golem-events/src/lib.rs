@@ -822,6 +822,11 @@ pub enum SubstepEvent {
         max: u32,
         reconnect_ms: u64,
     },
+    /// A request timed out, but the companion took requests again within
+    /// `waited_ms`, so golem did not restart it.
+    CompanionBusy {
+        waited_ms: u64,
+    },
     /// The selector matched `count` visible elements and the step acted on
     /// the first, `picked`; `others` describes up to three more, as
     /// `"label" @x,y (type)`. Shown in `act` results, not in `golem run`.

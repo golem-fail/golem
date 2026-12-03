@@ -190,6 +190,19 @@ pub(crate) async fn restart_and_emit(
     outcome
 }
 
+/// Whether a companion whose request timed out takes requests again within
+/// [`BUSY_WAIT`](crate::recovery::BUSY_WAIT), so a restart is not needed.
+async fn waited_until_free(driver: &dyn PlatformDriver, ctx: &ExecutionContext<'_>) -> bool {
+    let started = Instant::now();
+    let free = driver.wait_until_free(crate::recovery::BUSY_WAIT).await == Some(true);
+    if free {
+        ctx.substep(golem_events::SubstepEvent::CompanionBusy {
+            waited_ms: started.elapsed().as_millis() as u64,
+        });
+    }
+    free
+}
+
 /// Commit-aware recovery for a single step. Given the step's initial outcome:
 /// pass through anything that isn't a companion-death failure; otherwise use
 /// the witnessed [`MutationState`](crate::recovery::MutationState) to decide.
@@ -237,18 +250,25 @@ pub(crate) async fn run_step_recovery(
                 return Err(e);
             }
         }
+        let busy = code == Some(golem_events::FailureCode::DeviceCompanionWedged)
+            && decision != RecoveryDecision::GiveUp
+            && waited_until_free(step_driver, ctx).await;
         match decision {
             RecoveryDecision::DeemDone => {
                 // The mutation committed; restart so the next step has a live
                 // companion, then treat this step as done. Best-effort: even if
                 // the restart fails, the action already landed.
-                let _ = restart_and_emit(recovery, ctx, zero_progress.saturating_add(1)).await;
+                if !busy {
+                    let _ = restart_and_emit(recovery, ctx, zero_progress.saturating_add(1)).await;
+                }
                 return Ok(StepOutcome::Success);
             }
             RecoveryDecision::FailAmbiguous => {
                 // Restart so `if_fail`/teardown run against a live companion,
                 // but keep the D507 verdict — the landing is unknowable.
-                let _ = restart_and_emit(recovery, ctx, zero_progress.saturating_add(1)).await;
+                if !busy {
+                    let _ = restart_and_emit(recovery, ctx, zero_progress.saturating_add(1)).await;
+                }
                 return result;
             }
             RecoveryDecision::GiveUp => {
@@ -262,7 +282,10 @@ pub(crate) async fn run_step_recovery(
             }
             RecoveryDecision::Retry => {
                 *zero_progress += 1;
-                if let Err(e) = restart_and_emit(recovery, ctx, *zero_progress).await {
+                if busy {
+                    // Counted all the same, so a companion that keeps timing
+                    // out still runs into the restart budget.
+                } else if let Err(e) = restart_and_emit(recovery, ctx, *zero_progress).await {
                     // Can't retry against a companion we couldn't bring back.
                     return Err(golem_events::coded(
                         golem_events::FailureCode::DeviceCompanionUnrecoverable,
@@ -6293,6 +6316,94 @@ action = "screenshot"
             vec![(1u32, MAX_COMPANION_RESTARTS)],
             "a single restart SHALL emit exactly one CompanionRestarted breadcrumb as 1/{MAX_COMPANION_RESTARTS}"
         );
+    }
+
+    /// Run one `tap OK` step whose first tree read times out (D503), with the
+    /// companion freeing up or not. Returns the restarts, the busy waits, and
+    /// whether the flow passed.
+    async fn tap_after_a_wedge(frees_up: Option<bool>) -> (u32, Vec<u64>, bool) {
+        use crate::context::TestHarness;
+        use golem_events::{EventKind, SubstepEvent};
+        let driver = MockPlatformDriver::new(hierarchy_with_text(&["OK"]));
+        driver.set_error_on_calls(
+            "get_hierarchy",
+            FailureCode::DeviceCompanionWedged,
+            "timed out",
+            &[1],
+        );
+        driver.set_frees_up(frees_up);
+        let fake = FakeRecovery::new();
+        let mut harness = TestHarness::new(Path::new("."), &[]);
+        let flow = make_flow(vec![make_block(Some("b"), vec![tap_step("OK")])]);
+        let passed = {
+            let mut ctx = harness.ctx();
+            ctx.recovery = Some(&fake);
+            execute_flow(
+                &flow,
+                &driver,
+                &mut VariableStore::new(),
+                None,
+                DEFAULT_TIMEOUT,
+                &mut ctx,
+                None,
+            )
+            .await
+            .expect("execute_flow")
+            .success
+        };
+        let mut waits = Vec::new();
+        while let Some(ev) = harness.try_recv() {
+            if let EventKind::Substep(SubstepEvent::CompanionBusy { waited_ms }) = ev.kind {
+                waits.push(waited_ms);
+            }
+        }
+        (fake.restart_count(), waits, passed)
+    }
+
+    #[tokio::test]
+    async fn a_wedged_companion_that_frees_up_is_not_restarted() {
+        let (restarts, waits, passed) = tap_after_a_wedge(Some(true)).await;
+        assert!(passed);
+        assert_eq!(restarts, 0);
+        assert_eq!(waits.len(), 1, "the wait SHALL show in the step's substeps");
+    }
+
+    #[tokio::test]
+    async fn a_wedged_companion_that_stays_stuck_is_restarted() {
+        let (restarts, waits, passed) = tap_after_a_wedge(Some(false)).await;
+        assert!(passed);
+        assert_eq!(restarts, 1);
+        assert!(waits.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_dead_companion_is_restarted_without_waiting() {
+        let driver = MockPlatformDriver::new(hierarchy_with_text(&["OK"]));
+        driver.set_error_on_calls(
+            "get_hierarchy",
+            FailureCode::DeviceCompanionUnreachable,
+            "connection refused",
+            &[1],
+        );
+        driver.set_frees_up(Some(true));
+        let fake = FakeRecovery::new();
+        let mut ctx = test_ctx(Path::new("."));
+        ctx.recovery = Some(&fake);
+        let flow = make_flow(vec![make_block(Some("b"), vec![tap_step("OK")])]);
+        let result = execute_flow(
+            &flow,
+            &driver,
+            &mut VariableStore::new(),
+            None,
+            DEFAULT_TIMEOUT,
+            &mut ctx,
+            None,
+        )
+        .await
+        .expect("execute_flow");
+        assert!(result.success);
+        assert_eq!(fake.restart_count(), 1);
+        assert_eq!(count_calls(&driver, "wait_until_free"), 0);
     }
 
     // Without a recovery hook, a companion death fails the step as before — the

@@ -246,6 +246,18 @@ impl CompanionClient {
         (ms > 0).then(|| std::time::Duration::from_millis(ms))
     }
 
+    /// Whether the companion's main thread is free: the iOS companion runs
+    /// every XCUITest call on it, so a call that hangs blocks all the others.
+    pub async fn main_thread_free(&self) -> bool {
+        let url = format!("{}/main-free", self.base_url());
+        self.client
+            .get(&url)
+            .timeout(std::time::Duration::from_secs(3))
+            .send()
+            .await
+            .is_ok_and(|r| r.status().is_success())
+    }
+
     /// Check companion health and return device info.
     ///
     /// Returns `Ok(health)` if the companion is running and responsive.
