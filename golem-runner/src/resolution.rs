@@ -475,9 +475,9 @@ fn miss_error(
 }
 
 /// The matches as separate things on screen. A match whose frame is the
-/// same as, or around, another match's is the same element drawn twice, as
-/// React Native draws a text and its accessibility container: only the
-/// innermost counts.
+/// same as, or around, another match's is the same element reported twice,
+/// such as a text inside its accessibility container (React Native reports
+/// both, with one text): only the innermost counts.
 fn distinct_on_screen<'a>(matches: &[&'a Element]) -> Vec<&'a Element> {
     let mut out: Vec<&Element> = Vec::new();
     for &m in matches {
@@ -934,8 +934,8 @@ mod tests {
             .is_empty());
     }
 
-    // React Native draws a text and its accessibility container with the
-    // same frame, or one inside the other: one element, no note (#492).
+    // A text and its accessibility container, with the same frame or one
+    // inside the other, are one element: no note.
     #[tokio::test]
     async fn the_same_element_drawn_twice_is_one_match() {
         let container = make_element_with_text("Other", "Log in", Bounds::new(100, 620, 80, 40));
