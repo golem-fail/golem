@@ -8,7 +8,7 @@ use golem_element::Element;
 
 pub use alerts::{alert_texts, cover_with_alerts, detect_anr, find_alert, find_alert_buttons};
 pub use hierarchy::{parse_hierarchy, CornerPosition, CutoutRect, HierarchyMeta, RoundedCorner};
-pub use http::{CompanionClient, CompanionHealth};
+pub use http::{is_companion_watchdog, CompanionClient, CompanionHealth, COMPANION_WATCHDOG};
 
 pub(crate) use hierarchy::{
     build_backspace_body, build_gesture_body, build_long_press_body, build_swipe_body,
