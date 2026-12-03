@@ -2048,7 +2048,7 @@ async fn run_op_checked(work: &mut Work, op: &Op, status: &Arc<Mutex<Status>>) -
         } => act(work, step, *tree, comment.as_deref()).await,
         // The status as a comment, so the text stays the file export writes.
         Op::DraftShow => OpResult::Draft(format!(
-            "# {} (draft_steps: each step's)\n{}",
+            "# {}; draft_steps lists each step's status\n{}",
             work.draft.summary(),
             work.draft.text()
         )),
