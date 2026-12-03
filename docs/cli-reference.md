@@ -20,6 +20,8 @@
 - [`golem doctor`](#golem-doctor)
 - [The daemon](#the-daemon)
 
+`golem --version` (or `-V`) prints golem's version.
+
 ## `golem run`
 
 Run one or more test flows.
