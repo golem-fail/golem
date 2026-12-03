@@ -113,9 +113,29 @@ impl Draft {
         Ok((b, i))
     }
 
+    /// The step's effective timeout before and after `new` replaces the
+    /// step at `at`, when `new` changes only the timeout and makes it
+    /// shorter: such an edit makes the step unverified, though it can look
+    /// like a longer timeout (a `launch` that presets notifications already
+    /// waits 11 times the base).
+    pub fn shorter_timeout(&self, at: &str, new: &str) -> Result<Option<(u64, u64)>> {
+        let (b, i) = self.locate(at)?;
+        Ok(self
+            .timeouts_if_only_timeout_changes(&self.step_line(b, i), new)?
+            .filter(|(before, after)| after < before))
+    }
+
     /// Whether `new` is `old` with only a larger effective timeout, or the
     /// same step.
     fn same_but_longer_timeout(&self, old: &str, new: &str) -> Result<bool> {
+        Ok(self
+            .timeouts_if_only_timeout_changes(old, new)?
+            .is_some_and(|(before, after)| after >= before))
+    }
+
+    /// The effective timeouts of `old` and `new` when they differ in
+    /// nothing else; `None` when they do.
+    fn timeouts_if_only_timeout_changes(&self, old: &str, new: &str) -> Result<Option<(u64, u64)>> {
         let without_timeout = |line: &str| -> Result<Vec<(String, String)>> {
             let mut pairs: Vec<(String, String)> = parse_inline(line)?
                 .iter()
@@ -126,13 +146,13 @@ impl Draft {
             Ok(pairs)
         };
         if without_timeout(old)? != without_timeout(new)? {
-            return Ok(false);
+            return Ok(None);
         }
         let parse = golem_parser::inline::parse_step_inline;
         let base = self.base_timeout_ms();
         let before = golem_runner::policy::effective_timeout(&parse(old)?.step, base);
         let after = golem_runner::policy::effective_timeout(&parse(new)?.step, base);
-        Ok(after >= before)
+        Ok(Some((before, after)))
     }
 
     /// `[flow.options] step_timeout`, else golem's default.
@@ -692,6 +712,38 @@ steps = [
         )
         .expect("smaller");
         assert_eq!(marks(&d), "main:1~ main:2? main:3? retry:1~ spare:1✓");
+    }
+
+    // A timeout that looks larger can be shorter than the step's effective
+    // one; the reply says so, as the status changes.
+    #[test]
+    fn a_shorter_effective_timeout_is_named() {
+        let (_dir, d) = passed(FLOW);
+        assert!(matches!(
+            d.shorter_timeout(
+                "main:2",
+                r#"{ action = "tap", on_text = "Log in", timeout = 1000 }"#
+            )
+            .expect("shorter"),
+            Some((before, 1000)) if before > 1000
+        ));
+        assert_eq!(
+            d.shorter_timeout(
+                "main:2",
+                r#"{ action = "tap", on_text = "Log in", timeout = 99000 }"#
+            )
+            .expect("longer"),
+            None
+        );
+        assert_eq!(
+            d.shorter_timeout(
+                "main:2",
+                r#"{ action = "tap", on_text = "Sign in", timeout = 1000 }"#
+            )
+            .expect("another step"),
+            None,
+            "a change beyond the timeout is not about the timeout"
+        );
     }
 
     #[test]
