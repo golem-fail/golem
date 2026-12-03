@@ -316,11 +316,6 @@ pub(crate) async fn run_step_recovery(
                         ),
                     ));
                 }
-                witness.reset();
-                reruns += 1;
-                result =
-                    execute_step_with_policy(step, step_driver, vars, base_timeout_ms, ctx, apps)
-                        .await;
             }
             RecoveryDecision::Retry => {
                 *zero_progress += 1;
@@ -331,13 +326,12 @@ pub(crate) async fn run_step_recovery(
                         e.context("companion restart failed during recovery"),
                     ));
                 }
-                witness.reset();
-                reruns += 1;
-                result =
-                    execute_step_with_policy(step, step_driver, vars, base_timeout_ms, ctx, apps)
-                        .await;
             }
         }
+        witness.reset();
+        reruns += 1;
+        result =
+            execute_step_with_policy(step, step_driver, vars, base_timeout_ms, ctx, apps).await;
     }
 }
 
