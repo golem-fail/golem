@@ -365,6 +365,14 @@ impl DraftEdit {
                 draft.block_delete(name)?;
                 return Ok(None);
             }
+            DraftEdit::BlockSplit { at, name } => {
+                let b = draft.block_split_at(at, name)?;
+                let old = at.split_once(':').map_or(at.as_str(), |(block, _)| block);
+                return Ok(Some(format!(
+                    "note: {old:?} now has next = {name:?}, and {name:?} took over {old:?}'s next and branches; block_link changes either\n{}",
+                    draft.listing_near(b, 0)
+                )));
+            }
             _ => {}
         }
         self.apply_add(draft).map(|()| None)
@@ -382,7 +390,6 @@ impl DraftEdit {
                 next,
                 branches,
             } => draft.block_link(block, next.as_deref(), branches.as_deref()),
-            DraftEdit::BlockSplit { at, name } => draft.block_split_at(at, name).map(|_| ()),
             DraftEdit::TeardownAdd { step, comment } => {
                 draft.teardown_add(&line(step)?, comment.as_deref())
             }
@@ -397,7 +404,8 @@ impl DraftEdit {
             | DraftEdit::StepDelete { .. }
             | DraftEdit::StepMove { .. }
             | DraftEdit::BlockRename { .. }
-            | DraftEdit::BlockDelete { .. } => Ok(()),
+            | DraftEdit::BlockDelete { .. }
+            | DraftEdit::BlockSplit { .. } => Ok(()),
         }
     }
 }
@@ -2038,7 +2046,12 @@ async fn run_op_checked(work: &mut Work, op: &Op, status: &Arc<Mutex<Status>>) -
             tree,
             comment,
         } => act(work, step, *tree, comment.as_deref()).await,
-        Op::DraftShow => OpResult::Draft(work.draft.text()),
+        // The status as a comment, so the text stays the file export writes.
+        Op::DraftShow => OpResult::Draft(format!(
+            "# {} (draft_steps: each step's)\n{}",
+            work.draft.summary(),
+            work.draft.text()
+        )),
         Op::DraftSteps(q) => match work.draft.steps_with_mixins(q, &work.project_root) {
             Ok(text) => OpResult::Draft(text),
             Err(e) => OpResult::Failed(format!("{e:#}")),
@@ -2723,6 +2736,32 @@ mod tests {
             runtime_id: None,
             device_type_id: None,
         }
+    }
+
+    // block_split SHALL say that it set the old block's next, which a
+    // block_link that follows has to know.
+    #[test]
+    fn block_split_says_what_it_did_to_next() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("f.test.toml");
+        std::fs::write(
+            &path,
+            "[flow]\nname = \"f\"\n\n[[block]]\nname = \"main\"\nsteps = [\n  { action = \"tap\", on_text = \"A\" },\n  { action = \"tap\", on_text = \"B\" },\n]\n",
+        )
+        .expect("write");
+        let mut draft = crate::draft::Draft::from_file(&path).expect("draft");
+        let reply = DraftEdit::BlockSplit {
+            at: "main:2".into(),
+            name: "tail".into(),
+        }
+        .apply(&mut draft)
+        .expect("split")
+        .expect("a reply");
+        assert!(
+            reply.starts_with("note: \"main\" now has next = \"tail\", and \"tail\" took over \"main\"'s next and branches"),
+            "{reply}"
+        );
+        assert!(reply.contains("tail:1"), "{reply}");
     }
 
     // A run that reached its end SHALL say when steps of the draft did not
@@ -4488,7 +4527,14 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
         .await;
         assert!(matches!(added.result, OpResult::Act { passed: true, .. }));
         match run(&s, Op::DraftShow).await.result {
-            OpResult::Draft(t) => assert!(t.contains("# unverified"), "{t}"),
+            OpResult::Draft(t) => {
+                assert!(t.contains("# unverified"), "{t}");
+                assert!(
+                    t.starts_with("# draft · ")
+                        && t.lines().next().is_some_and(|l| l.contains("? unverified")),
+                    "draft_show SHALL open with the draft's status: {t}"
+                );
+            }
             other => panic!("{other:?}"),
         }
         let edited = run(&s, Op::Edit(DraftEdit::StepDelete { at: "two:3".into() })).await;
