@@ -117,8 +117,8 @@ fn action_multiplier(step: &Step) -> u64 {
         // by a slow launch in the same flow (observed in
         // app_lifecycle.test on Pixel 7a: app loaded ~25s after stop,
         // but step timed out at 15s).
-        // Setting iOS notifications restarts the companion (12-15 s), inside
-        // the launch step.
+        // Setting notifications restarts the iOS companion (12-15 s) inside
+        // the launch step. Android needs no restart, but only waits longer.
         "launch" if sets_permission(step, "notifications") => 11,
         "launch" | "stop" => 5,
 
@@ -1375,7 +1375,6 @@ mod tests {
         }
     }
 
-    // -----------------------------------------------------------------
     #[test]
     fn launch_setting_notifications_gets_room_for_a_companion_restart() {
         let mut launch = Step {
@@ -1395,6 +1394,7 @@ mod tests {
         assert_eq!(effective_timeout(&launch, 5_000), 55_000);
     }
 
+    // -----------------------------------------------------------------
     // 22. stop also gets 5x like launch
     // -----------------------------------------------------------------
     #[test]

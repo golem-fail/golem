@@ -1163,11 +1163,10 @@ impl PlatformDriver for AndroidDriver {
             {
                 let args: Vec<&str> = cmd.iter().map(String::as_str).collect();
                 let result = self.adb(&args).await;
-                // Best-effort, so as not to fail where a bare `pm grant` used
-                // to pass: the rest of a refused group (location's coarse and
-                // background), which an app need not declare and which older
-                // Android refuses `pm` on; and the flag cleanup after a grant,
-                // checked only on Android 14 and 16.
+                // Best effort, so as not to fail where a bare `pm grant`
+                // passes: after a grant, the flag cleanup that follows it;
+                // after a refusal, the rest of the group (location's coarse
+                // and background), which an app need not declare.
                 let optional = if grants { j > 0 } else { i > 0 };
                 if optional {
                     continue;

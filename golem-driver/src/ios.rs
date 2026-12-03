@@ -8,18 +8,10 @@ use anyhow::{bail, Context, Result};
 use async_trait::async_trait;
 use golem_element::Element;
 
-/// Map a cross-platform permission shorthand + mode to the corresponding
-/// `simctl privacy` service token. Matches the Android normalizer's
-/// vocabulary so flows stay platform-agnostic. `location` folds its mode into
-/// the token: `always` → `location-always`, otherwise → `location` (the
-/// grant/revoke verb carries the enable/disable).
-///
-/// Notifications aren't here: iOS doesn't accept a `notifications` simctl token
-/// and Android prompts identically when the app first requests
-/// `POST_NOTIFICATIONS` — let the prompt fire and use `accept_alert` instead.
 /// The `simctl privacy` services that put `permission` in `mode`.
 /// `kTCCServiceUserTracking` is missing from `simctl privacy`'s help, but
 /// `simctl` accepts it and it drives the App Tracking Transparency prompt.
+/// `notifications` is not a `simctl privacy` service; see `ios_notifications_value`.
 fn ios_simctl_tokens(permission: &str, mode: &str) -> Result<Vec<&'static str>> {
     Ok(match permission {
         "camera" => vec!["camera"],
