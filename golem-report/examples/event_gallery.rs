@@ -174,6 +174,7 @@ fn all_substeps() -> Vec<SubstepEvent> {
             max: 3,
             reconnect_ms: 4200,
         },
+        SubstepEvent::CompanionBusy { waited_ms: 3500 },
         SubstepEvent::AlertButton {
             label: "Don’t Allow".into(),
             rule: "built-in label".into(),
@@ -707,6 +708,7 @@ fn _substep_exhaustiveness_guard(s: &SubstepEvent) {
         | SubstepEvent::AppStop { .. }
         | SubstepEvent::DriverWarning { .. }
         | SubstepEvent::CompanionRestarted { .. }
+        | SubstepEvent::CompanionBusy { .. }
         | SubstepEvent::AlertButton { .. }
         | SubstepEvent::AmbiguousMatch { .. }
         | SubstepEvent::Screenshot { .. }

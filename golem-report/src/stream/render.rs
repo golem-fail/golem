@@ -311,6 +311,13 @@ pub(crate) fn print_substep_to(
                 "{ts}  {dp}    {d}{b} alert button \"{label}\" by {rule}{r}"
             );
         }
+        SubstepEvent::CompanionBusy { waited_ms } => {
+            let tag = tag("[recovered]", YELLOW, use_color);
+            let _ = writeln!(
+                w,
+                "{ts}  {dp}    {tag} companion busy, took requests again after {waited_ms}ms"
+            );
+        }
         SubstepEvent::CompanionRestarted {
             attempt,
             max,

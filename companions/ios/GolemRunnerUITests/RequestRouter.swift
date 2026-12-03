@@ -49,6 +49,8 @@ final class RequestRouter {
         switch (method, route) {
         case ("GET", "/health"):
             return handleHealth()
+        case ("GET", "/main-free"):
+            return handleMainFree()
         case ("GET", "/hierarchy"):
             return handleHierarchy(query: query)
         case ("POST", "/poke-interruption-monitor"):
@@ -233,6 +235,16 @@ final class RequestRouter {
 
     // MARK: - Route handlers
 
+    /// 200 once the main thread runs a no-op; 504 while an earlier call
+    /// still holds it. The host polls this after a timed-out request, to tell
+    /// a busy companion from a dead one before it restarts it.
+    private func handleMainFree() -> HTTPResponse {
+        guard runOnMainVoid(timeout: 1.0, {}) else {
+            return gatewayTimeout("main-free")
+        }
+        return .json(["free": true])
+    }
+
     private func handleHealth() -> HTTPResponse {
         // Gate readiness on a one-time XCUITest warm-up (see `xcuiReady`).
         // Until warm, report 503 `warming_up` so the host's `wait_for_health`
@@ -256,7 +268,7 @@ final class RequestRouter {
         return .json([
             "status": ready ? "ok" : "warming_up",
             "platform": "ios",
-            "version": "0.18.3",
+            "version": "0.18.4",
             "device_name": device.name,
             "device_model": device.model,
             "os_version": device.systemVersion,

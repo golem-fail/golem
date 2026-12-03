@@ -142,6 +142,9 @@ pub enum SubstepDetail {
         max: u32,
         reconnect_ms: u64,
     },
+    CompanionBusy {
+        waited_ms: u64,
+    },
     AlertButton {
         label: String,
         rule: String,
@@ -343,6 +346,11 @@ impl From<&golem_events::SubstepEvent> for SubstepDetail {
                 max: *max,
                 reconnect_ms: *reconnect_ms,
             },
+            golem_events::SubstepEvent::CompanionBusy { waited_ms } => {
+                SubstepDetail::CompanionBusy {
+                    waited_ms: *waited_ms,
+                }
+            }
             golem_events::SubstepEvent::AmbiguousMatch {
                 count,
                 picked,
