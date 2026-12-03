@@ -1202,6 +1202,8 @@ fn boot_phase(status: &Arc<Mutex<Status>>) -> impl Fn(&golem_devices::DeviceInfo
     }
 }
 
+const BRING_TO_FRONT_TIMEOUT: Duration = Duration::from_secs(60);
+
 async fn open_device(
     req: &OpenRequest,
     resource_mgr: &Arc<ResourceManager>,
@@ -1229,6 +1231,13 @@ async fn open_device(
         apps.insert(0, bundle_app(&target.bundle));
     }
     let driver: Arc<dyn PlatformDriver> = Arc::from(target.driver());
+    // `launch_app` activates a running app; it does not restart it.
+    if !target.bundle.is_empty() {
+        tokio::time::timeout(BRING_TO_FRONT_TIMEOUT, driver.launch_app(&target.bundle))
+            .await
+            .map_err(|_| anyhow::anyhow!("bringing {} to the front timed out", target.bundle))?
+            .with_context(|| format!("could not bring {} to the front", target.bundle))?;
+    }
     Ok((
         Work::from_parts(Parts {
             device: target.device,
