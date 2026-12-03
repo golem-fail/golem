@@ -8,6 +8,12 @@ use anyhow::{bail, Context, Result};
 use async_trait::async_trait;
 use golem_element::Element;
 
+/// Whether `simctl terminate` failed because the app was not running: a
+/// stopped app is what `stop` wants.
+fn not_running(e: &anyhow::Error) -> bool {
+    format!("{e:#}").contains("found nothing to terminate")
+}
+
 /// The `simctl privacy` services that put `permission` in `mode`.
 /// `kTCCServiceUserTracking` is missing from `simctl privacy`'s help, but
 /// `simctl` accepts it and it drives the App Tracking Transparency prompt.
@@ -757,8 +763,13 @@ impl PlatformDriver for IosDriver {
         // alive — repeated stop+launch cycles then stack new WebViews
         // on top of the suspended ones, and taps land on a frontmost
         // dead surface that never dispatches events to the live DOM.
-        self.simctl(&["terminate", &self.device_id, bundle_id])
-            .await?;
+        match self
+            .simctl(&["terminate", &self.device_id, bundle_id])
+            .await
+        {
+            Err(e) if not_running(&e) => return Ok(()),
+            r => r?,
+        };
         // simctl returns when the kill signal is sent, not when the
         // OS has actually torn down the process + its WKWebView
         // resources. A `launch` that races that teardown sometimes
@@ -1236,6 +1247,15 @@ fn launchctl_runs(listing: &str, bundle: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminating_an_app_that_is_not_running_is_a_stopped_app() {
+        let e = anyhow::anyhow!(
+            "xcrun simctl [\"terminate\", \"A73E\", \"com.x\"] failed: Simulator device failed to terminate com.x.\nfound nothing to terminate"
+        );
+        assert!(not_running(&e));
+        assert!(!not_running(&anyhow::anyhow!("Invalid device: A73E")));
+    }
 
     #[test]
     fn simctl_privacy_per_mode() {
