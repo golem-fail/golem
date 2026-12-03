@@ -134,7 +134,7 @@ impl Draft {
     /// Where the next step goes, for people: `block "main", before step 3`.
     pub fn describe_insertion(&self) -> String {
         let Some(ins) = &self.insertion else {
-            return "a new block \"main\"".to_string();
+            return "a new block \"main\", which the next act makes".to_string();
         };
         let name = self
             .blocks()
