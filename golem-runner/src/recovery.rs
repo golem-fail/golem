@@ -239,6 +239,21 @@ impl<'a> WitnessDriver<'a> {
             *self.state.lock().expect("witness state poisoned") = s;
         }
     }
+
+    /// A tapped button, or an error that may have followed a tap, is the
+    /// step's mutation; no alert, or no button to tap, changes nothing.
+    fn note_alert_answer(
+        &self,
+        method: &'static str,
+        result: &anyhow::Result<golem_driver::SystemAlertAnswer>,
+    ) {
+        if matches!(
+            result,
+            Err(_) | Ok(golem_driver::SystemAlertAnswer::Tapped(_))
+        ) {
+            self.note_mutation(method, result);
+        }
+    }
 }
 
 #[async_trait]
@@ -394,18 +409,24 @@ impl PlatformDriver for WitnessDriver<'_> {
         self.inner.poke_for_system_alert().await
     }
 
+    // An alert button tap in the companion commits the step: a death after it
+    // must not re-run `accept_alert`, whose alert is gone by then.
     async fn accept_system_alert(
         &self,
         labels: &[String],
     ) -> anyhow::Result<golem_driver::SystemAlertAnswer> {
-        self.inner.accept_system_alert(labels).await
+        let r = self.inner.accept_system_alert(labels).await;
+        self.note_alert_answer("accept_system_alert", &r);
+        r
     }
 
     async fn dismiss_system_alert(
         &self,
         labels: &[String],
     ) -> anyhow::Result<golem_driver::SystemAlertAnswer> {
-        self.inner.dismiss_system_alert(labels).await
+        let r = self.inner.dismiss_system_alert(labels).await;
+        self.note_alert_answer("dismiss_system_alert", &r);
+        r
     }
 
     async fn prepare_type(&self, text: &str) -> anyhow::Result<()> {
@@ -567,6 +588,36 @@ mod tests {
             MutationState::Ambiguous,
             "a D503 (timeout) mutation SHALL record Ambiguous, not leave the state at None"
         );
+    }
+
+    #[tokio::test]
+    async fn an_alert_button_the_companion_tapped_commits_the_step() {
+        let mock = MockPlatformDriver::new(tree());
+        let w = WitnessDriver::new(&mock);
+        w.set_terminal(terminal_mutation("accept_alert"));
+        w.accept_system_alert(&[]).await.expect("no alert");
+        assert_eq!(w.state(), MutationState::None, "no alert SHALL NOT commit");
+        mock.set_system_alert(golem_driver::SystemAlertAnswer::Unknown(vec![
+            "Maybe".into()
+        ]));
+        w.dismiss_system_alert(&[]).await.expect("no button");
+        assert_eq!(w.state(), MutationState::None, "no button SHALL NOT commit");
+        mock.set_system_alert(golem_driver::SystemAlertAnswer::Tapped("Allow".into()));
+        w.accept_system_alert(&[]).await.expect("tapped");
+        assert_eq!(w.state(), MutationState::Committed);
+    }
+
+    #[tokio::test]
+    async fn an_alert_answer_that_times_out_may_have_landed() {
+        let mock = MockPlatformDriver::new(tree());
+        mock.set_error_coded(
+            "dismiss_system_alert",
+            FailureCode::DeviceCompanionWedged,
+            "wedged",
+        );
+        let w = WitnessDriver::new(&mock);
+        w.dismiss_system_alert(&[]).await.expect_err("D503");
+        assert_eq!(w.state(), MutationState::Ambiguous);
     }
 
     // ── terminal-mutation gating: only the decisive mutation deem-dones ──
