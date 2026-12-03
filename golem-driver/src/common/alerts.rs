@@ -112,11 +112,15 @@ fn collect_non_button_text(el: &Element, texts: &mut Vec<String>) {
     }
 }
 
-/// An alert's texts other than its buttons, in order: the title, then the
-/// message. The alert's own text when it has no other.
+/// An alert's title and message: its first two texts other than buttons.
+/// The alert's own text when it has no other.
+///
+/// Not every text: an iOS alert also holds its scroll views' labels,
+/// "Vertical scroll bar, 1 page".
 pub fn alert_texts(alert: &Element) -> Vec<String> {
     let mut texts = Vec::new();
     collect_non_button_text(alert, &mut texts);
+    texts.truncate(2);
     if texts.is_empty() {
         texts.extend(alert.text.clone().filter(|t| !t.is_empty()));
     }
@@ -189,6 +193,28 @@ mod tests {
         crate::common::parse_hierarchy(&json.to_string())
             .expect("tree")
             .0
+    }
+
+    #[test]
+    fn alert_texts_are_the_title_and_the_message() {
+        let t = |text: &str, ty: &str| {
+            serde_json::json!({"element_type": ty, "text": text,
+                "bounds": {"x": 60, "y": 400, "width": 200, "height": 20}})
+        };
+        let alert = parse(serde_json::json!({
+            "element_type": "alert",
+            "bounds": {"x": 50, "y": 300, "width": 300, "height": 200},
+            "children": [
+                t("Allow tracking?", "text"),
+                t("We use data for ads", "text"),
+                t("Vertical scroll bar, 1 page", "other"),
+                t("Allow", "button"),
+            ]
+        }));
+        assert_eq!(
+            alert_texts(&alert),
+            ["Allow tracking?", "We use data for ads"]
+        );
     }
 
     #[test]

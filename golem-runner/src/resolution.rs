@@ -445,17 +445,29 @@ fn miss_error(
     viewport: &Viewport,
     elapsed_secs: f64,
 ) -> anyhow::Error {
+    let wanted = selector_desc(selector);
+    // Before the off-screen check: an alert hides the app's elements from
+    // the visible tree, though the full tree still has them on screen.
+    if let Some(alert) = golem_driver::common::find_alert(root) {
+        return golem_events::coded(
+            golem_events::FailureCode::FlowElementCovered,
+            anyhow::anyhow!(
+                "No element found after {elapsed_secs:.1}s: {wanted}\n\
+                 hint: an alert covers the app: {:?}. Answer it with accept_alert or \
+                 dismiss_alert, or check it with assert_alert",
+                golem_driver::common::alert_texts(&alert),
+            ),
+        );
+    }
     let full_results = find_elements(root, selector);
     if let Some(found) = full_results.first() {
         let b = &found.element.bounds;
         return golem_events::coded(
             golem_events::FailureCode::FlowElementOffscreen,
             anyhow::anyhow!(
-                "Element not in viewport after {elapsed_secs:.1}s (text={:?}, id={:?}): \
+                "Element not in viewport after {elapsed_secs:.1}s ({wanted}): \
                  found off-screen at ({}, {}), viewport {}x{}. \
                  Use auto_scroll = true to scroll to off-screen elements.",
-                selector.text,
-                selector.accessibility_label,
                 b.x,
                 b.y,
                 viewport.width,
@@ -466,12 +478,26 @@ fn miss_error(
     golem_events::coded(
         golem_events::FailureCode::FlowElementNotFound,
         anyhow::anyhow!(
-            "No element found after {elapsed_secs:.1}s: text={:?}, id={:?}{}",
-            selector.text,
-            selector.accessibility_label,
+            "No element found after {elapsed_secs:.1}s: {wanted}{}",
             near_miss_hints(selector, root, viewport),
         ),
     )
+}
+
+/// The selector as a step writes it: `on_text "Sign in"`.
+fn selector_desc(selector: &golem_element::selector::Selector) -> String {
+    let parts: Vec<String> = [
+        ("on_text", &selector.text),
+        ("on_accessibility_label", &selector.accessibility_label),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| v.as_ref().map(|v| format!("{k} {v:?}")))
+    .collect();
+    if parts.is_empty() {
+        "the selector".to_string()
+    } else {
+        parts.join(", ")
+    }
 }
 
 /// The matches as separate things on screen. A match whose frame is the
@@ -1022,6 +1048,46 @@ mod tests {
         assert_eq!(
             golem_events::extract_code(&err),
             Some(golem_events::FailureCode::FlowAssertionMismatch)
+        );
+    }
+
+    // An alert hides the app from the visible tree; the miss says so, not
+    // "off-screen" with an auto_scroll fix (#493).
+    #[tokio::test]
+    async fn a_miss_under_an_alert_names_the_alert() {
+        let mut root = make_element("View", Bounds::new(0, 0, 375, 812));
+        let mut alert = make_element("Alert", Bounds::new(50, 300, 275, 200));
+        alert.children = vec![
+            make_element_with_text(
+                "StaticText",
+                "Allow tracking?",
+                Bounds::new(60, 310, 255, 20),
+            ),
+            make_element_with_text("Button", "Allow", Bounds::new(60, 440, 255, 40)),
+        ];
+        root.children = vec![
+            make_element_with_text("Button", "Home", Bounds::new(20, 760, 80, 40)),
+            alert,
+        ];
+        let err = miss_error(
+            &Selector {
+                text: Some("Home".to_string()),
+                ..Selector::default()
+            },
+            &root,
+            &Viewport::new(375, 812),
+            10.0,
+        );
+        assert_eq!(
+            err.to_string(),
+            "No element found after 10.0s: on_text \"Home\"\n\
+             hint: an alert covers the app: [\"Allow tracking?\"]. Answer it with \
+             accept_alert or dismiss_alert, or check it with assert_alert"
+        );
+        assert_eq!(
+            golem_events::extract_code(&err),
+            Some(golem_events::FailureCode::FlowElementCovered),
+            "SHALL have a code whose fix is to answer the alert, not to scroll"
         );
     }
 
