@@ -450,7 +450,7 @@ fn miss_error(
     // the visible tree, though the full tree still has them on screen.
     if let Some(alert) = golem_driver::common::find_alert(root) {
         return golem_events::coded(
-            golem_events::FailureCode::FlowElementNotFound,
+            golem_events::FailureCode::FlowElementCovered,
             anyhow::anyhow!(
                 "No element found after {elapsed_secs:.1}s: {wanted}\n\
                  hint: an alert covers the app: {:?}. Answer it with accept_alert or \
@@ -1086,7 +1086,8 @@ mod tests {
         );
         assert_eq!(
             golem_events::extract_code(&err),
-            Some(golem_events::FailureCode::FlowElementNotFound)
+            Some(golem_events::FailureCode::FlowElementCovered),
+            "SHALL have a code whose fix is to answer the alert, not to scroll"
         );
     }
 

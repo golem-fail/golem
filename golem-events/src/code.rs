@@ -95,6 +95,9 @@ pub enum FailureCode {
     FlowAssertionMismatch,
     /// F417: alert/dialog present but interaction failed (no/wrong buttons).
     FlowAlertInteraction,
+    /// F423: the selector matched nothing visible because an alert covers
+    /// the app.
+    FlowElementCovered,
     /// F406: no branch arm matched, and the block has no else (an arm with
     /// no condition, or `next`). A flow that went on to the next block in
     /// the file instead would run in the wrong block.
@@ -244,6 +247,7 @@ impl FailureCode {
             | FlowUnexpectedlyPresent
             | FlowAssertionMismatch
             | FlowAlertInteraction
+            | FlowElementCovered
             | FlowNoBranchMatched
             | FlowExternalFailed
             | FlowMaxRuntime
@@ -313,6 +317,7 @@ impl FailureCode {
             FlowUnexpectedlyPresent => 409,
             FlowAssertionMismatch => 412,
             FlowAlertInteraction => 417,
+            FlowElementCovered => 423,
             FlowNoBranchMatched => 406,
             FlowExternalFailed => 424,
             FlowMaxRuntime => 504,
@@ -359,7 +364,7 @@ impl FailureCode {
     }
 
     /// Every code, in registry order.
-    pub const ALL: [FailureCode; 49] = [
+    pub const ALL: [FailureCode; 50] = [
         Self::FlowExplicitFail,
         Self::FlowElementNotFound,
         Self::FlowElementOffscreen,
@@ -367,6 +372,7 @@ impl FailureCode {
         Self::FlowUnexpectedlyPresent,
         Self::FlowAssertionMismatch,
         Self::FlowAlertInteraction,
+        Self::FlowElementCovered,
         Self::FlowNoBranchMatched,
         Self::FlowExternalFailed,
         Self::FlowMaxRuntime,
@@ -422,6 +428,9 @@ impl FailureCode {
             FlowUnexpectedlyPresent => "`assert_not_visible`: the element is still on screen.",
             FlowAssertionMismatch => "The alert or text did not match the expected value.",
             FlowAlertInteraction => "An alert is shown, but golem could not press its button.",
+            FlowElementCovered => {
+                "An alert covers the app, so none of the app's elements is visible."
+            }
             FlowNoBranchMatched => "No branch arm matched the screen, and the block has no else.",
             FlowExternalFailed => {
                 "A `bash`, `run` or HTTP step failed, or `await_email` found no match."
@@ -498,6 +507,9 @@ impl FailureCode {
             FlowUnexpectedlyPresent => "Wait for the screen change first, or report the app bug.",
             FlowAssertionMismatch => "Fix the expected value, or report the app bug.",
             FlowAlertInteraction => "Name a button that the alert has.",
+            FlowElementCovered => {
+                "Answer the alert first with `accept_alert` or `dismiss_alert`, or check it with `assert_alert`."
+            }
             FlowNoBranchMatched => "Add an arm for the screen the flow saw, or an else: an arm with no condition, last, or `next`.",
             FlowExternalFailed => {
                 "Read the output or response; fix the script, endpoint or email filter."
