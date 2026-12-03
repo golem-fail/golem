@@ -519,6 +519,19 @@ pub(crate) async fn timeout_miss(
     driver: &dyn PlatformDriver,
     timeout_ms: u64,
 ) -> Option<anyhow::Error> {
+    if step.action == "assert_alert" {
+        let pattern = step
+            .on_text
+            .as_deref()
+            .map_or(String::new(), |p| format!(" (on_text {p:?})"));
+        return Some(golem_events::coded(
+            golem_events::FailureCode::FlowAssertionMismatch,
+            anyhow::anyhow!(
+                "assert_alert failed: no alert showed within {:.1}s{pattern}",
+                timeout_ms as f64 / 1000.0
+            ),
+        ));
+    }
     let selector = build_selector(step);
     if selector.text.is_none() && selector.accessibility_label.is_none() {
         return None;
@@ -991,6 +1004,24 @@ mod tests {
                 golem_events::SubstepEvent::AmbiguousMatch { count: 2, .. }
             )),
             "{log:?}"
+        );
+    }
+
+    // A missed assert_alert says no alert showed, not "no element" with an
+    // auto_scroll fix (#495).
+    #[tokio::test]
+    async fn a_timed_out_assert_alert_says_no_alert_showed() {
+        let driver = MockPlatformDriver::new(make_element("View", Bounds::new(0, 0, 375, 812)));
+        let mut step = make_step("assert_alert");
+        step.on_text = Some("*track*".to_string());
+        let err = timeout_miss(&step, &driver, 10_000).await.expect("a miss");
+        assert_eq!(
+            err.to_string(),
+            r#"assert_alert failed: no alert showed within 10.0s (on_text "*track*")"#
+        );
+        assert_eq!(
+            golem_events::extract_code(&err),
+            Some(golem_events::FailureCode::FlowAssertionMismatch)
         );
     }
 

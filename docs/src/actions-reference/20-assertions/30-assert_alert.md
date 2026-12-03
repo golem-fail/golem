@@ -1,6 +1,6 @@
 ### `assert_alert` — Assert alert is displayed
 
-Verify an alert/dialog is showing. Optionally match alert text with a glob pattern.
+Verify an alert or dialog shows. With `on_text`, its title or its message must match the glob; button labels do not count.
 
 ```toml
 { action = "assert_alert" }

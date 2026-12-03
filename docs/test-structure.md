@@ -227,7 +227,7 @@ The app opens on either screen. golem waits for the first one to show, and goes 
 |---|---|
 | `if_visible = "…"` | an element with this text (glob) is on screen |
 | `if_not_visible = "…"` | no element with this text is on screen |
-| `if_alert = "…"` | an alert or dialog shows, from the app or the OS, whose text matches the glob, as `assert_alert` matches it. `"*"` matches any alert. |
+| `if_alert = "…"` | an alert or dialog shows, from the app or the OS, whose title or message matches the glob, as `assert_alert` matches it. `"*"` matches any alert. |
 | `if_var = "x"`, `equals = "…"` | the variable equals the string exactly |
 | `if_var = "x"`, `matches = "…"` | the variable matches the glob pattern |
 | `if_var = "x"`, `gte = N` | the variable, read as an integer, is ≥ `N` (an integer). A non-integer value never matches. |
