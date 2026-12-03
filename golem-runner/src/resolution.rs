@@ -49,6 +49,19 @@ pub async fn resolve_element(
     driver: &dyn PlatformDriver,
     ctx: Option<&crate::context::ExecutionContext<'_>>,
 ) -> Result<(Element, (i32, i32))> {
+    let found = resolve(step, driver, ctx).await;
+    if let (Ok(_), Some(ctx)) = (&found, ctx) {
+        ctx.resolved
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    found
+}
+
+async fn resolve(
+    step: &Step,
+    driver: &dyn PlatformDriver,
+    ctx: Option<&crate::context::ExecutionContext<'_>>,
+) -> Result<(Element, (i32, i32))> {
     let emitter = ctx.and_then(|c| c.emitter);
     let selector = build_selector(step);
     let timeout_ms = step.timeout.unwrap_or(DEFAULT_POLL_TIMEOUT_MS);

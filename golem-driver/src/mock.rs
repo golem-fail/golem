@@ -82,6 +82,7 @@ pub struct MockPlatformDriver {
     /// How long `get_hierarchy` sleeps before it answers, to model a busy
     /// device. Zero by default.
     hierarchy_delay: Mutex<std::time::Duration>,
+    tap_delay: Mutex<std::time::Duration>,
     /// What `app_running` and `foreground_app` return. `None` (cannot
     /// tell) by default.
     app_running: Mutex<Option<bool>>,
@@ -121,6 +122,7 @@ impl MockPlatformDriver {
             type_verify: Mutex::new(None),
             system_alert: Mutex::new(crate::SystemAlertAnswer::NoAlert),
             hierarchy_delay: Mutex::new(std::time::Duration::ZERO),
+            tap_delay: Mutex::new(std::time::Duration::ZERO),
             companion_killing_permissions: Mutex::new(Vec::new()),
         }
     }
@@ -141,6 +143,11 @@ impl MockPlatformDriver {
     /// Make `get_hierarchy` sleep for `delay` before it answers.
     pub fn set_hierarchy_delay(&self, delay: std::time::Duration) {
         *self.hierarchy_delay.lock().expect("lock poisoned") = delay;
+    }
+
+    /// Make `tap` sleep for `delay` before it answers.
+    pub fn set_tap_delay(&self, delay: std::time::Duration) {
+        *self.tap_delay.lock().expect("lock poisoned") = delay;
     }
 
     pub fn set_hierarchy(&self, hierarchy: Element) {
@@ -332,6 +339,8 @@ impl PlatformDriver for MockPlatformDriver {
 
     async fn tap(&self, x: i32, y: i32) -> anyhow::Result<()> {
         self.record_call("tap", vec![x.to_string(), y.to_string()]);
+        let delay = *self.tap_delay.lock().expect("lock poisoned");
+        tokio::time::sleep(delay).await;
         self.check_error("tap")?;
         Ok(())
     }

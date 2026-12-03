@@ -324,6 +324,8 @@ async fn run_with_policy(
         if attempt > 0 {
             tokio::time::sleep(Duration::from_millis(retry_delay_ms)).await;
         }
+        ctx.resolved
+            .store(false, std::sync::atomic::Ordering::Relaxed);
 
         match tokio::time::timeout(
             Duration::from_millis(timeout_ms),
@@ -395,15 +397,24 @@ async fn run_with_policy(
                 continue;
             }
             Err(_elapsed) => {
-                last_error = Some(
-                    match crate::resolution::timeout_miss(step, driver, timeout_ms).await {
-                        Some(miss) => miss,
-                        None => coded(
-                            FailureCode::FlowStepTimeout,
-                            anyhow::anyhow!("Step timed out after {}ms", timeout_ms),
-                        ),
-                    },
-                );
+                let found = ctx.resolved.load(std::sync::atomic::Ordering::Relaxed);
+                let miss = if found {
+                    None
+                } else {
+                    crate::resolution::timeout_miss(step, driver, timeout_ms).await
+                };
+                last_error = Some(miss.unwrap_or_else(|| {
+                    coded(
+                        FailureCode::FlowStepTimeout,
+                        if found {
+                            anyhow::anyhow!(
+                                "Step timed out after {timeout_ms}ms, after it found its element"
+                            )
+                        } else {
+                            anyhow::anyhow!("Step timed out after {}ms", timeout_ms)
+                        },
+                    )
+                }));
                 continue;
             }
         }
@@ -811,6 +822,41 @@ mod tests {
             .expect("ok");
         assert_eq!(outcome, StepOutcome::Success);
         assert_eq!(golem_common::secrets::mask("got tok-5555"), "got ${out}");
+    }
+
+    // A step that found its element and then ran out of time SHALL be a
+    // timeout that says so, not "No element found".
+    #[tokio::test(start_paused = true)]
+    async fn a_step_that_times_out_after_finding_its_element_says_so() {
+        let mut button = crate::actions::test_helpers::make_element_with_text(
+            "Button",
+            "Save",
+            golem_element::Bounds::new(10, 100, 100, 44),
+        );
+        button.clickable = true;
+        let mut root = crate::actions::test_helpers::make_element(
+            "View",
+            golem_element::Bounds::new(0, 0, 375, 812),
+        );
+        root.children.push(button);
+        let driver = golem_driver::MockPlatformDriver::new(root);
+        driver.set_tap_delay(Duration::from_secs(60));
+        let mut vars = VariableStore::new();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ctx = crate::context::test_ctx(tmp.path());
+        let step: Step =
+            toml::from_str("action = \"tap\"\non_text = \"Save\"\ntimeout = 2000\n").expect("step");
+        let err = execute_step_with_policy(&step, &driver, &mut vars, 5000, &ctx, &[])
+            .await
+            .expect_err("SHALL time out");
+        assert_eq!(
+            golem_events::extract_code(&err),
+            Some(FailureCode::FlowStepTimeout)
+        );
+        assert!(
+            err.to_string().contains("after it found its element"),
+            "{err}"
+        );
     }
 
     // 1. Step succeeds -> StepOutcome::Success
