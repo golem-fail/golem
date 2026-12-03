@@ -523,7 +523,7 @@ fn compact_schemas<S>(mut router: ToolRouter<S>) -> ToolRouter<S> {
 /// does not know the app: the MCP server's project, unless `project` named
 /// another.
 fn with_project_hint(err: &str, project: &std::path::Path, project_given: bool) -> String {
-    if !err.starts_with("unknown app") {
+    if !err.starts_with(golem_orchestrator::target::UNKNOWN_APP) {
         return err.to_string();
     }
     let toml = project.join("golem.toml");
@@ -642,10 +642,6 @@ impl GolemMcp {
             .project
             .map(PathBuf::from)
             .unwrap_or_else(|| self.options.project_root.clone());
-        *self
-            .session_project
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = project_root.clone();
         let mut msg = serde_json::json!({
             "query": {
                 "os": p.os,
@@ -673,7 +669,6 @@ impl GolemMcp {
             Err(e) => return tool_error(format!("{e:#}")),
         };
         msg["policy"] = serde_json::to_value(&policy).unwrap_or_default();
-        *self.policy.lock().unwrap_or_else(|e| e.into_inner()) = policy;
         if self.options.stub {
             msg["stub"] = serde_json::json!(true);
         }
@@ -707,6 +702,13 @@ impl GolemMcp {
         if let Some(err) = reply["result"]["error"].as_str() {
             let hinted = with_project_hint(err, &project_root, project_given);
             reply["result"]["error"] = serde_json::json!(hinted);
+        } else if reply["status"] == "done" {
+            // Only an opened session replaces the live one's project.
+            *self.policy.lock().unwrap_or_else(|e| e.into_inner()) = policy;
+            *self
+                .session_project
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = project_root;
         }
         let mut result = self.render(&reply, false)?;
         if result.is_error != Some(true) && reply["status"] == "done" {

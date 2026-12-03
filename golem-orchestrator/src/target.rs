@@ -424,6 +424,9 @@ fn table(devices: &[&DeviceInfo]) -> String {
         .to_string()
 }
 
+/// How an unknown app's error starts: the MCP server adds a hint to it.
+pub const UNKNOWN_APP: &str = "unknown app";
+
 /// The bundle id to act on: `bundle` as given, else the registry entry
 /// `app` names, else the registry's only app. Empty when nothing names an
 /// app and the registry holds none or several.
@@ -435,10 +438,10 @@ pub fn resolve_bundle(query: &TargetQuery, apps: &[ProjectAppConfig]) -> Result<
         let Some(app) = apps.iter().find(|a| &a.name == name) else {
             let names: Vec<&str> = apps.iter().map(|a| a.name.as_str()).collect();
             if names.is_empty() {
-                bail!("unknown app \"{name}\": golem.toml has no [[apps]]; set bundle instead");
+                bail!("{UNKNOWN_APP} \"{name}\": golem.toml has no [[apps]]; set bundle instead");
             }
             bail!(
-                "unknown app \"{name}\"; golem.toml [[apps]] has: {}",
+                "{UNKNOWN_APP} \"{name}\"; golem.toml [[apps]] has: {}",
                 names.join(", ")
             );
         };
