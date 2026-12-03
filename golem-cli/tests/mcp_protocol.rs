@@ -251,6 +251,16 @@ async fn every_tool_works_against_a_stub_session() {
     let flow = golem_parser::parse_flow(&std::fs::read_to_string(&out).expect("exported file"))
         .expect("the export SHALL parse");
     assert_eq!(flow.block[0].steps[0].action, "tap");
+    // A relative path is the session's project's, not the server's working
+    // directory (#496).
+    let (c, err) = call(
+        &client,
+        "export_flow",
+        serde_json::json!({ "path": "flows/relative.test.toml" }),
+    )
+    .await;
+    assert!(!err, "{c}");
+    assert!(dir.path().join("flows/relative.test.toml").exists(), "{c}");
     let (c, err) = call(
         &client,
         "export_flow",
