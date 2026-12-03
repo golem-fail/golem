@@ -26,6 +26,24 @@ fn socket_path_in(base: &Path) -> PathBuf {
     dir.join("golem.sock")
 }
 
+/// The longest path a Unix socket takes: `sun_path` less its closing NUL.
+const MAX_SOCKET_PATH: usize = if cfg!(target_os = "macos") { 103 } else { 107 };
+
+/// Why `path` cannot be a Unix socket: it is longer than the OS allows.
+/// Checked before any connect, which would otherwise fail on every attempt
+/// and read as a daemon that does not answer.
+pub fn check_socket_path(path: &Path) -> std::result::Result<(), String> {
+    let len = path.as_os_str().len();
+    if len <= MAX_SOCKET_PATH {
+        return Ok(());
+    }
+    Err(format!(
+        "the daemon socket path is {len} bytes, and this system allows {MAX_SOCKET_PATH}: {}. \
+         Set GOLEM_SOCKET to a shorter path, such as /tmp/golem.sock",
+        path.display()
+    ))
+}
+
 /// The orchestrator socket: `GOLEM_SOCKET`, else `~/.golem/golem.sock`.
 pub fn socket_path() -> PathBuf {
     if let Some(path) = std::env::var_os("GOLEM_SOCKET").filter(|p| !p.is_empty()) {
@@ -166,6 +184,7 @@ pub async fn attach(
     me: &Identity,
     timeout: std::time::Duration,
 ) -> Result<UnixStream> {
+    check_socket_path(path).map_err(|m| anyhow::anyhow!(m))?;
     let mut stream = match UnixStream::connect(path).await {
         Ok(stream) => stream,
         Err(e)
@@ -1743,6 +1762,20 @@ mod tests {
         assert_eq!(back.per_class[0].class, OpClass::Install);
         assert_eq!(back.per_class[0].count, 2);
         assert!(queue_wait_from_json(&serde_json::Value::Null).is_zero());
+    }
+
+    #[test]
+    fn a_socket_path_longer_than_the_os_allows_is_refused() {
+        assert!(check_socket_path(Path::new("/tmp/golem.sock")).is_ok());
+        let long = PathBuf::from(format!("/tmp/{}/d.sock", "x".repeat(120)));
+        let err = check_socket_path(&long).expect_err("too long");
+        assert!(
+            err.starts_with(&format!(
+                "the daemon socket path is {} bytes, and this system allows {MAX_SOCKET_PATH}",
+                long.as_os_str().len()
+            )),
+            "{err}"
+        );
     }
 
     // 15. socket_path_in builds `<base>/.golem/golem.sock` under the
