@@ -6,8 +6,8 @@ What an MCP client receives from `golem mcp`, on one page: the instructions, the
 | Text | Characters |
 |------|-----------:|
 | Instructions | 477 |
-| Tool list (32 tools, as `tools/list` JSON) | 13593 |
-| Both, kept in context by most clients | 14070 |
+| Tool list (32 tools, as `tools/list` JSON) | 13616 |
+| Both, kept in context by most clients | 14093 |
 
 ## Instructions
 
@@ -345,13 +345,13 @@ What a selector matches, without acting: each visible match, which one act picks
 | Parameter | Type | Description |
 |-----------|------|-------------|
 | `format` | string | "toon" (default) or "json". |
-| `selector` (required) | string | { on_text = "Sign in" }; a whole step works too. |
+| `selector` (required) | string | { on_text = "Sign in" }; a whole step works too, but not an alert step. |
 | `timeout_ms` | integer | Poll this long while nothing matches. Default 0. |
 
-<details><summary>As <code>tools/list</code> sends it · 539 chars</summary>
+<details><summary>As <code>tools/list</code> sends it · 562 chars</summary>
 
 ```json
-{"name":"probe","description":"What a selector matches, without acting: each visible match, which one act picks, each anchor; on a miss, which clause removed the candidates. Never fails.","inputSchema":{"properties":{"format":{"description":"\"toon\" (default) or \"json\".","type":"string"},"selector":{"description":"{ on_text = \"Sign in\" }; a whole step works too.","type":"string"},"timeout_ms":{"description":"Poll this long while nothing matches. Default 0.","minimum":0,"type":"integer"}},"required":["selector"],"type":"object"}}
+{"name":"probe","description":"What a selector matches, without acting: each visible match, which one act picks, each anchor; on a miss, which clause removed the candidates. Never fails.","inputSchema":{"properties":{"format":{"description":"\"toon\" (default) or \"json\".","type":"string"},"selector":{"description":"{ on_text = \"Sign in\" }; a whole step works too, but not an alert step.","type":"string"},"timeout_ms":{"description":"Poll this long while nothing matches. Default 0.","minimum":0,"type":"integer"}},"required":["selector"],"type":"object"}}
 ```
 
 </details>

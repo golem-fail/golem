@@ -138,6 +138,26 @@ pub fn probe_tree(
     })
 }
 
+/// Steps about an alert: their `on_text` is the alert's title or message,
+/// not an element, so probing it as a selector answers another question.
+const ALERT_ACTIONS: [&str; 4] = [
+    "assert_alert",
+    "assert_no_alert",
+    "accept_alert",
+    "dismiss_alert",
+];
+
+fn refuse_alert_step(step: &golem_parser::Step) -> Result<()> {
+    if ALERT_ACTIONS.contains(&step.action.as_str()) {
+        bail!(
+            "probe finds elements; `{}` is about an alert, and its on_text matches the alert's title or message. \
+             Run the step with act: assert_alert and assert_no_alert change nothing. tree shows the alert and its buttons",
+            step.action
+        );
+    }
+    Ok(())
+}
+
 /// Probe the step's selector on `driver`'s screen. With `timeout_ms` above
 /// 0, poll until something visible matches or the time runs out, as a step
 /// would.
@@ -147,6 +167,7 @@ pub async fn probe(
     written: &str,
     timeout_ms: u64,
 ) -> Result<ProbeReport> {
+    refuse_alert_step(step)?;
     let selector = build_selector(step);
     let deadline = Instant::now() + Duration::from_millis(timeout_ms);
     loop {
@@ -420,6 +441,22 @@ mod tests {
     use super::*;
     use crate::actions::test_helpers::*;
     use golem_element::Bounds;
+
+    // An alert step's on_text is the alert's text, not an element: probe
+    // SHALL say so and name what checks an alert, not match elements.
+    #[tokio::test]
+    async fn an_alert_step_is_refused_with_what_to_use() {
+        let driver = golem_driver::MockPlatformDriver::new(screen());
+        let mut step = make_step("assert_alert");
+        step.on_text = Some("*".to_string());
+        let err = probe(&driver, &step, "{ action = \"assert_alert\" }", 0)
+            .await
+            .expect_err("SHALL refuse");
+        let msg = format!("{err:#}");
+        assert!(msg.contains("`assert_alert` is about an alert"), "{msg}");
+        assert!(msg.contains("act") && msg.contains("tree"), "{msg}");
+        assert!(driver.get_calls().is_empty(), "SHALL NOT read the screen");
+    }
 
     fn screen() -> Element {
         let mut root = make_element("View", Bounds::new(0, 0, 400, 800));

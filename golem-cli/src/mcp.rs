@@ -214,7 +214,7 @@ pub struct ActParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct ProbeParams {
-    /// { on_text = "Sign in" }; a whole step works too.
+    /// { on_text = "Sign in" }; a whole step works too, but not an alert step.
     pub selector: String,
     /// Poll this long while nothing matches. Default 0.
     pub timeout_ms: Option<u64>,
