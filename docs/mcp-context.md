@@ -4714,7 +4714,7 @@ Items (help("codes", item)):
 - registry: Every code with its meaning and fix
 ```
 
-<details><summary><code>help("codes", "registry")</code> · Registry · 6052 chars</summary>
+<details><summary><code>help("codes", "registry")</code> · Registry · 6230 chars</summary>
 
 Source: [src/error-codes/10-registry.md](src/error-codes/10-registry.md)
 
@@ -4730,6 +4730,7 @@ Source: [src/error-codes/10-registry.md](src/error-codes/10-registry.md)
 | `F409` | `assert_not_visible`: the element is still on screen. | Wait for the screen change first, or report the app bug. |
 | `F412` | The alert or text did not match the expected value. | Fix the expected value, or report the app bug. |
 | `F417` | An alert is shown, but golem could not press its button. | Name a button that the alert has. |
+| `F423` | An alert covers the app, so none of the app's elements is visible. | Answer the alert first with `accept_alert` or `dismiss_alert`, or check it with `assert_alert`. |
 | `F406` | No branch arm matched the screen, and the block has no else. | Add an arm for the screen the flow saw, or an else: an arm with no condition, last, or `next`. |
 | `F424` | A `bash`, `run` or HTTP step failed, or `await_email` found no match. | Read the output or response; fix the script, endpoint or email filter. |
 | `F504` | The flow ran past `max_runtime`. | Raise `max_runtime`, or find the slow or looping blocks. |
