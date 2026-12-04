@@ -481,7 +481,8 @@ fn miss_error(
     golem_events::coded(
         golem_events::FailureCode::FlowElementNotFound,
         anyhow::anyhow!(
-            "No element found after {elapsed_secs:.1}s: {wanted}{}",
+            "No element found after {elapsed_secs:.1}s: {wanted}{}{}",
+            state_hints(selector, root, viewport),
             near_miss_hints(selector, root, viewport),
         ),
     )
@@ -584,6 +585,44 @@ pub(crate) async fn timeout_miss(
         &viewport,
         timeout_ms as f64 / 1000.0,
     ))
+}
+
+/// "\nhint: …" lines for a selector whose only miss is a state filter
+/// (`enabled`, `checked`, `clickable`): the element is on screen, in the
+/// other state.
+fn state_hints(
+    selector: &golem_element::selector::Selector,
+    root: &golem_element::Element,
+    viewport: &Viewport,
+) -> String {
+    let visible = filter_viewport(root, viewport);
+    let filters: [(
+        &str,
+        Option<bool>,
+        fn(&mut golem_element::selector::Selector),
+    ); 3] = [
+        ("enabled", selector.enabled, |s| s.enabled = None),
+        ("checked", selector.checked, |s| s.checked = None),
+        ("clickable", selector.clickable, |s| s.clickable = None),
+    ];
+    let mut out = String::new();
+    for (name, wanted, clear) in filters {
+        let Some(wanted) = wanted else { continue };
+        let mut without = selector.clone();
+        clear(&mut without);
+        if find_elements(&visible, &without).is_empty() {
+            continue;
+        }
+        let line = if name == "enabled" && wanted {
+            "it is on screen but disabled, and did not become enabled in time. \
+             Raise the timeout if enabling it takes longer, or check what enables it"
+                .to_string()
+        } else {
+            format!("it is on screen, but with {name} = {}", !wanted)
+        };
+        out.push_str(&format!("\nhint: {line}"));
+    }
+    out
 }
 
 /// "\nhint: …" lines naming the visible texts (or labels) the selector
@@ -871,6 +910,31 @@ mod tests {
         );
         assert!(
             err.contains(r#"hint: visible text "依頼, tab, 2 of 3" contains it → try "依頼*""#),
+            "{err}"
+        );
+    }
+
+    // A selector that waits for `enabled = true` and runs out of time SHALL
+    // say the element is there but disabled, not just "no element" (#539).
+    #[tokio::test]
+    async fn a_miss_on_the_enabled_filter_says_the_element_is_disabled() {
+        let mut root = make_element("View", Bounds::new(0, 0, 375, 812));
+        let mut submit = make_element_with_text("Button", "Submit", Bounds::new(10, 700, 100, 40));
+        submit.enabled = false;
+        root.children.push(submit);
+        let driver = MockPlatformDriver::new(root);
+        let mut step = make_step("tap");
+        step.on_text = Some("Submit".to_string());
+        step.on_enabled = Some(true);
+        step.timeout = Some(50);
+        let err = format!(
+            "{}",
+            resolve_element(&step, &driver, None)
+                .await
+                .expect_err("SHALL fail")
+        );
+        assert!(
+            err.contains("hint: it is on screen but disabled, and did not become enabled in time"),
             "{err}"
         );
     }
