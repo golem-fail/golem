@@ -14,7 +14,10 @@ pub(crate) use hierarchy::{
     build_backspace_body, build_gesture_body, build_long_press_body, build_swipe_body,
     build_tap_body, build_type_body, parse_text_unchanged,
 };
-pub(crate) use webview::{find_webview_bounds, find_webview_size, replace_webview_children};
+pub(crate) use webview::{
+    ambiguous_pages_note, count_webviews_on_screen, find_webview_bounds, find_webview_size,
+    replace_webview_children, several_webviews_note, WebviewNote,
+};
 
 // Only reached from the inline test module below (`use super::*`) — the
 // non-test crate never names these directly, so the re-export is gated to
@@ -1062,6 +1065,51 @@ mod tests {
     fn find_webview_bounds_none() {
         let v = json!({ "element_type": "other", "children": [] });
         assert_eq!(find_webview_bounds(&v), None, "no webview SHALL yield None");
+    }
+
+    // ---- count_webviews_on_screen ----
+
+    #[test]
+    fn a_wkwebview_and_its_own_scroll_and_content_views_count_once() {
+        let v = json!([{ "element_type": "window",
+            "bounds": { "x": 0, "y": 0, "width": 402, "height": 874 },
+            "children": [{ "element_type": "web_view",
+                "bounds": { "x": 0, "y": 0, "width": 402, "height": 874 },
+                "children": [{ "element_type": "web_view",
+                    "bounds": { "x": 0, "y": 0, "width": 402, "height": 874 } }] }] }]);
+        assert_eq!(count_webviews_on_screen(&v), 1);
+    }
+
+    #[test]
+    fn two_webviews_on_screen_count_two() {
+        let v = json!({ "class": "android.widget.FrameLayout",
+            "bounds": { "left": 0, "top": 0, "right": 1080, "bottom": 2400 },
+            "children": [
+                { "class": "android.webkit.WebView",
+                  "bounds": { "left": 0, "top": 265, "right": 1080, "bottom": 528 } },
+                { "class": "android.webkit.WebView",
+                  "bounds": { "left": 0, "top": 528, "right": 1080, "bottom": 1316 } }
+            ] });
+        assert_eq!(count_webviews_on_screen(&v), 2);
+    }
+
+    #[test]
+    fn webviews_off_screen_or_without_area_do_not_count() {
+        let v = json!([{ "element_type": "window",
+            "bounds": { "x": 0, "y": 0, "width": 402, "height": 874 },
+            "children": [
+                { "element_type": "web_view", "bounds": { "x": 402, "y": 0, "width": 402, "height": 874 } },
+                { "element_type": "web_view", "bounds": { "x": 0, "y": 0, "width": 0, "height": 0 } },
+                { "element_type": "web_view", "bounds": { "x": 0, "y": 100, "width": 402, "height": 300 } }
+            ] }]);
+        assert_eq!(count_webviews_on_screen(&v), 1);
+    }
+
+    #[test]
+    fn a_native_screen_has_no_webviews() {
+        let v = json!({ "class": "android.widget.FrameLayout",
+            "bounds": { "left": 0, "top": 0, "right": 1080, "bottom": 2400 }, "children": [] });
+        assert_eq!(count_webviews_on_screen(&v), 0);
     }
 
     // ---- replace_webview_children ----

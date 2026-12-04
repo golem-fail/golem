@@ -20,6 +20,11 @@
 // Future changes that touch text-resolution should expect to update the
 // Rust normaliser in `golem-driver/src/common.rs` in tandem.
 (async function () {
+  // A page off screen gets no IntersectionObserver callbacks, so the
+  // visible-bounds pass below would wait until the caller times out.
+  if (document.visibilityState === "hidden") {
+    return JSON.stringify({ tree: null, meta: { url: location.href, visibility: "hidden" } });
+  }
   const dpr = window.devicePixelRatio || 1;
   const t0 = performance.now();
   let nodeCount = 0;
@@ -266,6 +271,7 @@
       node_count: nodeCount,
       dpr,
       url: location.href,
+      visibility: document.visibilityState,
       visualViewport,
       cssSafeAreaInset,
       layoutViewport,

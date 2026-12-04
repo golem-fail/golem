@@ -23,6 +23,7 @@ pub struct AndroidDriver {
     physical: bool,
     /// CDP lifecycle: None → SetupInProgress → Ready | Failed
     cdp: std::sync::Mutex<CdpLifecycle>,
+    webview_note: crate::common::WebviewNote,
     /// Active screenrecord state. `start_recording` spawns a detached
     /// `adb shell screenrecord` child and stashes the device-side path
     /// and child handle; `stop_recording` signals the child, waits for
@@ -140,7 +141,6 @@ enum CdpLifecycle {
 
 struct CdpState {
     port: u16,
-    page_id: String,
 }
 
 /// Decide the swipe gesture duration (ms) for the given coordinates.
@@ -337,6 +337,7 @@ impl AndroidDriver {
             package_name,
             physical,
             cdp: std::sync::Mutex::new(CdpLifecycle::Idle),
+            webview_note: crate::common::WebviewNote::default(),
             recording: tokio::sync::Mutex::new(None),
             last_rec_end: std::sync::Mutex::new(None),
             ime_active: std::sync::atomic::AtomicBool::new(false),
@@ -386,14 +387,14 @@ impl AndroidDriver {
     /// rendered "Location:" row reflects the new GPS coordinate.
     async fn eval_in_webview(&self, expression: &str) -> Option<String> {
         enum Initial {
-            Ready(u16, String),
+            Ready(u16),
             Setup(tokio::sync::oneshot::Receiver<Option<CdpState>>),
             NotReady,
         }
         let initial = {
             let mut cdp = self.cdp.lock().expect("cdp mutex poisoned");
             match &mut *cdp {
-                CdpLifecycle::Ready(state) => Initial::Ready(state.port, state.page_id.clone()),
+                CdpLifecycle::Ready(state) => Initial::Ready(state.port),
                 CdpLifecycle::SetupInProgress(_) => {
                     // Take ownership of the receiver so the await
                     // below happens outside the lock. The cell is
@@ -410,8 +411,8 @@ impl AndroidDriver {
                 _ => Initial::NotReady,
             }
         };
-        let (port, page_id) = match initial {
-            Initial::Ready(p, pid) => (p, pid),
+        let port = match initial {
+            Initial::Ready(p) => p,
             Initial::Setup(mut rx) => {
                 let res = tokio::time::timeout(
                     std::time::Duration::from_secs(CDP_SETUP_WAIT_TIMEOUT_SECS),
@@ -422,9 +423,8 @@ impl AndroidDriver {
                 match res {
                     Ok(Ok(Some(state))) => {
                         let p = state.port;
-                        let pid = state.page_id.clone();
                         *cdp = CdpLifecycle::Ready(state);
-                        (p, pid)
+                        p
                     }
                     Ok(Ok(None)) | Ok(Err(_)) => {
                         *cdp = CdpLifecycle::Failed;
@@ -440,6 +440,10 @@ impl AndroidDriver {
                 }
             }
             Initial::NotReady => return None,
+        };
+        let page_id = match crate::cdp::choose_page(port).await {
+            Ok(crate::cdp::PageChoice::One(id)) => id,
+            _ => return None,
         };
         match crate::cdp::evaluate_js(port, &page_id, expression, false).await {
             Ok(s) => Some(s),
@@ -526,10 +530,10 @@ impl AndroidDriver {
 /// What to do with CDP on this hierarchy call.
 enum CdpAction {
     Skip,
-    Enrich(u16, String), // port, page_id
+    Enrich(u16), // port
 }
 
-/// Set up CDP: discover socket, ADB forward, get page ID.
+/// Set up CDP: discover socket, ADB forward.
 /// Cleans up any previous forward before creating a new one.
 async fn setup_cdp(device_serial: &str, package_name: &str) -> Option<CdpState> {
     // Clean up stale CDP forwards from previous sessions
@@ -539,27 +543,31 @@ async fn setup_cdp(device_serial: &str, package_name: &str) -> Option<CdpState> 
     let port = crate::cdp::setup_forward(device_serial, &socket_name)
         .await
         .ok()?;
-    let page_id = match crate::cdp::get_page_id(port).await {
-        Ok(id) => id,
-        Err(e) => {
-            golem_common::diag::debug(format!("[cdp] setup failed at get_page_id: {e}"));
-            let _ = crate::cdp::remove_forward(device_serial, port).await;
-            return None;
-        }
-    };
-    Some(CdpState { port, page_id })
+    Some(CdpState { port })
 }
 
-/// Try to enrich a WebView node with CDP DOM data.
+/// Try to enrich a WebView node with CDP DOM data, from the page on screen.
 /// Returns false if CDP failed (caller should reset state for recovery).
 async fn try_enrich(
     raw: &mut serde_json::Value,
     port: u16,
-    page_id: &str,
     wv_left: i32,
     wv_top: i32,
+    note: &crate::common::WebviewNote,
 ) -> bool {
-    let dom_json = match crate::cdp::evaluate_dom_js_cached(port, page_id).await {
+    // Chosen on every read: the page on screen changes without the WebView
+    // node changing, when an app keeps a WebView alive off screen.
+    let page_id = match crate::cdp::choose_page(port).await {
+        Ok(crate::cdp::PageChoice::One(id)) => id,
+        Ok(crate::cdp::PageChoice::None) => return true,
+        Ok(crate::cdp::PageChoice::Ambiguous(n)) => {
+            note.set(Some(ambiguous_pages_note(n)));
+            return true;
+        }
+        Err(_) => return false,
+    };
+    note.set(None);
+    let dom_json = match crate::cdp::evaluate_dom_js_cached(port, &page_id).await {
         Ok(json) => json,
         Err(_) => return false, // Dead socket — signal recovery
     };
@@ -596,7 +604,10 @@ async fn try_enrich(
     true
 }
 
-use crate::common::{find_webview_bounds, replace_webview_children};
+use crate::common::{
+    ambiguous_pages_note, count_webviews_on_screen, find_webview_bounds, replace_webview_children,
+    several_webviews_note,
+};
 
 #[async_trait]
 impl PlatformDriver for AndroidDriver {
@@ -616,8 +627,14 @@ impl PlatformDriver for AndroidDriver {
         // Extract tree from wrapper (companion sends {"tree": {...}, "keyboard_height": N})
         let mut raw = wrapper.get("tree").cloned().unwrap_or(wrapper);
 
-        // Check if hierarchy contains a WebView
-        if let Some((wv_left, wv_top)) = find_webview_bounds(&raw) {
+        // One page is merged into one WebView: with several on screen,
+        // nothing says which page is which, so none gets its DOM.
+        let webviews = count_webviews_on_screen(&raw);
+        if webviews > 1 {
+            self.webview_note.set(Some(several_webviews_note(webviews)));
+        }
+        let webview = (webviews == 1).then(|| find_webview_bounds(&raw)).flatten();
+        if let Some((wv_left, wv_top)) = webview {
             // Check CDP state (short lock, no async while held)
             let cdp_action = {
                 let mut cdp = self.cdp.lock().expect("cdp mutex poisoned");
@@ -638,9 +655,8 @@ impl PlatformDriver for AndroidDriver {
                         match rx.try_recv() {
                             Ok(Some(state)) => {
                                 let port = state.port;
-                                let page_id = state.page_id.clone();
                                 *cdp = CdpLifecycle::Ready(state);
-                                CdpAction::Enrich(port, page_id)
+                                CdpAction::Enrich(port)
                             }
                             Ok(None) => {
                                 *cdp = CdpLifecycle::Failed;
@@ -655,9 +671,7 @@ impl PlatformDriver for AndroidDriver {
                             }
                         }
                     }
-                    CdpLifecycle::Ready(state) => {
-                        CdpAction::Enrich(state.port, state.page_id.clone())
-                    }
+                    CdpLifecycle::Ready(state) => CdpAction::Enrich(state.port),
                     CdpLifecycle::Failed => {
                         // Retry — the app may have been relaunched with a new WebView
                         let (tx, rx) = tokio::sync::oneshot::channel();
@@ -674,8 +688,8 @@ impl PlatformDriver for AndroidDriver {
             }; // mutex dropped here
 
             // Now do async CDP work outside the lock
-            if let CdpAction::Enrich(port, page_id) = cdp_action {
-                if !try_enrich(&mut raw, port, &page_id, wv_left, wv_top).await {
+            if let CdpAction::Enrich(port) = cdp_action {
+                if !try_enrich(&mut raw, port, wv_left, wv_top, &self.webview_note).await {
                     // CDP failed (dead socket, app restart). Reconnect immediately
                     // rather than deferring to background — the caller is already
                     // waiting for hierarchy data.
@@ -685,9 +699,9 @@ impl PlatformDriver for AndroidDriver {
                         try_enrich(
                             &mut raw,
                             new_state.port,
-                            &new_state.page_id,
                             wv_left,
                             wv_top,
+                            &self.webview_note,
                         )
                         .await;
                         let mut cdp = self.cdp.lock().expect("cdp mutex poisoned");

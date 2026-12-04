@@ -322,13 +322,132 @@ fn extract_message_data(msg: &plist::Value, sender_id: &str) -> Option<String> {
 // WebKit Inspector client
 // ---------------------------------------------------------------------------
 
+/// What `select_page` found.
+#[derive(Debug)]
+pub(crate) struct PageSelection {
+    pub choice: PageChoice,
+    /// URLs of loaded pages another inspector client holds, or that didn't
+    /// answer a probe.
+    pub held: Vec<String>,
+}
+
+/// The app's `WIRApplicationIdentifierKey`, when its bundle id is `bundle_id`.
+/// With no bundle id, the foreground app's (`WIRIsApplicationActiveKey` 2).
+fn app_id_if_bundle(app: &plist::Dictionary, bundle_id: &str) -> Option<String> {
+    let bundle = app
+        .get("WIRApplicationBundleIdentifierKey")
+        .and_then(|v| v.as_string())?;
+    let matches = if bundle_id.is_empty() {
+        let foreground = app
+            .get("WIRIsApplicationActiveKey")
+            .and_then(|v| v.as_unsigned_integer())
+            == Some(2);
+        foreground && !bundle.contains("WebKit.WebContent")
+    } else {
+        bundle == bundle_id
+    };
+    if !matches {
+        return None;
+    }
+    app.get("WIRApplicationIdentifierKey")
+        .and_then(|v| v.as_string())
+        .map(str::to_string)
+}
+
+/// A page in the app's inspector listing.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ListedPage {
+    pub page_id: u64,
+    pub url: String,
+    /// Another inspector client (Safari's Web Inspector, another golem) has
+    /// the page open. It answers only that client.
+    pub held: bool,
+}
+
+/// Which page to read, after probing each candidate's `visibilityState`.
+#[derive(Debug, PartialEq)]
+pub(crate) enum PageChoice {
+    One(u64),
+    /// No page is on screen.
+    None,
+    /// This many pages report being on screen, and nothing says which
+    /// WebView shows which.
+    Ambiguous(usize),
+}
+
+impl ListedPage {
+    fn is_blank(&self) -> bool {
+        self.url.is_empty() || self.url == "about:blank"
+    }
+
+    /// Worth probing: a loaded page nobody else holds.
+    pub(crate) fn is_candidate(&self) -> bool {
+        !self.is_blank() && !self.held
+    }
+}
+
+/// The pages of one `WIRListingKey`, without service workers. `own_connection`
+/// is golem's connection id: a page it already has open is not held.
+pub(crate) fn parse_listing(listing: &plist::Dictionary, own_connection: &str) -> Vec<ListedPage> {
+    let mut pages: Vec<ListedPage> = listing
+        .iter()
+        .filter_map(|(key, val)| {
+            let page = val.as_dictionary()?;
+            let str_of = |k: &str| page.get(k).and_then(|v| v.as_string()).unwrap_or("");
+            if str_of("WIRTypeKey") == "WIRTypeServiceWorker" {
+                return None;
+            }
+            let page_id = page
+                .get("WIRPageIdentifierKey")
+                .and_then(|v| v.as_unsigned_integer())
+                .or_else(|| key.parse::<u64>().ok())?;
+            let holder = str_of("WIRConnectionIdentifierKey");
+            Some(ListedPage {
+                page_id,
+                url: str_of("WIRURLKey").to_string(),
+                held: !holder.is_empty() && holder != own_connection,
+            })
+        })
+        .collect();
+    pages.sort_by_key(|p| p.page_id);
+    pages
+}
+
+/// Choose from each probed candidate's `document.visibilityState`. A page in
+/// a window reports `visible` even when native UI covers it: occlusion is the
+/// native tree's call, not this one's.
+pub(crate) fn choose_page(probed: &[(u64, bool)]) -> PageChoice {
+    let visible: Vec<u64> = probed
+        .iter()
+        .filter(|(_, v)| *v)
+        .map(|(id, _)| *id)
+        .collect();
+    match visible.as_slice() {
+        [] => PageChoice::None,
+        [one] => PageChoice::One(*one),
+        many => PageChoice::Ambiguous(many.len()),
+    }
+}
+
+/// How long an inspector command waits while its page sends nothing.
+const INSPECTOR_QUIET_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// How long a visibility probe waits for its page. A page that doesn't
+/// answer is skipped, not waited on for the full inspector timeout.
+const PAGE_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// How long to wait for a listing golem asked for.
+const LISTING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// High-level WebKit Inspector client. Manages the RPC handshake and
 /// provides `evaluate_js()` for running JavaScript in a WKWebView page.
 pub(crate) struct WebKitInspector {
     transport: SimulatorTransport,
     connection_id: String,
+    bundle_id: String,
     app_id: String,
-    page_id: u64,
+    /// The page open on this connection, if any.
+    page_id: Option<u64>,
     sender_id: String,
     /// Target ID from Target.targetCreated (iOS 12.2+ protocol).
     target_id: Option<String>,
@@ -336,13 +455,19 @@ pub(crate) struct WebKitInspector {
 }
 
 impl WebKitInspector {
-    /// Discover the simulator inspector socket, connect, and complete the
-    /// full handshake. Tries each candidate socket until one works.
+    /// Discover the simulator inspector socket, connect, find `bundle_id`'s
+    /// app and open its page on screen. Tries each candidate socket until
+    /// one works. Succeeds without a page open when none is on screen.
     ///
-    /// Pass `Some(udid)` to constrain discovery to one simulator's socket
-    /// when multiple sims are booted; pass `None` to keep the legacy
-    /// any-socket behaviour (single-sim runs, ad-hoc `golem tree`).
-    pub(crate) async fn connect(target_udid: Option<&str>) -> Result<Self> {
+    /// `target_udid` constrains discovery to one simulator's socket when
+    /// multiple sims are booted. `connection_id` is the driver's own, kept
+    /// across reconnects, so a page golem still holds isn't taken for one
+    /// another client holds.
+    pub(crate) async fn connect(
+        target_udid: Option<&str>,
+        bundle_id: &str,
+        connection_id: &str,
+    ) -> Result<(Self, PageSelection)> {
         let candidates = match target_udid {
             Some(udid) => find_inspector_sockets_for_udid(udid).await,
             None => find_inspector_sockets().await,
@@ -360,28 +485,28 @@ impl WebKitInspector {
                 Ok(t) => t,
                 Err(_) => continue, // Stale socket — try next
             };
-            let connection_id = uuid::Uuid::new_v4().to_string().to_uppercase();
-            let sender_id = uuid::Uuid::new_v4().to_string().to_uppercase();
-
             let mut inspector = Self {
                 transport,
-                connection_id,
+                connection_id: connection_id.to_string(),
+                bundle_id: bundle_id.to_string(),
                 app_id: String::new(),
-                page_id: 0,
-                sender_id,
+                page_id: None,
+                sender_id: String::new(),
                 target_id: None,
                 next_cmd_id: 1,
             };
 
             match inspector.handshake().await {
-                Ok(()) => return Ok(inspector),
+                Ok(pages) => match inspector.select_page(&pages).await {
+                    Ok(selection) => return Ok((inspector, selection)),
+                    Err(e) => last_err = Some(e),
+                },
                 Err(e) => {
                     golem_common::diag::debug(format!(
                         "[webkit] handshake failed on {}: {e}",
                         socket_path.display()
                     ));
                     last_err = Some(e);
-                    continue;
                 }
             }
         }
@@ -397,19 +522,39 @@ impl WebKitInspector {
         ))
     }
 
-    /// Perform the full RPC handshake:
-    /// 1. reportIdentifier → reportCurrentState
-    /// 2. Receive reportConnectedApplicationList, applicationConnected, applicationSentListing
-    /// 3. forwardSocketSetup (open inspector channel for the page)
+    /// True when a page is open on this connection.
+    pub(crate) fn has_page(&self) -> bool {
+        self.page_id.is_some()
+    }
+
+    fn app_args(&self) -> plist::Dictionary {
+        let mut args = plist::Dictionary::new();
+        args.insert(
+            "WIRConnectionIdentifierKey".to_string(),
+            plist::Value::String(self.connection_id.clone()),
+        );
+        args.insert(
+            "WIRApplicationIdentifierKey".to_string(),
+            plist::Value::String(self.app_id.clone()),
+        );
+        args
+    }
+
+    async fn request_listing(&mut self) -> Result<()> {
+        let args = self.app_args();
+        self.transport
+            .send_plist(&build_rpc("_rpc_forwardGetListing:", args))
+            .await
+    }
+
+    /// Register with the inspector and find the app under test, by bundle id,
+    /// then return its listing. The daemon registers a freshly launched app
+    /// asynchronously, so its `applicationConnected` can come seconds after
+    /// the connected-application list.
     ///
-    /// The server sends messages in a specific order after reportIdentifier:
-    ///   _rpc_reportCurrentState:
-    ///   _rpc_reportConnectedApplicationList:
-    ///   _rpc_applicationConnected: (one per app, may be several)
-    ///   _rpc_applicationSentListing: (page list for each app)
-    ///   _rpc_applicationUpdated: (app becomes ready)
-    async fn handshake(&mut self) -> Result<()> {
-        // Step 1: Report our identity
+    /// The daemon pushes a listing after the handshake only sometimes, so
+    /// golem asks for it.
+    async fn handshake(&mut self) -> Result<Vec<ListedPage>> {
         let mut args = plist::Dictionary::new();
         args.insert(
             "WIRConnectionIdentifierKey".to_string(),
@@ -419,20 +564,7 @@ impl WebKitInspector {
             .send_plist(&build_rpc("_rpc_reportIdentifier:", args))
             .await?;
 
-        // Step 2: Receive messages until we find a page to inspect.
-        //
-        // iOS 26's webinspectord registers a freshly-launched app
-        // asynchronously — when the runner connects right after a
-        // launch, the first burst of messages can take >5s to arrive
-        // because the daemon hasn't observed our app's WebView yet.
-        // The original 5s/10s budget was tuned for warm apps and trips
-        // a `tap_roundtrip`-style flow's first inspector connection on
-        // iOS 26 every time. Loosening to 15s/30s absorbs the cold-
-        // register delay without slowing the warm path (we exit early
-        // on `pages_received`).
-        let mut pages_received = false;
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
-
         while tokio::time::Instant::now() < deadline {
             let msg = match tokio::time::timeout(
                 std::time::Duration::from_secs(15),
@@ -447,143 +579,133 @@ impl WebKitInspector {
                         anyhow::anyhow!("handshake recv failed: {e:#}"),
                     ))
                 }
-                Err(_) => {
-                    if pages_received {
-                        break; // Timeout is OK after we got pages
-                    }
-                    return Err(golem_events::coded(
-                        golem_events::FailureCode::DeviceWebviewComms,
-                        anyhow::anyhow!("timeout (15s) waiting for WebKit Inspector handshake"),
-                    ));
-                }
+                Err(_) => break,
             };
-
-            if let Some((selector, rpc_args)) = parse_rpc(&msg) {
-                match selector {
-                    "_rpc_reportCurrentState:"
-                    | "_rpc_reportConnectedApplicationList:"
-                    | "_rpc_reportConnectedDriverList:" => {
-                        // Acknowledged — continue receiving
-                    }
-                    "_rpc_applicationConnected:" | "_rpc_applicationUpdated:" => {
-                        // Track app IDs — prefer non-WebContent processes
-                        if let Some(app_id) = rpc_args
-                            .get("WIRApplicationIdentifierKey")
-                            .and_then(|v| v.as_string())
-                        {
-                            let bundle = rpc_args
-                                .get("WIRApplicationBundleIdentifierKey")
-                                .and_then(|v| v.as_string())
-                                .unwrap_or("");
-                            // Skip WebContent helper processes
-                            if !bundle.contains("WebKit.WebContent") {
-                                self.app_id = app_id.to_string();
-                            }
-                        }
-                    }
-                    "_rpc_applicationSentListing:" => {
-                        // Extract the app this listing belongs to
-                        let listing_app = rpc_args
-                            .get("WIRApplicationIdentifierKey")
-                            .and_then(|v| v.as_string())
-                            .unwrap_or("");
-
-                        if let Some(listing) = rpc_args
+            let Some((selector, rpc_args)) = parse_rpc(&msg) else {
+                continue;
+            };
+            let found = match selector {
+                "_rpc_reportConnectedApplicationList:" => rpc_args
+                    .get("WIRApplicationDictionaryKey")
+                    .and_then(|v| v.as_dictionary())
+                    .and_then(|apps| {
+                        apps.values()
+                            .filter_map(|a| a.as_dictionary())
+                            .find_map(|a| app_id_if_bundle(a, &self.bundle_id))
+                    }),
+                "_rpc_applicationConnected:" | "_rpc_applicationUpdated:" => {
+                    app_id_if_bundle(rpc_args, &self.bundle_id)
+                }
+                "_rpc_applicationSentListing:" if !self.app_id.is_empty() => {
+                    let from = rpc_args
+                        .get("WIRApplicationIdentifierKey")
+                        .and_then(|v| v.as_string());
+                    if from == Some(self.app_id.as_str()) {
+                        let pages = rpc_args
                             .get("WIRListingKey")
                             .and_then(|v| v.as_dictionary())
-                        {
-                            // Two-pass: prefer a real (non-blank) URL.
-                            // Some Tauri plugin updates create an extra
-                            // hidden about:blank WKWebView (e.g. for URL
-                            // scheme registration). If we picked it, the
-                            // DOM traversal would return None for "page
-                            // not loaded" and the hierarchy would be just
-                            // the empty native rects.
-                            let mut fallback: Option<(u64, &str)> = None;
-                            let mut chosen: Option<(u64, &str)> = None;
-                            for (page_key, page_val) in listing {
-                                let Some(page_dict) = page_val.as_dictionary() else {
-                                    continue;
-                                };
-                                let page_type = page_dict
-                                    .get("WIRTypeKey")
-                                    .and_then(|v| v.as_string())
-                                    .unwrap_or("");
-                                if page_type == "WIRTypeServiceWorker" {
-                                    continue;
-                                }
-                                let url = page_dict
-                                    .get("WIRURLKey")
-                                    .and_then(|v| v.as_string())
-                                    .unwrap_or("");
-                                let pid = page_dict
-                                    .get("WIRPageIdentifierKey")
-                                    .and_then(|v| v.as_unsigned_integer())
-                                    .or_else(|| page_key.parse::<u64>().ok());
-                                let Some(pid) = pid else { continue };
-                                if url.is_empty() || url == "about:blank" {
-                                    if fallback.is_none() {
-                                        fallback = Some((pid, page_key));
-                                    }
-                                    continue;
-                                }
-                                chosen = Some((pid, page_key));
-                                break;
-                            }
-                            if let Some((pid, _)) = chosen.or(fallback) {
-                                self.page_id = pid;
-                                self.app_id = listing_app.to_string();
-                                pages_received = true;
-                            }
-                        }
+                            .map(|l| parse_listing(l, &self.connection_id))
+                            .unwrap_or_default();
+                        return Ok(pages);
                     }
-                    "_rpc_applicationDisconnected:" => {
-                        return Err(golem_events::coded(
-                            golem_events::FailureCode::DeviceWebviewComms,
-                            anyhow::anyhow!("application disconnected during handshake"),
-                        ));
-                    }
-                    _ => {}
+                    None
+                }
+                _ => None,
+            };
+            if let Some(app_id) = found {
+                if self.app_id.is_empty() {
+                    self.app_id = app_id;
+                    self.request_listing().await?;
                 }
             }
+        }
 
-            if pages_received {
-                // Drain remaining unsolicited messages without blocking
-                let _ = tokio::time::timeout(
-                    std::time::Duration::from_millis(200),
-                    self.transport.recv_plist(),
+        Err(golem_events::coded(
+            golem_events::FailureCode::DeviceWebviewComms,
+            if self.app_id.is_empty() {
+                anyhow::anyhow!(
+                    "{} has no inspectable WebView — does the WKWebView have isInspectable = true?",
+                    self.bundle_id
                 )
-                .await;
-                break;
+            } else {
+                anyhow::anyhow!("no page listing from {}", self.bundle_id)
+            },
+        ))
+    }
+
+    /// Ask for the app's listing again, for a read whose page went off
+    /// screen or is still blank.
+    pub(crate) async fn refresh_listing(&mut self) -> Result<Vec<ListedPage>> {
+        self.request_listing().await?;
+        let deadline = tokio::time::Instant::now() + LISTING_TIMEOUT;
+        loop {
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            let msg = match tokio::time::timeout(left, self.transport.recv_plist()).await {
+                Ok(msg) => msg?,
+                Err(_) => {
+                    return Err(golem_events::coded(
+                        golem_events::FailureCode::DeviceWebviewComms,
+                        anyhow::anyhow!("no page listing from {}", self.bundle_id),
+                    ))
+                }
+            };
+            let Some(("_rpc_applicationSentListing:", rpc_args)) = parse_rpc(&msg) else {
+                continue;
+            };
+            if rpc_args
+                .get("WIRApplicationIdentifierKey")
+                .and_then(|v| v.as_string())
+                != Some(self.app_id.as_str())
+            {
+                continue;
             }
+            return Ok(rpc_args
+                .get("WIRListingKey")
+                .and_then(|v| v.as_dictionary())
+                .map(|l| parse_listing(l, &self.connection_id))
+                .unwrap_or_default());
         }
+    }
 
-        if self.app_id.is_empty() {
-            return Err(golem_events::coded(
-                golem_events::FailureCode::DeviceWebviewComms,
-                anyhow::anyhow!("no inspectable application found — does the WKWebView have isInspectable = true?"),
-            ));
+    /// Probe each candidate page's visibility, then leave the one on screen
+    /// open, or none.
+    pub(crate) async fn select_page(&mut self, pages: &[ListedPage]) -> Result<PageSelection> {
+        self.close_page().await?;
+        let mut probed = Vec::new();
+        let mut unanswered = Vec::new();
+        for page in pages.iter().filter(|p| p.is_candidate()) {
+            self.open_page(page.page_id).await?;
+            match self
+                .evaluate_js_within("document.visibilityState", PAGE_PROBE_TIMEOUT)
+                .await
+            {
+                Ok(state) => probed.push((page.page_id, state == "visible")),
+                Err(_) => unanswered.push(page.url.clone()),
+            }
+            self.close_page().await?;
         }
-        if !pages_received {
-            return Err(golem_events::coded(
-                golem_events::FailureCode::DeviceWebviewComms,
-                anyhow::anyhow!("no inspectable pages found in application {}", self.app_id),
-            ));
+        let choice = choose_page(&probed);
+        if let PageChoice::One(id) = choice {
+            self.open_page(id).await?;
         }
+        let held = pages
+            .iter()
+            .filter(|p| p.held && !p.is_blank())
+            .map(|p| p.url.clone())
+            .chain(unanswered)
+            .collect();
+        Ok(PageSelection { choice, held })
+    }
 
-        // Step 3: Open inspector channel for the selected page
-        let mut setup_args = plist::Dictionary::new();
-        setup_args.insert(
-            "WIRConnectionIdentifierKey".to_string(),
-            plist::Value::String(self.connection_id.clone()),
-        );
-        setup_args.insert(
-            "WIRApplicationIdentifierKey".to_string(),
-            plist::Value::String(self.app_id.clone()),
-        );
+    /// Open `page_id` on this connection.
+    async fn open_page(&mut self, page_id: u64) -> Result<()> {
+        self.page_id = Some(page_id);
+        self.sender_id = uuid::Uuid::new_v4().to_string().to_uppercase();
+        self.target_id = None;
+        let mut setup_args = self.app_args();
         setup_args.insert(
             "WIRPageIdentifierKey".to_string(),
-            plist::Value::Integer(self.page_id.into()),
+            plist::Value::Integer(page_id.into()),
         );
         setup_args.insert(
             "WIRSenderKey".to_string(),
@@ -597,9 +719,8 @@ impl WebKitInspector {
             .send_plist(&build_rpc("_rpc_forwardSocketSetup:", setup_args))
             .await?;
 
-        // Step 4: Wait for Target.targetCreated event (iOS 12.2+ protocol).
-        // After forwardSocketSetup, the server sends _rpc_applicationSentData:
-        // messages containing Target.targetCreated with the targetId we need.
+        // Wait for Target.targetCreated (iOS 12.2+ protocol): it carries the
+        // targetId that commands are wrapped for.
         let target_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
         while tokio::time::Instant::now() < target_deadline {
             let msg = match tokio::time::timeout(
@@ -623,21 +744,46 @@ impl WebKitInspector {
                             .and_then(|v| v.as_str())
                         {
                             self.target_id = Some(target_id.to_string());
-                            let _ = target_id; // used for matching
                             break;
                         }
                     }
                 }
             }
         }
-
         Ok(())
+    }
+
+    /// Close the page open on this connection, if any, so the page answers
+    /// other clients again.
+    async fn close_page(&mut self) -> Result<()> {
+        let Some(page_id) = self.page_id.take() else {
+            return Ok(());
+        };
+        let mut args = self.app_args();
+        args.insert(
+            "WIRPageIdentifierKey".to_string(),
+            plist::Value::Integer(page_id.into()),
+        );
+        args.insert(
+            "WIRSenderKey".to_string(),
+            plist::Value::String(self.sender_id.clone()),
+        );
+        self.target_id = None;
+        self.transport
+            .send_plist(&build_rpc("_rpc_forwardDidClose:", args))
+            .await
     }
 
     /// Send a JSON inspector command via `_rpc_forwardSocketData:`.
     /// If we have a Target ID (iOS 12.2+), wraps the command in
     /// `Target.sendMessageToTarget`.
     async fn send_inspector_cmd(&mut self, cmd: &serde_json::Value) -> Result<()> {
+        let page_id = self.page_id.ok_or_else(|| {
+            golem_events::coded(
+                golem_events::FailureCode::DeviceWebviewComms,
+                anyhow::anyhow!("no WebView page is open"),
+            )
+        })?;
         let outer = if let Some(ref target_id) = self.target_id {
             // iOS 12.2+ requires wrapping in Target.sendMessageToTarget
             let wrapper_id = self.next_cmd_id;
@@ -666,7 +812,7 @@ impl WebKitInspector {
         );
         args.insert(
             "WIRPageIdentifierKey".to_string(),
-            plist::Value::Integer(self.page_id.into()),
+            plist::Value::Integer(page_id.into()),
         );
         args.insert(
             "WIRSenderKey".to_string(),
@@ -682,15 +828,14 @@ impl WebKitInspector {
     }
 
     /// Wait for a Target.dispatchMessageFromTarget response matching the given cmd_id.
-    async fn recv_inspector_response(&mut self, cmd_id: u32) -> Result<serde_json::Value> {
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
+    async fn recv_inspector_response(
+        &mut self,
+        cmd_id: u32,
+        quiet: std::time::Duration,
+    ) -> Result<serde_json::Value> {
+        let deadline = tokio::time::Instant::now() + quiet * 2;
         while tokio::time::Instant::now() < deadline {
-            let msg = match tokio::time::timeout(
-                std::time::Duration::from_secs(15),
-                self.transport.recv_plist(),
-            )
-            .await
-            {
+            let msg = match tokio::time::timeout(quiet, self.transport.recv_plist()).await {
                 Ok(Ok(msg)) => msg,
                 Ok(Err(e)) => {
                     return Err(golem_events::coded(
@@ -701,7 +846,10 @@ impl WebKitInspector {
                 Err(_) => {
                     return Err(golem_events::coded(
                         golem_events::FailureCode::DeviceWebviewComms,
-                        anyhow::anyhow!("timeout (15s) waiting for inspector response"),
+                        anyhow::anyhow!(
+                            "timeout ({}s) waiting for inspector response",
+                            quiet.as_secs()
+                        ),
                     ))
                 }
             };
@@ -750,6 +898,16 @@ impl WebKitInspector {
     /// the way CDP does. For async expressions (Promises), we use a two-step
     /// approach: evaluate to get the Promise objectId, then `Runtime.awaitPromise`.
     pub(crate) async fn evaluate_js(&mut self, expression: &str) -> Result<String> {
+        self.evaluate_js_within(expression, INSPECTOR_QUIET_TIMEOUT)
+            .await
+    }
+
+    /// `evaluate_js`, giving up when the page sends nothing for `quiet`.
+    async fn evaluate_js_within(
+        &mut self,
+        expression: &str,
+        quiet: std::time::Duration,
+    ) -> Result<String> {
         // Step 1: Evaluate expression (without returnByValue to get objectId for Promises)
         let eval_id = self.next_cmd_id;
         self.next_cmd_id += 1;
@@ -762,7 +920,7 @@ impl WebKitInspector {
             }
         });
         self.send_inspector_cmd(&eval_cmd).await?;
-        let eval_resp = self.recv_inspector_response(eval_id).await?;
+        let eval_resp = self.recv_inspector_response(eval_id, quiet).await?;
 
         // Check for exception
         if let Some(err) = eval_resp
@@ -819,7 +977,7 @@ impl WebKitInspector {
                 }
             });
             self.send_inspector_cmd(&await_cmd).await?;
-            let await_resp = self.recv_inspector_response(await_id).await?;
+            let await_resp = self.recv_inspector_response(await_id, quiet).await?;
 
             if let Some(err) = await_resp
                 .get("result")
@@ -973,6 +1131,17 @@ fn content_inset_applied(
 /// `env(safe-area-inset-top)` the page reported — the caller keeps the latter
 /// as a diagnostic on `HierarchyMeta` (it is NOT the value used for the offset;
 /// see `webview_screen_offset`).
+/// What one read of the open page gave.
+pub(crate) enum DomRead {
+    /// The page's DOM in screen coordinates, and the CSS safe-area top it
+    /// reported.
+    Dom(serde_json::Value, i32),
+    /// The page is off screen or still blank: choose the page again.
+    NotShown,
+    /// The inspector connection is gone.
+    Lost,
+}
+
 pub(crate) async fn fetch_webview_dom(
     inspector: &mut WebKitInspector,
     webview_bounds_left: i32,
@@ -983,7 +1152,7 @@ pub(crate) async fn fetch_webview_dom(
     // `webview_bounds_top`. Used to cancel exactly that inset for cover pages
     // (the page's CSS env can differ and must not be used as the amount).
     native_safe_area_top: i32,
-) -> Option<(serde_json::Value, i32)> {
+) -> DomRead {
     let dom_json = match inspector
         .evaluate_js(crate::cdp::DOM_TRAVERSAL_JS.trim())
         .await
@@ -991,7 +1160,7 @@ pub(crate) async fn fetch_webview_dom(
         Ok(json) => json,
         Err(e) => {
             golem_common::diag::debug(format!("[webkit] JS evaluation failed: {e}"));
-            return None;
+            return DomRead::Lost;
         }
     };
 
@@ -999,15 +1168,15 @@ pub(crate) async fn fetch_webview_dom(
         Ok(v) => v,
         Err(e) => {
             golem_common::diag::debug(format!("[webkit] failed to parse DOM JSON: {e}"));
-            return None;
+            return DomRead::Lost;
         }
     };
 
     if let Some(meta) = wrapper.get("meta") {
         let url = meta.get("url").and_then(|v| v.as_str()).unwrap_or("");
-        // Skip if page hasn't loaded yet
-        if url == "about:blank" || url.is_empty() {
-            return None;
+        let hidden = meta.get("visibility").and_then(|v| v.as_str()) == Some("hidden");
+        if url == "about:blank" || url.is_empty() || hidden {
+            return DomRead::NotShown;
         }
     }
 
@@ -1094,15 +1263,165 @@ pub(crate) async fn fetch_webview_dom(
             vv_offset_top,
         );
         crate::cdp::offset_bounds(&mut tree, dx, dy);
-        Some((tree, css_safe_area_top))
+        DomRead::Dom(tree, css_safe_area_top)
     } else {
-        None
+        DomRead::Lost
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn dict(pairs: &[(&str, plist::Value)]) -> plist::Dictionary {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.clone()))
+            .collect()
+    }
+
+    fn app(id: &str, bundle: &str, active: u64) -> plist::Dictionary {
+        dict(&[
+            (
+                "WIRApplicationIdentifierKey",
+                plist::Value::String(id.into()),
+            ),
+            (
+                "WIRApplicationBundleIdentifierKey",
+                plist::Value::String(bundle.into()),
+            ),
+            (
+                "WIRIsApplicationActiveKey",
+                plist::Value::Integer(active.into()),
+            ),
+        ])
+    }
+
+    fn page(id: u64, url: &str, kind: &str, holder: Option<&str>) -> plist::Value {
+        let mut d = dict(&[
+            ("WIRPageIdentifierKey", plist::Value::Integer(id.into())),
+            ("WIRURLKey", plist::Value::String(url.into())),
+            ("WIRTypeKey", plist::Value::String(kind.into())),
+        ]);
+        if let Some(h) = holder {
+            d.insert(
+                "WIRConnectionIdentifierKey".into(),
+                plist::Value::String(h.into()),
+            );
+        }
+        plist::Value::Dictionary(d)
+    }
+
+    #[test]
+    fn the_app_under_test_is_found_by_bundle_id() {
+        let shop = app("PID:82147", "com.example.shop", 2);
+        assert_eq!(
+            app_id_if_bundle(&shop, "com.example.shop").as_deref(),
+            Some("PID:82147")
+        );
+        let safari = app("PID:5", "com.apple.mobilesafari", 1);
+        assert_eq!(
+            app_id_if_bundle(&safari, "com.example.shop"),
+            None
+        );
+    }
+
+    #[test]
+    fn without_a_bundle_id_the_foreground_app_is_read_never_a_web_content_process() {
+        let app_b = app("PID:9940", "fail.golem.testb", 2);
+        assert_eq!(app_id_if_bundle(&app_b, "").as_deref(), Some("PID:9940"));
+        let background = app("PID:5", "com.apple.mobilesafari", 1);
+        assert_eq!(app_id_if_bundle(&background, ""), None);
+        let content = app("PID:7", "process-com.apple.WebKit.WebContent", 2);
+        assert_eq!(app_id_if_bundle(&content, ""), None);
+    }
+
+    #[test]
+    fn a_listing_keeps_pages_and_marks_those_another_client_holds() {
+        let listing = dict(&[
+            (
+                "6",
+                page(
+                    6,
+                    "https://staging.example.com/",
+                    "WIRTypeWebPage",
+                    None,
+                ),
+            ),
+            (
+                "10",
+                page(
+                    10,
+                    "https://staging.example.com/login",
+                    "WIRTypeWebPage",
+                    Some("SAFARI"),
+                ),
+            ),
+            (
+                "11",
+                page(
+                    11,
+                    "https://example.com/mine",
+                    "WIRTypeWebPage",
+                    Some("GOLEM"),
+                ),
+            ),
+            (
+                "12",
+                page(
+                    12,
+                    "https://example.com/sw.js",
+                    "WIRTypeServiceWorker",
+                    None,
+                ),
+            ),
+        ]);
+        let pages = parse_listing(&listing, "GOLEM");
+        let summary: Vec<(u64, bool)> = pages.iter().map(|p| (p.page_id, p.held)).collect();
+        assert_eq!(summary, vec![(6, false), (10, true), (11, false)]);
+    }
+
+    #[test]
+    fn blank_and_held_pages_are_not_probed() {
+        let blank = ListedPage {
+            page_id: 1,
+            url: "about:blank".into(),
+            held: false,
+        };
+        let held = ListedPage {
+            page_id: 2,
+            url: "https://a/".into(),
+            held: true,
+        };
+        let loaded = ListedPage {
+            page_id: 3,
+            url: "https://a/".into(),
+            held: false,
+        };
+        assert!(!blank.is_candidate());
+        assert!(!held.is_candidate());
+        assert!(loaded.is_candidate());
+    }
+
+    #[test]
+    fn the_one_visible_page_is_chosen_over_a_hidden_one() {
+        // ClientApp after a tab switch: the home tab's page is kept alive off screen.
+        assert_eq!(choose_page(&[(6, false), (10, true)]), PageChoice::One(10));
+    }
+
+    #[test]
+    fn no_visible_page_is_no_page() {
+        assert_eq!(choose_page(&[(6, false)]), PageChoice::None);
+        assert_eq!(choose_page(&[]), PageChoice::None);
+    }
+
+    #[test]
+    fn two_visible_pages_are_ambiguous() {
+        assert_eq!(
+            choose_page(&[(1, true), (2, true)]),
+            PageChoice::Ambiguous(2)
+        );
+    }
 
     // webview_screen_offset: cover pages cancel the NATIVE inset (what was
     // added), not the CSS env — the bug that put every webview element ~8pt
