@@ -399,6 +399,31 @@ fn system_alert_answer(resp: &str, key: &str) -> Result<crate::SystemAlertAnswer
     })
 }
 
+/// Clip every node under a WebView to that WebView's visible bounds, so page
+/// content scrolled past the WebView's edge isn't on screen. WebKit reports
+/// its accessibility elements' `visibleFrame` unclipped, unlike UIKit's; a
+/// node left with no area gets the zero `visible_bounds` the DOM walker uses
+/// for off-screen elements.
+fn clip_to_webviews(node: &mut Element, clip: Option<golem_element::Bounds>) {
+    let clip = if node.is_webview() {
+        let own = *node.effective_bounds();
+        Some(clip.map_or(own, |c| c.intersect(&own)))
+    } else {
+        if let Some(c) = clip {
+            let visible = node.effective_bounds().intersect(&c);
+            node.visible_bounds = Some(if visible.area() > 0 {
+                visible
+            } else {
+                golem_element::Bounds::new(0, 0, 0, 0)
+            });
+        }
+        clip
+    };
+    for child in &mut node.children {
+        clip_to_webviews(child, clip);
+    }
+}
+
 /// The SpringBoard alerts the companion reported with the hierarchy.
 fn system_alerts(wrapper: &serde_json::Value) -> Result<Vec<Element>> {
     let Some(alerts) = wrapper.get("system_alerts").and_then(|v| v.as_array()) else {
@@ -640,6 +665,7 @@ impl PlatformDriver for IosDriver {
         let original: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
         let enriched_str = build_enriched_hierarchy(&original, &raw, css_safe_area_top)?;
         let (mut root, meta) = parse_hierarchy(&enriched_str)?;
+        clip_to_webviews(&mut root, None);
         crate::common::cover_with_alerts(&mut root, system_alerts(&wrapper)?);
         Ok((root, meta))
     }
@@ -1481,6 +1507,67 @@ mod tests {
         assert_eq!(btn.accessibility_id.as_deref(), Some("login_btn"));
         assert!(btn.clickable);
         assert_eq!(btn.bounds, Bounds::new(100, 400, 190, 44));
+    }
+
+    /// The shape of ClientApp's home tab: a native header and tab bar around a
+    /// WebView whose accessibility children run down the whole page.
+    fn embedded_webview_screen() -> Element {
+        fn node(
+            ty: &str,
+            text: &str,
+            b: [i32; 4],
+            children: Vec<serde_json::Value>,
+        ) -> serde_json::Value {
+            let bounds = serde_json::json!({ "x": b[0], "y": b[1], "width": b[2], "height": b[3] });
+            serde_json::json!({
+                "element_type": ty, "text": text, "enabled": true, "checked": false,
+                "clickable": true, "focused": false, "bounds": bounds,
+                "visible_bounds": bounds, "children": children,
+            })
+        }
+        let page = vec![
+            node("text", "heading", [16, 460, 370, 71], vec![]),
+            node("button", "card", [33, 694, 160, 119], vec![]),
+            node("image", "logo", [185, 852, 32, 33], vec![]),
+            node("image", "footer", [185, 8118, 32, 33], vec![]),
+        ];
+        let inner = node("web_view", "", [0, 116, 402, 675], page);
+        let tree = node(
+            "window",
+            "",
+            [0, 0, 402, 874],
+            vec![
+                node("text", "header", [0, 60, 402, 40], vec![]),
+                node("web_view", "", [0, 116, 402, 675], vec![inner]),
+                node("button", "tab", [0, 791, 134, 48], vec![]),
+            ],
+        );
+        let mut root = parse_hierarchy(&tree.to_string()).expect("parse").0;
+        clip_to_webviews(&mut root, None);
+        root
+    }
+
+    #[test]
+    fn webview_content_past_the_webview_edge_is_not_on_screen() {
+        let root = embedded_webview_screen();
+        let visible =
+            golem_element::filter_viewport(&root, &golem_element::Viewport::from_root(&root));
+        let on_screen = |text: &str| {
+            visible
+                .children
+                .iter()
+                .find(|e| e.text.as_deref() == Some(text))
+                .map(|e| *e.effective_bounds())
+        };
+        assert_eq!(on_screen("heading"), Some(Bounds::new(16, 460, 370, 71)));
+        assert_eq!(
+            on_screen("card"),
+            Some(Bounds::new(33, 694, 160, 97)),
+            "a card straddling the WebView's bottom edge SHALL be cut at it"
+        );
+        assert_eq!(on_screen("logo"), None, "under the native tab bar");
+        assert_eq!(on_screen("footer"), None, "far down the page");
+        assert!(on_screen("header").is_some() && on_screen("tab").is_some());
     }
 
     // -----------------------------------------------------------------------
