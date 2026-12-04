@@ -2662,7 +2662,7 @@ async fn read_tree(driver: &dyn PlatformDriver, full: bool, json: bool) -> Resul
     if !full && !json {
         return crate::interactive::visible_tree(driver).await;
     }
-    let (root, meta) = driver.get_hierarchy().await?;
+    let (root, meta) = golem_runner::resolution::get_hierarchy_bounded(driver).await?;
     if json {
         let tree = if full {
             root
@@ -2824,6 +2824,26 @@ mod tests {
             },
             idle,
         )
+    }
+
+    #[tokio::test]
+    async fn the_tree_reads_again_when_the_companion_gave_up_on_a_read() {
+        for (full, json) in [(false, false), (true, true)] {
+            let d = MockPlatformDriver::new(screen());
+            d.set_frees_up(Some(true));
+            d.set_error_on_calls(
+                "get_hierarchy",
+                golem_events::FailureCode::DeviceCompanionWedged,
+                &format!(
+                    "{}: hierarchy timed out on main thread",
+                    golem_driver::common::COMPANION_WATCHDOG
+                ),
+                &[1],
+            );
+            let s = session_on(Arc::new(d), None, Duration::from_secs(60));
+            let r = run(&s, Op::Tree { full, json }).await.result;
+            assert!(matches!(r, OpResult::Tree(_)), "full={full}: {r:?}");
+        }
     }
 
     #[tokio::test]
