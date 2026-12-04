@@ -9,12 +9,14 @@
 /* Begin PBXBuildFile section */
 		A1000001 /* GolemTestBApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000001; };
 		A1000002 /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000002; };
+		A1000004 /* EmbeddedWebView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000005; };
 		A1000003 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A2000004 /* Assets.xcassets */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		A2000001 /* GolemTestBApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GolemTestBApp.swift; sourceTree = "<group>"; };
 		A2000002 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		A2000005 /* EmbeddedWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EmbeddedWebView.swift; sourceTree = "<group>"; };
 		A2000003 /* GolemTestB.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GolemTestB.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A2000004 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -33,6 +35,7 @@
 			children = (
 				A2000001 /* GolemTestBApp.swift */,
 				A2000002 /* ContentView.swift */,
+				A2000005 /* EmbeddedWebView.swift */,
 				A2000004 /* Assets.xcassets */,
 			);
 			path = GolemTestB;
@@ -100,6 +103,7 @@
 			files = (
 				A1000001 /* GolemTestBApp.swift in Sources */,
 				A1000002 /* ContentView.swift in Sources */,
+				A1000004 /* EmbeddedWebView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
