@@ -437,28 +437,39 @@ async fn resolve(
         &last_root,
         &last_viewport,
         elapsed_secs,
+        ctx.and_then(|c| c.alert_at_start()).as_deref(),
     ))
 }
 
-/// Why `selector` matched nothing visible in the last tree: EF405 when the
-/// full tree has it off-screen, else EF404 with near-miss hints.
+/// Why `selector` matched nothing visible in the last tree: EF423 when an
+/// alert covers the app, EF405 when the full tree has it off-screen, else
+/// EF404 with near-miss hints. `alert_at_start` is the texts of an alert
+/// already up when the flow started.
 fn miss_error(
     selector: &golem_element::selector::Selector,
     root: &golem_element::Element,
     viewport: &Viewport,
     elapsed_secs: f64,
+    alert_at_start: Option<&[String]>,
 ) -> anyhow::Error {
     let wanted = selector_desc(selector);
     // Before the off-screen check: an alert hides the app's elements from
     // the visible tree, though the full tree still has them on screen.
     if let Some(alert) = golem_driver::common::find_alert(root) {
+        let texts = golem_driver::common::alert_texts(&alert);
+        let left_over = if alert_at_start == Some(texts.as_slice()) {
+            "\nhint: it was already up when this flow started, so an earlier flow left it. \
+             Answer it at the end of that flow, in its [[teardown]], or at the start of this \
+             one, for example with { action = \"dismiss_alert\", if_fail = \"ignore\" }"
+        } else {
+            ""
+        };
         return golem_events::coded(
             golem_events::FailureCode::FlowElementCovered,
             anyhow::anyhow!(
                 "No element found after {elapsed_secs:.1}s: {wanted}\n\
-                 hint: an alert covers the app: {:?}. Answer it with accept_alert or \
-                 dismiss_alert, or check it with assert_alert",
-                golem_driver::common::alert_texts(&alert),
+                 hint: an alert covers the app: {texts:?}. Answer it with accept_alert or \
+                 dismiss_alert, or check it with assert_alert{left_over}",
             ),
         );
     }
@@ -548,6 +559,7 @@ pub(crate) async fn timeout_miss(
     step: &Step,
     driver: &dyn PlatformDriver,
     timeout_ms: u64,
+    alert_at_start: Option<&[String]>,
 ) -> Option<anyhow::Error> {
     if step.action == "assert_no_alert" {
         let (root, _) = get_hierarchy_bounded(driver).await.ok()?;
@@ -584,6 +596,7 @@ pub(crate) async fn timeout_miss(
         &root,
         &viewport,
         timeout_ms as f64 / 1000.0,
+        alert_at_start,
     ))
 }
 
@@ -952,7 +965,7 @@ mod tests {
         let driver = MockPlatformDriver::new(root);
         let mut step = make_step("tap");
         step.on_text = Some("Choos".to_string());
-        let err = timeout_miss(&step, &driver, 2000)
+        let err = timeout_miss(&step, &driver, 2000, None)
             .await
             .expect("SHALL be a miss");
         assert_eq!(
@@ -965,8 +978,8 @@ mod tests {
             "{msg}"
         );
         step.on_text = Some("Choose".to_string());
-        assert!(timeout_miss(&step, &driver, 2000).await.is_none());
-        assert!(timeout_miss(&make_step("launch"), &driver, 2000)
+        assert!(timeout_miss(&step, &driver, 2000, None).await.is_none());
+        assert!(timeout_miss(&make_step("launch"), &driver, 2000, None)
             .await
             .is_none());
     }
@@ -984,13 +997,15 @@ mod tests {
         let driver = MockPlatformDriver::new(root);
         let mut step = make_step("tap");
         step.on_text = Some("Choose".to_string());
-        let off = timeout_miss(&step, &driver, 2000).await.expect("a miss");
+        let off = timeout_miss(&step, &driver, 2000, None)
+            .await
+            .expect("a miss");
         assert_eq!(
             golem_events::extract_code(&off),
             Some(golem_events::FailureCode::FlowElementOffscreen)
         );
         step.auto_scroll = Some(true);
-        assert!(timeout_miss(&step, &driver, 2000).await.is_none());
+        assert!(timeout_miss(&step, &driver, 2000, None).await.is_none());
     }
 
     async fn ambiguity_notes(
@@ -1113,7 +1128,9 @@ mod tests {
         let driver = MockPlatformDriver::new(make_element("View", Bounds::new(0, 0, 375, 812)));
         let mut step = make_step("assert_alert");
         step.on_text = Some("*track*".to_string());
-        let err = timeout_miss(&step, &driver, 10_000).await.expect("a miss");
+        let err = timeout_miss(&step, &driver, 10_000, None)
+            .await
+            .expect("a miss");
         assert_eq!(
             err.to_string(),
             r#"assert_alert failed: no alert showed within 10.0s (on_text "*track*")"#
@@ -1150,6 +1167,7 @@ mod tests {
             &root,
             &Viewport::new(375, 812),
             10.0,
+            None,
         );
         assert_eq!(
             err.to_string(),
@@ -1161,6 +1179,36 @@ mod tests {
             golem_events::extract_code(&err),
             Some(golem_events::FailureCode::FlowElementCovered),
             "SHALL have a code whose fix is to answer the alert, not to scroll"
+        );
+
+        let selector = Selector {
+            text: Some("Home".to_string()),
+            ..Selector::default()
+        };
+        let viewport = Viewport::new(375, 812);
+        let left_by_earlier = miss_error(
+            &selector,
+            &root,
+            &viewport,
+            10.0,
+            Some(&["Allow tracking?".to_string()]),
+        );
+        assert!(
+            left_by_earlier
+                .to_string()
+                .contains("it was already up when this flow started, so an earlier flow left it"),
+            "an alert already up at flow start SHALL be named as left by an earlier flow"
+        );
+        let another = miss_error(
+            &selector,
+            &root,
+            &viewport,
+            10.0,
+            Some(&["Open in \"Test\"?".to_string()]),
+        );
+        assert!(
+            !another.to_string().contains("earlier flow"),
+            "a different alert from the one at flow start SHALL NOT be"
         );
     }
 
@@ -1178,7 +1226,7 @@ mod tests {
         ];
         root.children = vec![alert];
         let driver = MockPlatformDriver::new(root);
-        let err = timeout_miss(&make_step("assert_no_alert"), &driver, 3_000)
+        let err = timeout_miss(&make_step("assert_no_alert"), &driver, 3_000, None)
             .await
             .expect("a miss");
         assert_eq!(
@@ -1192,7 +1240,7 @@ mod tests {
         let mut other = make_step("assert_no_alert");
         other.on_text = Some("*location*".to_string());
         assert!(
-            timeout_miss(&other, &driver, 3_000).await.is_none(),
+            timeout_miss(&other, &driver, 3_000, None).await.is_none(),
             "an alert the step does not name SHALL NOT be quoted as still showing"
         );
     }

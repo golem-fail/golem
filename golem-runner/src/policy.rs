@@ -401,7 +401,13 @@ async fn run_with_policy(
                 let miss = if found {
                     None
                 } else {
-                    crate::resolution::timeout_miss(step, driver, timeout_ms).await
+                    crate::resolution::timeout_miss(
+                        step,
+                        driver,
+                        timeout_ms,
+                        ctx.alert_at_start().as_deref(),
+                    )
+                    .await
                 };
                 last_error = Some(miss.unwrap_or_else(|| {
                     coded(
