@@ -144,12 +144,22 @@ ready.
 | WebView | iOS | Android |
 |---|---|---|
 | Fills the screen (Tauri, Capacitor, a web-only app shell) | DOM merged | DOM merged |
-| Embedded between native views (a native header and tab bar around the page) | Accessibility tree only: texts, buttons and fields resolve by text or label, but `data-testid`s and DOM-level visibility checks don't | DOM merged, from the first page target |
-| Several on one screen | Only one page is read | Only the first target is read |
+| Embedded between native views (a native header and tab bar around the page) | DOM merged | DOM merged |
+| Several on one screen | Accessibility only, with a run warning | Accessibility only, with a run warning |
 
-Embedded and multiple WebViews are tracked in
-[#17](https://github.com/golem-fail/golem/issues/17). The WebView must allow inspection
-(`webviewDebuggingEnabled` / `setWebContentsDebuggingEnabled`), as debug builds usually do.
+golem merges the DOM of the app's page that is on screen: on iOS the page whose
+`document.visibilityState` is `visible`, on Android the CDP target whose view is attached and
+visible. An app that keeps WebViews alive off screen (one per tab, say) gets the page of the one
+showing. A page of another app, an open Safari tab for one, is never read. Without the DOM,
+golem reads the WebView through accessibility: texts, buttons and fields resolve by text or
+label, but DOM-level visibility checks don't run. On iOS, `focused` is never set on its content
+there: WebKit's accessibility reports focus on nearly every web node.
+
+On iOS, a page open in another inspector (Safari's Web Inspector, or another golem) answers only
+that one, so golem reads that WebView through accessibility and says so in a run warning. Several
+WebViews on one screen are tracked in [#17](https://github.com/golem-fail/golem/issues/17). The
+WebView must allow inspection (`webviewDebuggingEnabled` / `setWebContentsDebuggingEnabled`), as
+debug builds usually do.
 
 ## Request flow
 

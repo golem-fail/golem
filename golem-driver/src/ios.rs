@@ -1,7 +1,8 @@
 use crate::common::{
-    build_backspace_body, build_gesture_body, build_long_press_body, build_swipe_body,
-    build_tap_body, build_type_body, find_webview_bounds, find_webview_size, parse_hierarchy,
-    replace_webview_children, CompanionClient,
+    ambiguous_pages_note, build_backspace_body, build_gesture_body, build_long_press_body,
+    build_swipe_body, build_tap_body, build_type_body, count_webviews_on_screen,
+    find_webview_bounds, find_webview_size, parse_hierarchy, replace_webview_children,
+    several_webviews_note, CompanionClient,
 };
 use crate::{PlatformDriver, ScreenshotResult};
 use anyhow::{bail, Context, Result};
@@ -133,6 +134,11 @@ pub struct IosDriver {
     pins_reads: bool,
     /// WebKit Inspector lifecycle for WKWebView DOM access.
     webkit: std::sync::Mutex<WebKitLifecycle>,
+    /// The app whose WebView pages the inspector reads: the one launched last.
+    webkit_bundle: std::sync::Mutex<String>,
+    /// This driver's inspector connection id, the same on every reconnect.
+    webkit_connection: String,
+    webview_note: crate::common::WebviewNote,
     /// Active `simctl io recordVideo` child + output path. Mirrors
     /// `AndroidDriver.recording` — `start_recording` spawns detached,
     /// `stop_recording` signals + waits for flush.
@@ -171,6 +177,7 @@ impl IosDriver {
     /// Create a new iOS driver targeting the companion server at the given port.
     pub fn new(device_id: String, bundle_id: String, port: u16, physical: bool) -> Self {
         let client = CompanionClient::new(port);
+        let webkit_bundle = std::sync::Mutex::new(bundle_id.clone());
         Self {
             client,
             device_id,
@@ -178,6 +185,9 @@ impl IosDriver {
             physical,
             pins_reads: false,
             webkit: std::sync::Mutex::new(WebKitLifecycle::Idle),
+            webkit_bundle,
+            webkit_connection: uuid::Uuid::new_v4().to_string().to_uppercase(),
+            webview_note: crate::common::WebviewNote::default(),
             recording: tokio::sync::Mutex::new(None),
             last_rec_end: std::sync::Mutex::new(None),
         }
@@ -189,6 +199,18 @@ impl IosDriver {
     pub fn reading_bundle(mut self) -> Self {
         self.pins_reads = !self.bundle_id.is_empty();
         self
+    }
+
+    fn webkit_target(&self) -> WebKitTarget {
+        WebKitTarget {
+            udid: self.device_id.clone(),
+            bundle_id: self
+                .webkit_bundle
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone(),
+            connection_id: self.webkit_connection.clone(),
+        }
     }
 
     fn hierarchy_path(&self) -> String {
@@ -238,7 +260,7 @@ impl IosDriver {
         let mut state = {
             let mut wk = self.webkit.lock().expect("webkit mutex poisoned");
             match std::mem::replace(&mut *wk, WebKitLifecycle::Failed) {
-                WebKitLifecycle::Ready(s) => s,
+                WebKitLifecycle::Ready(s) if s.inspector.has_page() => s,
                 other => {
                     *wk = other;
                     return None;
@@ -424,6 +446,24 @@ fn clip_to_webviews(node: &mut Element, clip: Option<golem_element::Bounds>) {
     }
 }
 
+/// WebKit's accessibility reports `hasFocus` on nearly every web node, so a
+/// WebView read without its DOM says nothing true about focus. With the DOM,
+/// `focused` comes from `document.activeElement`. Text fields keep theirs:
+/// `type` taps a field again when it doesn't report focus after the first tap.
+fn clear_webview_focus(node: &mut Element, in_webview: bool) {
+    let in_webview = in_webview || node.is_webview();
+    let field = matches!(
+        node.element_type.as_str(),
+        "text_field" | "secure_text_field" | "search_field" | "text_view"
+    );
+    if in_webview && !field {
+        node.focused = false;
+    }
+    for child in &mut node.children {
+        clear_webview_focus(child, in_webview);
+    }
+}
+
 /// The SpringBoard alerts the companion reported with the hierarchy.
 fn system_alerts(wrapper: &serde_json::Value) -> Result<Vec<Element>> {
     let Some(alerts) = wrapper.get("system_alerts").and_then(|v| v.as_array()) else {
@@ -487,14 +527,28 @@ enum WebKitAction {
     AwaitSetup(tokio::sync::oneshot::Receiver<Option<WebKitState>>),
 }
 
-/// Set up WebKit Inspector: discover socket, connect, handshake.
-///
-/// `target_udid` constrains discovery to one simulator's socket when
-/// multiple sims are booted concurrently — without it, two drivers can
-/// pick the same socket and end up driving each other's WebView.
-async fn setup_webkit(target_udid: &str) -> Option<WebKitState> {
-    match crate::webkit::WebKitInspector::connect(Some(target_udid)).await {
-        Ok(inspector) => Some(WebKitState { inspector }),
+/// Which app's pages the inspector reads, on which simulator.
+#[derive(Clone)]
+struct WebKitTarget {
+    /// Constrains discovery to one simulator's socket when several sims are
+    /// booted — without it, two drivers can pick the same socket and end up
+    /// driving each other's WebView.
+    udid: String,
+    bundle_id: String,
+    connection_id: String,
+}
+
+/// Set up WebKit Inspector: discover socket, connect, handshake, open the
+/// app's page on screen if there is one.
+async fn setup_webkit(target: WebKitTarget) -> Option<WebKitState> {
+    match crate::webkit::WebKitInspector::connect(
+        Some(&target.udid),
+        &target.bundle_id,
+        &target.connection_id,
+    )
+    .await
+    {
+        Ok((inspector, _)) => Some(WebKitState { inspector }),
         Err(e) => {
             golem_common::diag::debug(format!("[webkit] setup failed: {e}"));
             None
@@ -502,10 +556,26 @@ async fn setup_webkit(target_udid: &str) -> Option<WebKitState> {
     }
 }
 
-/// Try to enrich a WebView node with WebKit Inspector DOM data.
-/// Returns the WebKitState back (for reuse) plus the CSS safe-area-top the
-/// page reported (diagnostic, 0 for non-cover pages) if successful; None if
-/// the inspector connection was lost.
+/// The run warning for a choice that leaves the WebView without its DOM.
+fn selection_note(selection: &crate::webkit::PageSelection) -> Option<String> {
+    match selection.choice {
+        crate::webkit::PageChoice::Ambiguous(n) => Some(ambiguous_pages_note(n)),
+        crate::webkit::PageChoice::None if !selection.held.is_empty() => Some(format!(
+            "the WebView page {} is open in another inspector (Safari's Web Inspector, or \
+             another golem), so it answers only that one: golem reads the WebView through \
+             accessibility, without its DOM, until it is closed",
+            selection.held.join(", ")
+        )),
+        _ => None,
+    }
+}
+
+/// Try to enrich a WebView node with the DOM of the app's page on screen.
+/// Chooses the page again when the open one went off screen or is blank:
+/// an app can keep a WebView alive off screen and show another.
+/// Returns the WebKitState back (for reuse) plus, when a DOM was merged, the
+/// CSS safe-area-top the page reported (diagnostic, 0 for non-cover pages);
+/// None if the inspector connection was lost.
 async fn try_enrich(
     raw: &mut serde_json::Value,
     mut state: WebKitState,
@@ -513,15 +583,43 @@ async fn try_enrich(
     wv_y: i32,
     wv_size: Option<(i32, i32)>,
     safe_area_top: i32,
-) -> Option<(WebKitState, i32)> {
+    note: &crate::common::WebviewNote,
+) -> Option<(WebKitState, Option<i32>)> {
+    use crate::webkit::DomRead;
+    if state.inspector.has_page() {
+        match crate::webkit::fetch_webview_dom(
+            &mut state.inspector,
+            wv_x,
+            wv_y,
+            wv_size,
+            safe_area_top,
+        )
+        .await
+        {
+            DomRead::Dom(dom, css_safe_area_top) => {
+                replace_webview_children(raw, dom);
+                note.set(None);
+                return Some((state, Some(css_safe_area_top)));
+            }
+            DomRead::Lost => return None,
+            DomRead::NotShown => {}
+        }
+    }
+    let pages = state.inspector.refresh_listing().await.ok()?;
+    let selection = state.inspector.select_page(&pages).await.ok()?;
+    note.set(selection_note(&selection));
+    if !state.inspector.has_page() {
+        return Some((state, None));
+    }
     match crate::webkit::fetch_webview_dom(&mut state.inspector, wv_x, wv_y, wv_size, safe_area_top)
         .await
     {
-        Some((dom, css_safe_area_top)) => {
+        DomRead::Dom(dom, css_safe_area_top) => {
             replace_webview_children(raw, dom);
-            Some((state, css_safe_area_top))
+            Some((state, Some(css_safe_area_top)))
         }
-        None => None, // Inspector connection lost
+        DomRead::NotShown => Some((state, None)),
+        DomRead::Lost => None,
     }
 }
 
@@ -551,7 +649,15 @@ impl PlatformDriver for IosDriver {
         // Diagnostic captured from webview enrichment below (0 when there's no
         // webview or the page isn't cover); surfaced on HierarchyMeta.
         let mut css_safe_area_top = 0;
-        if let Some((wv_x, wv_y)) = find_webview_bounds(&raw) {
+        let mut dom_merged = false;
+        // One page is merged into one WebView: with several on screen,
+        // nothing says which page is which, so none gets its DOM.
+        let webviews = count_webviews_on_screen(&raw);
+        if webviews > 1 {
+            self.webview_note.set(Some(several_webviews_note(webviews)));
+        }
+        let webview = (webviews == 1).then(|| find_webview_bounds(&raw)).flatten();
+        if let Some((wv_x, wv_y)) = webview {
             let wv_y = wv_y + safe_area_top;
             let wv_size = find_webview_size(&raw);
             // Check WebKit state (short lock, no async while held)
@@ -561,9 +667,9 @@ impl PlatformDriver for IosDriver {
                     WebKitLifecycle::Idle => {
                         // First WebView sighting — kick off background setup
                         let (tx, rx) = tokio::sync::oneshot::channel();
-                        let udid = self.device_id.clone();
+                        let target = self.webkit_target();
                         golem_common::diag::spawn(async move {
-                            let result = setup_webkit(&udid).await;
+                            let result = setup_webkit(target).await;
                             let _ = tx.send(result);
                         });
                         *wk = WebKitLifecycle::SetupInProgress(rx);
@@ -593,9 +699,9 @@ impl PlatformDriver for IosDriver {
                     WebKitLifecycle::Failed => {
                         // Retry — the app may have been relaunched
                         let (tx, rx) = tokio::sync::oneshot::channel();
-                        let udid = self.device_id.clone();
+                        let target = self.webkit_target();
                         golem_common::diag::spawn(async move {
-                            let result = setup_webkit(&udid).await;
+                            let result = setup_webkit(target).await;
                             let _ = tx.send(result);
                         });
                         *wk = WebKitLifecycle::SetupInProgress(rx);
@@ -632,21 +738,38 @@ impl PlatformDriver for IosDriver {
 
             // Now do async WebKit work outside the lock
             if let WebKitAction::Enrich(state) = webkit_action {
-                if let Some((state, css)) =
-                    try_enrich(&mut raw, state, wv_x, wv_y, wv_size, safe_area_top).await
+                if let Some((state, css)) = try_enrich(
+                    &mut raw,
+                    state,
+                    wv_x,
+                    wv_y,
+                    wv_size,
+                    safe_area_top,
+                    &self.webview_note,
+                )
+                .await
                 {
-                    css_safe_area_top = css;
+                    dom_merged = css.is_some();
+                    css_safe_area_top = css.unwrap_or(0);
                     // Put state back
                     let mut wk = self.webkit.lock().expect("webkit mutex poisoned");
                     *wk = WebKitLifecycle::Ready(state);
                 } else {
                     // Inspector failed — reconnect immediately
-                    if let Some(new_state) = setup_webkit(&self.device_id).await {
-                        if let Some((new_state, css)) =
-                            try_enrich(&mut raw, new_state, wv_x, wv_y, wv_size, safe_area_top)
-                                .await
+                    if let Some(new_state) = setup_webkit(self.webkit_target()).await {
+                        if let Some((new_state, css)) = try_enrich(
+                            &mut raw,
+                            new_state,
+                            wv_x,
+                            wv_y,
+                            wv_size,
+                            safe_area_top,
+                            &self.webview_note,
+                        )
+                        .await
                         {
-                            css_safe_area_top = css;
+                            dom_merged = css.is_some();
+                            css_safe_area_top = css.unwrap_or(0);
                             let mut wk = self.webkit.lock().expect("webkit mutex poisoned");
                             *wk = WebKitLifecycle::Ready(new_state);
                         } else {
@@ -666,6 +789,9 @@ impl PlatformDriver for IosDriver {
         let enriched_str = build_enriched_hierarchy(&original, &raw, css_safe_area_top)?;
         let (mut root, meta) = parse_hierarchy(&enriched_str)?;
         clip_to_webviews(&mut root, None);
+        if !dom_merged {
+            clear_webview_focus(&mut root, false);
+        }
         crate::common::cover_with_alerts(&mut root, system_alerts(&wrapper)?);
         Ok((root, meta))
     }
@@ -794,6 +920,7 @@ impl PlatformDriver for IosDriver {
             let mut wk = self.webkit.lock().expect("webkit mutex poisoned");
             *wk = WebKitLifecycle::Idle;
         }
+        *self.webkit_bundle.lock().unwrap_or_else(|e| e.into_inner()) = bundle_id.to_string();
         // Settle gate: companion's /launch returns when the OS has spawned
         // the app, not when the UI is interactive. Wait for the first
         // interactive frame so the next action doesn't race accessibility
@@ -1568,6 +1695,35 @@ mod tests {
         assert_eq!(on_screen("logo"), None, "under the native tab bar");
         assert_eq!(on_screen("footer"), None, "far down the page");
         assert!(on_screen("header").is_some() && on_screen("tab").is_some());
+    }
+
+    #[test]
+    fn web_content_read_without_its_dom_is_never_focused() {
+        fn focus_all(e: &mut Element) {
+            e.focused = true;
+            e.children.iter_mut().for_each(focus_all);
+        }
+        fn focused(e: &Element, out: &mut Vec<String>) {
+            if e.focused {
+                out.push(e.text.clone().unwrap_or_default());
+            }
+            e.children.iter().for_each(|c| focused(c, out));
+        }
+        let mut root = embedded_webview_screen();
+        let page = &mut root.children[1].children[0].children;
+        let mut field = page[0].clone();
+        field.element_type = "text_field".into();
+        field.text = Some("search".into());
+        page.push(field);
+        focus_all(&mut root);
+        clear_webview_focus(&mut root, false);
+        let mut still = Vec::new();
+        focused(&root, &mut still);
+        assert_eq!(
+            still,
+            vec!["", "header", "search", "tab"],
+            "native nodes and web text fields SHALL keep their focus"
+        );
     }
 
     // -----------------------------------------------------------------------

@@ -1,6 +1,8 @@
 package fail.golem.testb
 
 import android.annotation.SuppressLint
+import android.content.Context
+import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -10,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -39,13 +42,30 @@ private const val SECOND_PAGE = """<!doctype html><html><head>
 <p data-testid="wv2-title">WV Second</p>
 </body></html>"""
 
+/// The same page as otherPageHTML in the iOS EmbeddedWebView.swift.
+private const val OTHER_PAGE = """<!doctype html><html><head>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body { font-family: -apple-system, Roboto, sans-serif; margin: 0; padding: 12px; }
+button { font-size: 18px; min-width: 44px; min-height: 44px; margin: 4px 0; }
+</style></head><body>
+<p data-testid="other-status" id="status">other:none</p>
+<button data-testid="wv-gamma" aria-label="Gamma button" onclick="set('gamma')">WV Gamma</button>
+<script>function set(v) { document.getElementById('status').textContent = 'other:' + v; }</script>
+</body></html>"""
+
 /// A WebView between a native header and a native bottom bar, the shape of
 /// an app whose screens are web pages inside native chrome. "Two WebViews"
-/// adds a second, smaller one above it.
+/// adds a second, smaller one above it. "Other Page" shows another WebView
+/// in its place, and keeps the first one alive off screen.
 @Composable
 fun EmbeddedWebViewScreen(onClose: () -> Unit) {
     var two by remember { mutableStateOf(false) }
+    var other by remember { mutableStateOf(false) }
     var barTapped by remember { mutableStateOf("none") }
+    val context = LocalContext.current
+    val main = remember { makeWebView(context, EMBEDDED_PAGE, "https://golem.test/embedded") }
+    val otherView = remember { makeWebView(context, OTHER_PAGE, "https://golem.test/other") }
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
@@ -61,9 +81,15 @@ fun EmbeddedWebViewScreen(onClose: () -> Unit) {
                 contentDescription = "second-webview"
             })
         }
-        PageView(EMBEDDED_PAGE, "https://golem.test/embedded", Modifier.fillMaxWidth().height(300.dp).semantics {
-            contentDescription = "embedded-webview"
-        })
+        if (other) {
+            KeptView(otherView, Modifier.fillMaxWidth().height(300.dp).semantics {
+                contentDescription = "other-webview"
+            })
+        } else {
+            KeptView(main, Modifier.fillMaxWidth().height(300.dp).semantics {
+                contentDescription = "embedded-webview"
+            })
+        }
         Row(
             modifier = Modifier.fillMaxWidth().height(60.dp).background(Color(0xFFE6E6E6))
                 .padding(horizontal = 8.dp),
@@ -72,22 +98,34 @@ fun EmbeddedWebViewScreen(onClose: () -> Unit) {
         ) {
             Button(onClick = { barTapped = "bar" }) { Text("Bar Button") }
             Text("bar:$barTapped")
+            Button(onClick = { other = !other }) { Text(if (other) "Main Page" else "Other Page") }
         }
     }
 }
 
 /// `url` names the page: golem skips a page at `about:blank` as not loaded.
 @SuppressLint("SetJavaScriptEnabled")
+private fun makeWebView(context: Context, html: String, url: String): WebView {
+    WebView.setWebContentsDebuggingEnabled(true)
+    return WebView(context).apply {
+        settings.javaScriptEnabled = true
+        loadDataWithBaseURL(url, html, "text/html", "utf-8", null)
+    }
+}
+
 @Composable
 private fun PageView(html: String, url: String, modifier: Modifier) {
+    AndroidView(modifier = modifier, factory = { context -> makeWebView(context, html, url) })
+}
+
+/// Shows a WebView that outlives this composable.
+@Composable
+private fun KeptView(view: WebView, modifier: Modifier) {
     AndroidView(
         modifier = modifier,
-        factory = { context ->
-            WebView.setWebContentsDebuggingEnabled(true)
-            WebView(context).apply {
-                settings.javaScriptEnabled = true
-                loadDataWithBaseURL(url, html, "text/html", "utf-8", null)
-            }
+        factory = {
+            (view.parent as? ViewGroup)?.removeView(view)
+            view
         },
     )
 }

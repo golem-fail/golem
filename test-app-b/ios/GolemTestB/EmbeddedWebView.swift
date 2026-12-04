@@ -29,12 +29,48 @@ let secondPageHTML = """
 </body></html>
 """
 
+/// Shown in place of the embedded page by "Other Page". Its button's text is
+/// reachable only through the DOM: accessibility reads the aria-label.
+let otherPageHTML = """
+<!doctype html><html><head>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body { font-family: -apple-system, Roboto, sans-serif; margin: 0; padding: 12px; }
+button { font-size: 18px; min-width: 44px; min-height: 44px; margin: 4px 0; }
+</style></head><body>
+<p data-testid="other-status" id="status">other:none</p>
+<button data-testid="wv-gamma" aria-label="Gamma button" onclick="set('gamma')">WV Gamma</button>
+<script>function set(v) { document.getElementById('status').textContent = 'other:' + v; }</script>
+</body></html>
+"""
+
+/// The embedded page and the other page, kept alive while either is off
+/// screen, as an app does that keeps each tab's WebView between visits.
+final class KeptWebViews: ObservableObject {
+    let main = makeWebView(html: embeddedPageHTML, url: "https://golem.test/embedded")
+    let other = makeWebView(html: otherPageHTML, url: "https://golem.test/other")
+}
+
+/// `url` names the page: golem skips a page at `about:blank` as not loaded,
+/// which is where `loadHTMLString` without a base URL leaves it.
+private func makeWebView(html: String, url: String) -> WKWebView {
+    let view = WKWebView()
+    if #available(iOS 16.4, *) {
+        view.isInspectable = true
+    }
+    view.loadHTMLString(html, baseURL: URL(string: url))
+    return view
+}
+
 /// A WebView between a native header and a native bottom bar, the shape of
 /// an app whose screens are web pages inside native chrome. "Two WebViews"
-/// adds a second, smaller one above it.
+/// adds a second, smaller one above it. "Other Page" shows another WebView
+/// in its place, and keeps the first one alive off screen.
 struct EmbeddedWebViewScreen: View {
     @Environment(\.dismiss) private var dismiss
+    @StateObject private var kept = KeptWebViews()
     @State private var two = false
+    @State private var other = false
     @State private var barTapped = "none"
 
     var body: some View {
@@ -55,14 +91,23 @@ struct EmbeddedWebViewScreen: View {
                     .frame(height: 100)
                     .accessibilityIdentifier("second-webview")
             }
-            PageView(html: embeddedPageHTML, url: "https://golem.test/embedded")
-                .frame(height: 300)
-                .accessibilityIdentifier("embedded-webview")
+            if other {
+                KeptView(view: kept.other)
+                    .frame(height: 300)
+                    .accessibilityIdentifier("other-webview")
+            } else {
+                KeptView(view: kept.main)
+                    .frame(height: 300)
+                    .accessibilityIdentifier("embedded-webview")
+            }
             HStack {
                 Button("Bar Button") { barTapped = "bar" }
                     .accessibilityIdentifier("native-bar-button")
                 Spacer()
                 Text("bar:\(barTapped)")
+                Spacer()
+                Button(other ? "Main Page" : "Other Page") { other.toggle() }
+                    .accessibilityIdentifier("swap-page")
             }
             .padding(.horizontal)
             .frame(height: 60)
@@ -72,18 +117,23 @@ struct EmbeddedWebViewScreen: View {
     }
 }
 
-/// `url` names the page: golem skips a page at `about:blank` as not loaded,
-/// which is where `loadHTMLString` without a base URL leaves it.
 private struct PageView: UIViewRepresentable {
     let html: String
     let url: String
 
     func makeUIView(context: Context) -> WKWebView {
-        let view = WKWebView()
-        if #available(iOS 16.4, *) {
-            view.isInspectable = true
-        }
-        view.loadHTMLString(html, baseURL: URL(string: url))
+        makeWebView(html: html, url: url)
+    }
+
+    func updateUIView(_ view: WKWebView, context: Context) {}
+}
+
+/// Shows a WebView that outlives this view.
+private struct KeptView: UIViewRepresentable {
+    let view: WKWebView
+
+    func makeUIView(context: Context) -> WKWebView {
+        view.removeFromSuperview()
         return view
     }
 
