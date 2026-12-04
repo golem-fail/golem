@@ -38,9 +38,10 @@ const READ_STALLS: u32 = 2;
 /// already exist for transient network/companion failures).
 ///
 /// A read stopped at a fixed limit is read again once the companion is
-/// free: a read changes nothing, so it needs no step rerun, and the step's
-/// own timeout still bounds it. A screen slow to read is the usual cause.
-pub(crate) async fn get_hierarchy_bounded(
+/// free: a read changes nothing, so it needs no step rerun. `READ_STALLS`
+/// bounds the retries, and inside a step its timeout does too. A screen
+/// slow to read is the usual cause.
+pub async fn get_hierarchy_bounded(
     driver: &dyn PlatformDriver,
 ) -> anyhow::Result<(Element, golem_driver::common::HierarchyMeta)> {
     let mut stalls = 0;

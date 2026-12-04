@@ -114,7 +114,7 @@ pub async fn explain_tree_error(
 
 /// The visible tree on `driver`'s screen, as TOON.
 pub async fn visible_tree(driver: &dyn golem_driver::PlatformDriver) -> Result<String> {
-    let (root, meta) = driver.get_hierarchy().await?;
+    let (root, meta) = golem_runner::resolution::get_hierarchy_bounded(driver).await?;
     let mut viewport = Viewport::from_root(&root);
     viewport.height -= meta.keyboard_height;
     let header = TreeHeader {
