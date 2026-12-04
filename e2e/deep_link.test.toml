@@ -21,6 +21,10 @@ steps = [
 
   # Open a deep link with the golem-test scheme
   { action = "open_link", url = "golem-test://home" },
+  # iOS asks "Open in <App>?" the first time a scheme is opened from outside
+  # the app, and remembers once Open is tapped. `if_fail = "ignore"` covers a
+  # simulator that already answered it.
+  { action = "accept_alert", if_fail = "ignore" },
   { action = "assert_visible", on_text = "golem-test://home", on_right_of = "Deep Link:", auto_scroll = true },
 
   # Open a deep link with a path and query parameters
