@@ -5,8 +5,8 @@ tags = ["cross-platform", "webview", "native"]
 # test-app-b's "Web" screen: a native header, a 300pt WebView, and a native
 # bar below it (the shape of RMA: page content inside native chrome). "WV Under
 # Bar" is in the page just past the WebView's bottom edge, so it is not on
-# screen. The screen's "Two WebViews" button adds a second WebView for the
-# multi-WebView work in #17; this flow uses one.
+# screen. The screen's "Two WebViews" button adds a second WebView on screen,
+# which golem doesn't merge a DOM into (#17); this flow doesn't use it.
 [[flow.apps]]
 name = "app-b"
 bundle = "fail.golem.testb"
@@ -29,6 +29,18 @@ steps = [
   { action = "assert_not_visible", on_text = "WV Under Bar" },
   { action = "tap", on_text = "Bar Button" },
   { action = "assert_visible", on_text = "bar:bar" },
+  # "Other Page" shows another WebView in the same place and keeps the first
+  # one alive off screen. golem reads the page on screen: "WV Gamma" is text
+  # only the DOM has (accessibility reads its aria-label), and nothing from
+  # the hidden page shows.
+  { action = "tap", on_text = "Other Page" },
+  { action = "assert_visible", on_text = "WV Gamma" },
+  { action = "assert_not_visible", on_text = "WV Alpha" },
+  { action = "tap", on_text = "WV Gamma" },
+  { action = "assert_visible", on_text = "other:gamma" },
+  { action = "tap", on_text = "Main Page" },
+  { action = "assert_visible", on_text = "WV Beta" },
+  { action = "assert_visible", on_text = "wv:beta" },
   { action = "tap", on_text = "Close WebView" },
   { action = "assert_visible", on_text = "GOLEM Test B" },
 ]

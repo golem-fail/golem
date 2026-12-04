@@ -142,8 +142,18 @@ pub async fn remove_forward(device_serial: &str, port: u16) -> Result<()> {
     Ok(())
 }
 
-/// Get the page target ID from the CDP /json endpoint.
-pub async fn get_page_id(port: u16) -> Result<String> {
+/// Which page target to read.
+#[derive(Debug, PartialEq)]
+pub enum PageChoice {
+    One(String),
+    /// No page is on screen.
+    None,
+    /// This many pages are on screen, and nothing says which WebView shows which.
+    Ambiguous(usize),
+}
+
+/// Choose the page target on screen, from the CDP `/json` list.
+pub async fn choose_page(port: u16) -> Result<PageChoice> {
     let url = format!("http://localhost:{port}/json");
     let resp = reqwest::get(&url)
         .await
@@ -151,28 +161,41 @@ pub async fn get_page_id(port: u16) -> Result<String> {
         .text()
         .await?;
 
-    parse_page_id(&resp)
+    parse_page_choice(&resp)
 }
 
-/// Pure target-selection logic for `get_page_id`: parse the CDP `/json`
-/// response body and return the `id` of the first page target.
-fn parse_page_id(resp: &str) -> Result<String> {
+/// Android WebView targets describe their view in `description`, as JSON:
+/// `{attached, visible, empty, screenX, screenY, width, height}`. A page is on
+/// screen when its view is attached and visible, and not empty. A target
+/// without that description counts as on screen. The URL says nothing:
+/// `loadDataWithBaseURL` pages report `about:blank`.
+fn parse_page_choice(resp: &str) -> Result<PageChoice> {
     let targets: serde_json::Value =
         serde_json::from_str(resp).context("failed to parse CDP /json")?;
-
     let arr = targets.as_array().context("CDP /json not an array")?;
-    if arr.is_empty() {
-        return Err(golem_events::coded(
-            golem_events::FailureCode::DeviceWebviewComms,
-            anyhow::anyhow!("No CDP page targets found"),
-        ));
-    }
 
-    arr[0]
-        .get("id")
-        .and_then(|v| v.as_str())
-        .map(|s| s.to_string())
-        .context("CDP page target has no id")
+    let shown: Vec<&str> = arr
+        .iter()
+        .filter(|t| t.get("type").and_then(|v| v.as_str()).unwrap_or("page") == "page")
+        .filter(|t| {
+            let view = t
+                .get("description")
+                .and_then(|v| v.as_str())
+                .and_then(|d| serde_json::from_str::<serde_json::Value>(d).ok());
+            view.is_none_or(|v| {
+                let flag =
+                    |k: &str, default: bool| v.get(k).and_then(|f| f.as_bool()).unwrap_or(default);
+                flag("attached", true) && flag("visible", true) && !flag("empty", false)
+            })
+        })
+        .filter_map(|t| t.get("id").and_then(|v| v.as_str()))
+        .collect();
+
+    Ok(match shown.as_slice() {
+        [] => PageChoice::None,
+        [one] => PageChoice::One((*one).to_string()),
+        many => PageChoice::Ambiguous(many.len()),
+    })
 }
 
 /// Evaluate a JavaScript expression in the WebView via CDP.
@@ -588,45 +611,75 @@ mod tests {
         );
     }
 
-    // 18. parse_page_id returns the id of the first target.
-    #[test]
-    fn parse_page_id_returns_first_target_id() {
-        let resp = r#"[{"id":"PAGE_A","type":"page"},{"id":"PAGE_B"}]"#;
-        let got = parse_page_id(resp).expect("valid /json SHALL parse");
-        assert_eq!(got, "PAGE_A", "the first target's id SHALL be returned");
+    fn target(id: &str, view: &str) -> String {
+        format!(
+            r#"{{"id":"{id}","type":"page","url":"about:blank","description":{}}}"#,
+            serde_json::to_string(view).expect("string")
+        )
     }
 
-    // 19. parse_page_id errors on an empty target array.
     #[test]
-    fn parse_page_id_errors_on_empty_array() {
-        let err = parse_page_id("[]").expect_err("empty array SHALL error");
-        assert!(
-            err.to_string().contains("No CDP page targets found"),
-            "empty array SHALL report no targets, got: {err}"
+    fn the_one_attached_visible_page_is_chosen() {
+        let resp = format!(
+            "[{},{}]",
+            target(
+                "hidden",
+                r#"{"attached":true,"empty":false,"visible":false,"width":1080,"height":788}"#
+            ),
+            target(
+                "shown",
+                r#"{"attached":true,"empty":false,"visible":true,"width":1080,"height":788}"#
+            )
+        );
+        assert_eq!(
+            parse_page_choice(&resp).expect("parses"),
+            PageChoice::One("shown".into())
         );
     }
 
-    // 20. parse_page_id errors when the response is not a JSON array.
     #[test]
-    fn parse_page_id_errors_when_not_array() {
-        let err = parse_page_id(r#"{"id":"x"}"#).expect_err("object SHALL error");
-        assert!(
-            err.to_string().contains("not an array"),
-            "non-array SHALL report not-an-array, got: {err}"
+    fn a_detached_or_empty_page_is_not_on_screen() {
+        let resp = format!(
+            "[{},{}]",
+            target(
+                "detached",
+                r#"{"attached":false,"empty":false,"visible":true}"#
+            ),
+            target("empty", r#"{"attached":true,"empty":true,"visible":true}"#)
+        );
+        assert_eq!(parse_page_choice(&resp).expect("parses"), PageChoice::None);
+    }
+
+    #[test]
+    fn two_visible_pages_are_ambiguous() {
+        let shown = r#"{"attached":true,"empty":false,"visible":true}"#;
+        let resp = format!("[{},{}]", target("a", shown), target("b", shown));
+        assert_eq!(
+            parse_page_choice(&resp).expect("parses"),
+            PageChoice::Ambiguous(2)
         );
     }
 
-    // 21. parse_page_id errors when the first target lacks an id.
     #[test]
-    fn parse_page_id_errors_without_id() {
-        let err = parse_page_id(r#"[{"type":"page"}]"#).expect_err("missing id SHALL error");
-        assert!(
-            err.to_string().contains("no id"),
-            "target without id SHALL report no id, got: {err}"
+    fn a_page_without_a_view_description_counts_as_on_screen() {
+        let resp =
+            r#"[{"id":"p","type":"page","description":""},{"id":"w","type":"service_worker"}]"#;
+        assert_eq!(
+            parse_page_choice(resp).expect("parses"),
+            PageChoice::One("p".into())
         );
     }
 
-    // 22. parse_eval_response unquotes a string result value.
+    #[test]
+    fn no_targets_is_no_page() {
+        assert_eq!(parse_page_choice("[]").expect("parses"), PageChoice::None);
+    }
+
+    #[test]
+    fn a_non_array_response_is_an_error() {
+        assert!(parse_page_choice(r#"{"id":"x"}"#).is_err());
+    }
+
     #[test]
     fn parse_eval_unquotes_string_value() {
         let resp = r#"{"id":1,"result":{"result":{"value":"hello"}}}"#;
