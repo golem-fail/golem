@@ -1,0 +1,34 @@
+[flow]
+name = "Embedded WebView between native bars"
+tags = ["cross-platform", "webview", "native"]
+
+# test-app-b's "Web" screen: a native header, a 300pt WebView, and a native
+# bar below it (the shape of RMA: page content inside native chrome). "WV Under
+# Bar" is in the page just past the WebView's bottom edge, so it is not on
+# screen. The screen's "Two WebViews" button adds a second WebView for the
+# multi-WebView work in #17; this flow uses one.
+[[flow.apps]]
+name = "app-b"
+bundle = "fail.golem.testb"
+install_script = { ios = "scripts/install-app-b-ios.sh", android = "scripts/install-app-b-android.sh" }
+[[flow.apps.devices]]
+os = ["ios:latest", "android:latest"]
+type = "phone"
+
+[[block]]
+name = "embedded_webview"
+steps = [
+  { action = "tap", on_text = "Web" },
+  { action = "assert_visible", on_text = "Native Header" },
+  { action = "assert_visible", on_text = "WV Alpha" },
+  { action = "tap", on_text = "WV Alpha" },
+  { action = "assert_visible", on_text = "wv:alpha" },
+  { action = "tap", on_text = "WV Beta" },
+  { action = "assert_visible", on_text = "wv:beta" },
+  { action = "assert_visible", on_accessibility_label = "Beta button" },
+  { action = "assert_not_visible", on_text = "WV Under Bar" },
+  { action = "tap", on_text = "Bar Button" },
+  { action = "assert_visible", on_text = "bar:bar" },
+  { action = "tap", on_text = "Close WebView" },
+  { action = "assert_visible", on_text = "GOLEM Test B" },
+]

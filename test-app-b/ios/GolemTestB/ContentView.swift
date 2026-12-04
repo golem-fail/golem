@@ -20,6 +20,7 @@ struct ContentView: View {
     @State private var notify = "pending"
     @State private var choice = "none"
     @State private var choosing = false
+    @State private var showWebView = false
     @EnvironmentObject var notifications: NotificationStore
 
     var body: some View {
@@ -83,6 +84,10 @@ struct ContentView: View {
                         Button("Cancel", role: .cancel) { choice = "cancel" }
                     }
                 Text("Choice: \(choice)")
+                // In this row, which has room, so the screen's layout (which
+                // other flows rely on) doesn't move.
+                Button("Web") { showWebView = true }
+                    .accessibilityIdentifier("open-webview")
             }
 
             Divider()
@@ -179,6 +184,7 @@ struct ContentView: View {
             .accessibilityIdentifier("native-list")
         }
         .padding()
+        .fullScreenCover(isPresented: $showWebView) { EmbeddedWebViewScreen() }
     }
 
     // Pre-granted permission (the e2e grants photos before launch) returns
