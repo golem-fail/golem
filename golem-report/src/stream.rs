@@ -24,6 +24,14 @@ const BOLD_YELLOW: &str = "\x1b[1;33m"; // SKIP / WARN, [install ...] tag
 const BOLD_MAGENTA: &str = "\x1b[1;35m"; // bundle ID identity
 const BOLD: &str = "\x1b[1m"; // action names, device name
 
+/// The warnings among a passing step's substeps, which `golem run` prints
+/// without `--verbose`: the step passed, but something in it needs a look.
+fn warnings<'a>(
+    subs: impl Iterator<Item = &'a SubstepEvent>,
+) -> impl Iterator<Item = &'a SubstepEvent> {
+    subs.filter(|s| matches!(s, SubstepEvent::DriverWarning { .. }))
+}
+
 /// `(companion restart 11.6s)` or `(companion stalled)` for a step whose
 /// time includes getting the companion back, which its timeout does not
 /// count; `None` when it has none. A stall has no time: most of it went on
@@ -673,7 +681,12 @@ pub async fn stream_human(
                         // visually stand out at a glance.
                         let kw = keyword("ok", BOLD_GREEN, use_color);
                         eprintln!("{ts}  {dp}{kw} {dur}  {action_target}{tag_str}{block_suffix}{stats_str}");
-                        pending_substeps.remove(&event.device_id.0);
+                        let pending = pending_substeps
+                            .remove(&event.device_id.0)
+                            .unwrap_or_default();
+                        for sub in warnings(pending.iter().map(|(_, s)| s)) {
+                            print_substep(&ts, &dp, sub, use_color);
+                        }
                     }
                     golem_events::StepOutcome::Failed { message, code } => {
                         let tag_str = if tags.is_empty() {
@@ -1367,6 +1380,21 @@ mod tests {
             colored.replace("\x1b[2m", "").replace("\x1b[0m", ""),
             plain,
             "color SHALL be purely decorative"
+        );
+    }
+
+    #[test]
+    fn a_passing_step_shows_only_its_warnings() {
+        let subs = [
+            SubstepEvent::CompanionBusy { waited_ms: 10 },
+            SubstepEvent::DriverWarning {
+                message: "tapped \"Submit\" while it is disabled".into(),
+            },
+        ];
+        let shown: Vec<_> = warnings(subs.iter()).collect();
+        assert!(
+            matches!(shown.as_slice(), [SubstepEvent::DriverWarning { .. }]),
+            "{shown:?}"
         );
     }
 
