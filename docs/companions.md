@@ -139,6 +139,18 @@ Both use lazy background setup: the first time a WebView appears in the hierarch
 kicks off the connection in the background and enriches subsequent `/hierarchy` results once it's
 ready.
 
+### What golem reads, by WebView shape
+
+| WebView | iOS | Android |
+|---|---|---|
+| Fills the screen (Tauri, Capacitor, a web-only app shell) | DOM merged | DOM merged |
+| Embedded between native views (a native header and tab bar around the page) | Accessibility tree only: texts, buttons and fields resolve by text or label, but `data-testid`s and DOM-level visibility checks don't | DOM merged, from the first page target |
+| Several on one screen | Only one page is read | Only the first target is read |
+
+Embedded and multiple WebViews are tracked in
+[#17](https://github.com/golem-fail/golem/issues/17). The WebView must allow inspection
+(`webviewDebuggingEnabled` / `setWebContentsDebuggingEnabled`), as debug builds usually do.
+
 ## Request flow
 
 For a single step (e.g. "tap the Login button"), the driver fetches the hierarchy to resolve the
