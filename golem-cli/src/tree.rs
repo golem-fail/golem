@@ -42,7 +42,8 @@ pub async fn run(args: &TreeArgs) -> Result<()> {
 
     // First call triggers async CDP setup for Android WebViews.
     // Second call (after a brief wait) gets the CDP-enriched tree.
-    let (root, meta) = match driver.get_hierarchy().await {
+    let (root, meta) = match golem_runner::resolution::get_hierarchy_bounded(driver.as_ref()).await
+    {
         Ok(r) => r,
         Err(e) => bail!("{name} ({platform}, port {port}): failed to fetch hierarchy: {e}"),
     };
@@ -52,7 +53,10 @@ pub async fn run(args: &TreeArgs) -> Result<()> {
     let has_webview = has_webview_element(&root);
     let root = if has_webview {
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-        driver.get_hierarchy().await.map(|(r, _)| r).unwrap_or(root)
+        golem_runner::resolution::get_hierarchy_bounded(driver.as_ref())
+            .await
+            .map(|(r, _)| r)
+            .unwrap_or(root)
     } else {
         root
     };

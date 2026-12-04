@@ -19,9 +19,9 @@ use golem_parser::Anchor;
 #[cfg(test)]
 use settle::{bounds_fingerprint, has_empty_webview};
 
+pub use bounded::get_hierarchy_bounded;
 pub(crate) use bounded::{
-    get_hierarchy_bounded, is_fixed_limit_stall, screenshot_bounded, scroll_swipe_bounded,
-    STAYED_BUSY,
+    is_fixed_limit_stall, screenshot_bounded, scroll_swipe_bounded, STAYED_BUSY,
 };
 pub use coord::resolve_coord_public;
 pub(crate) use coord::{apply_coord_adjustments, safe_tap_coords};
