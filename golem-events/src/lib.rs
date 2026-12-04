@@ -804,11 +804,10 @@ pub enum SubstepEvent {
     AppStop {
         bundle: String,
     },
-    /// Driver-level warning surfaced inside a step. Currently emitted
-    /// when the iOS companion's launch settle-probe times out — the
-    /// app is foregrounded but the WebView's first paint may not be
-    /// ready, so the next interaction can race. Step still passes;
-    /// this is a breadcrumb for downstream-failure diagnosis.
+    /// A warning surfaced inside a step that still passes: the iOS
+    /// companion's launch settle-probe timed out (the WebView's first paint
+    /// may not be ready), or a tap landed on a disabled element. A
+    /// breadcrumb for a later failure.
     DriverWarning {
         message: String,
     },

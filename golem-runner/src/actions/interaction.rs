@@ -145,6 +145,15 @@ fn collect_toggles(element: &golem_element::Element, out: &mut Vec<golem_element
     }
 }
 
+/// The element as the tap warning names it: its text or label, quoted.
+fn tap_target_desc(elem: &golem_element::Element) -> String {
+    [&elem.text, &elem.accessibility_label]
+        .into_iter()
+        .flatten()
+        .find(|t| !t.is_empty())
+        .map_or_else(|| elem.element_type.clone(), |t| format!("{t:?}"))
+}
+
 /// Find the target element and tap at its center coordinates.
 ///
 /// When `auto_scroll = true`, if the element is not in the viewport but
@@ -159,6 +168,15 @@ pub(crate) async fn handle_tap(
 ) -> Result<()> {
     dismiss_keyboard_before_tap(driver, !step.keep_keyboard.unwrap_or(false)).await?;
     let (elem, coords) = resolve_element(step, driver, Some(ctx)).await?;
+    if !elem.enabled && build_selector(step).enabled.is_none() {
+        ctx.substep(golem_events::SubstepEvent::DriverWarning {
+            message: format!(
+                "tapped {} while it is disabled: add enabled = true to the selector to wait \
+                 until it is enabled, or assert nothing changed if that is the point",
+                tap_target_desc(&elem)
+            ),
+        });
+    }
 
     // Workaround: iOS SwiftUI Toggles render as a full-width row with the
     // tappable switch control on the right. Tapping the row center hits the
@@ -759,6 +777,66 @@ mod tests {
     use golem_driver::MockPlatformDriver;
     use golem_element::Bounds;
     use std::path::Path;
+
+    fn disabled_submit() -> golem_element::Element {
+        let mut root = root_with_button("Submit");
+        root.children[0].enabled = false;
+        root
+    }
+
+    async fn tap_warnings(step: &Step, driver: &MockPlatformDriver) -> Vec<String> {
+        let ctx = test_ctx(Path::new("."));
+        *ctx.substep_log.lock().expect("lock") = Some(Vec::new());
+        handle_tap(step, driver, &ctx)
+            .await
+            .expect("the tap SHALL pass");
+        let log = ctx
+            .substep_log
+            .lock()
+            .expect("lock")
+            .take()
+            .unwrap_or_default();
+        log.into_iter()
+            .filter_map(|e| match e {
+                golem_events::SubstepEvent::DriverWarning { message } => Some(message),
+                _ => None,
+            })
+            .collect()
+    }
+
+    // A tap on a disabled element is not an error (a flow may check that
+    // nothing happens), but it is usually too early, so it says so.
+    #[tokio::test]
+    async fn a_tap_on_a_disabled_element_taps_and_warns() {
+        let driver = MockPlatformDriver::new(disabled_submit());
+        let mut step = make_step("tap");
+        step.on_text = Some("Submit".into());
+        let warnings = tap_warnings(&step, &driver).await;
+        assert_eq!(
+            driver
+                .get_calls()
+                .iter()
+                .filter(|(m, _)| m == "tap")
+                .count(),
+            1
+        );
+        assert!(
+            warnings
+                .iter()
+                .any(|w| w.starts_with(r#"tapped "Submit" while it is disabled"#)
+                    && w.contains("enabled = true")),
+            "{warnings:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_tap_that_asks_for_the_disabled_state_does_not_warn() {
+        let driver = MockPlatformDriver::new(disabled_submit());
+        let mut step = make_step("tap");
+        step.on_text = Some("Submit".into());
+        step.on_enabled = Some(false);
+        assert!(tap_warnings(&step, &driver).await.is_empty());
+    }
 
     // ── 1. tap action finds element and taps at correct coordinates ──
 

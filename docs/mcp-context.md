@@ -771,7 +771,7 @@ Items (help("act", item)):
 - hide_keyboard: Dismiss keyboard
 ```
 
-<details><summary><code>help("act", "tap")</code> · tap — Tap an element · 437 chars</summary>
+<details><summary><code>help("act", "tap")</code> · tap — Tap an element · 713 chars</summary>
 
 Source: [src/actions-reference/10-interaction/10-tap.md](src/actions-reference/10-interaction/10-tap.md)
 
@@ -785,6 +785,14 @@ Find an element matching the selectors and tap its center.
 { action = "tap", on_text = "+", timeout = 5000 }
 { action = "tap", on = { text = "OK", below = "Confirm?" } }
 { action = "tap", on_accessibility_label = "Increment" }
+```
+
+A tap on a disabled element still taps, with a warning: a flow may mean to
+check that nothing happens. To wait until a button is enabled, say so in the
+selector; the step then waits up to its timeout:
+
+```toml
+{ action = "tap", on = { text = "Submit", enabled = true } }
 ```
 
 On iOS a tap holds for about 50 ms. If the app reads that as a long press,
