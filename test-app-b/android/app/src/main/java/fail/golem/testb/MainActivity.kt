@@ -75,7 +75,20 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    TestScreen()
+                    var showWebView by remember { mutableStateOf(false) }
+                    if (showWebView) {
+                        EmbeddedWebViewScreen(onClose = { showWebView = false })
+                    } else {
+                        // An overlay, so the screen's layout (which other
+                        // flows rely on) doesn't move.
+                        Box {
+                            TestScreen()
+                            Button(
+                                onClick = { showWebView = true },
+                                modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                            ) { Text("Web") }
+                        }
+                    }
                 }
             }
         }
