@@ -127,6 +127,10 @@ pub struct IosDriver {
     /// `clear_app_data`, `start_recording` — refuse loudly on real
     /// devices instead of surfacing an opaque `simctl` error.
     physical: bool,
+    /// Read `bundle_id` on every hierarchy fetch, set by `reading_bundle`.
+    /// Off for flow runs: a flow with several apps reads whichever one it
+    /// launched last, which the companion tracks and this driver does not.
+    pins_reads: bool,
     /// WebKit Inspector lifecycle for WKWebView DOM access.
     webkit: std::sync::Mutex<WebKitLifecycle>,
     /// Active `simctl io recordVideo` child + output path. Mirrors
@@ -172,9 +176,26 @@ impl IosDriver {
             device_id,
             bundle_id,
             physical,
+            pins_reads: false,
             webkit: std::sync::Mutex::new(WebKitLifecycle::Idle),
             recording: tokio::sync::Mutex::new(None),
             last_rec_end: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// Read `bundle_id` on every hierarchy fetch, instead of the app the
+    /// companion launched last. For commands that read an app they never
+    /// launched (`golem tree`, `probe`).
+    pub fn reading_bundle(mut self) -> Self {
+        self.pins_reads = !self.bundle_id.is_empty();
+        self
+    }
+
+    fn hierarchy_path(&self) -> String {
+        if self.pins_reads {
+            format!("/hierarchy?bundle_id={}", self.bundle_id)
+        } else {
+            "/hierarchy".to_string()
         }
     }
 
@@ -490,7 +511,7 @@ impl PlatformDriver for IosDriver {
     }
 
     async fn get_hierarchy(&self) -> Result<(Element, crate::common::HierarchyMeta)> {
-        let text = self.client.get_text("/hierarchy").await?;
+        let text = self.client.get_text(&self.hierarchy_path()).await?;
         let wrapper: serde_json::Value =
             serde_json::from_str(&text).context("failed to parse hierarchy JSON")?;
 
@@ -1629,6 +1650,18 @@ mod tests {
             true,
         );
         assert_eq!(driver.base_url(), "http://localhost:9999");
+    }
+
+    #[test]
+    fn hierarchy_reads_the_last_launched_app_unless_pinned() {
+        let driver = || IosDriver::new("D".into(), "com.example.app".into(), 8222, false);
+        assert_eq!(driver().hierarchy_path(), "/hierarchy");
+        assert_eq!(
+            driver().reading_bundle().hierarchy_path(),
+            "/hierarchy?bundle_id=com.example.app"
+        );
+        let unnamed = IosDriver::new("D".into(), String::new(), 8222, false).reading_bundle();
+        assert_eq!(unnamed.hierarchy_path(), "/hierarchy");
     }
 
     // reconnect swaps the base URL in place (mid-flow companion restart on a

@@ -224,13 +224,27 @@ impl Target {
                 self.port,
                 self.device.physical,
             )),
-            Platform::Ios => Box::new(golem_driver::ios::IosDriver::new(
-                udid,
-                bundle,
-                self.port,
-                self.device.physical,
-            )),
+            Platform::Ios => Box::new(self.ios_driver()),
         }
+    }
+
+    /// A driver for a command that reads the app without launching it
+    /// (`golem tree`, `probe`). On iOS it reads `bundle` rather than the app
+    /// the companion launched last.
+    pub fn reader(&self) -> Box<dyn golem_driver::PlatformDriver> {
+        match self.device.platform {
+            Platform::Android => self.driver(),
+            Platform::Ios => Box::new(self.ios_driver().reading_bundle()),
+        }
+    }
+
+    fn ios_driver(&self) -> golem_driver::ios::IosDriver {
+        golem_driver::ios::IosDriver::new(
+            self.device.udid.clone(),
+            self.bundle.clone(),
+            self.port,
+            self.device.physical,
+        )
     }
 }
 
