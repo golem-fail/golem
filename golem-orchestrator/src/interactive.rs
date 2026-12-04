@@ -30,7 +30,7 @@ pub async fn run_probe(req: &ProbeRequest) -> Result<(golem_runner::probe::Probe
     let parsed = golem_parser::inline::parse_selector_inline(&req.selector)?;
     let (project, _) = crate::project::ProjectConfig::load_from(&req.project_root)?;
     let target = target::resolve(&req.query, &project.apps).await?;
-    let driver = target.driver();
+    let driver = target.reader();
     let report =
         golem_runner::probe::probe(driver.as_ref(), &parsed.step, &parsed.line, req.timeout_ms)
             .await?;
