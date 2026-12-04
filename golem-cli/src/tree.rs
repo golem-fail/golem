@@ -38,7 +38,7 @@ pub async fn run(args: &TreeArgs) -> Result<()> {
     let name = &target.device.name;
     let device_id = &target.device.udid;
     let bundle = target.bundle.as_str();
-    let driver = target.driver();
+    let driver = target.reader();
 
     // First call triggers async CDP setup for Android WebViews.
     // Second call (after a brief wait) gets the CDP-enriched tree.
