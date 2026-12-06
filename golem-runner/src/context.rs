@@ -106,6 +106,9 @@ pub struct ExecutionContext<'a> {
     /// Skip the steps before this one the first time its block runs: a
     /// session resumes its draft there.
     pub start_at: Option<StopAt>,
+    /// The texts of an alert already up when the flow started, after its app
+    /// reset: an earlier flow left it.
+    pub alert_at_start: Mutex<Option<Vec<String>>>,
 }
 
 /// A step to stop before: `block` and its 1-based `step`.
@@ -190,11 +193,20 @@ impl<'a> ExecutionContext<'a> {
             stop_at: None,
             stopped_at: None,
             start_at: None,
+            alert_at_start: Mutex::new(None),
         }
     }
 }
 
 impl ExecutionContext<'_> {
+    /// The texts of the alert an earlier flow left up, if any.
+    pub fn alert_at_start(&self) -> Option<Vec<String>> {
+        self.alert_at_start
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     /// Record a launch timing measurement.
     pub fn set_launch_ms(&self, ms: u64) {
         self.last_launch_ms.store(ms, Ordering::Relaxed);
