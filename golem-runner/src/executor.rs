@@ -168,6 +168,19 @@ async fn clear_startup_anr(driver: &dyn PlatformDriver, ctx: &ExecutionContext<'
     }
 }
 
+/// Remember an alert already up once the flow has reset its app: a system
+/// alert an earlier flow left outlives that reset. A step that later fails on
+/// it says so. Best-effort: a failed read records nothing.
+async fn note_alert_at_start(driver: &dyn PlatformDriver, ctx: &ExecutionContext<'_>) {
+    let texts = match driver.get_hierarchy().await {
+        Ok((root, _)) => {
+            golem_driver::common::find_alert(&root).map(|a| golem_driver::common::alert_texts(&a))
+        }
+        Err(_) => None,
+    };
+    *ctx.alert_at_start.lock().unwrap_or_else(|e| e.into_inner()) = texts;
+}
+
 /// Restart the companion, measure how long the restart-and-reconnect took, and
 /// (on success) emit the verbose-only `CompanionRestarted` breadcrumb. `attempt`
 /// is the human-facing "N of max" for the breadcrumb. Propagates the restart's
@@ -525,6 +538,7 @@ pub async fn execute_flow<'a>(
     let lifecycle_timeout = std::time::Duration::from_millis(
         default_timeout_ms * lifecycle_timeout_multiplier(ctx.dev),
     );
+    let resets = matches!(lifecycle, golem_parser::AppLifecycle::Reset) && !apps.is_empty();
     match lifecycle {
         golem_parser::AppLifecycle::Reset => {
             for app in apps {
@@ -565,6 +579,9 @@ pub async fn execute_flow<'a>(
     // that can occlude the app on a cold-booted-under-load emulator, before
     // the first step races it (#53). Best-effort; no-op on iOS / when absent.
     clear_startup_anr(driver, ctx).await;
+    if resets {
+        note_alert_at_start(driver, ctx).await;
+    }
 
     // Find starting block index
     let mut current_idx = match start_block {
@@ -4629,6 +4646,58 @@ action = "screenshot"
                 .map(|(k, v)| (k.to_string(), v.to_string()))
                 .collect(),
         }
+    }
+
+    #[tokio::test]
+    async fn an_alert_up_after_the_app_reset_is_remembered_as_left_by_an_earlier_flow() {
+        let mut root = hierarchy_with_text(&["Home"]);
+        let mut alert = hierarchy_with_text(&["Open in \"Test\"?"]);
+        alert.element_type = "Alert".to_string();
+        alert.bounds = Bounds::new(50, 300, 275, 200);
+        let mut open = alert.children[0].clone();
+        open.element_type = "Button".to_string();
+        open.text = Some("Open".to_string());
+        alert.children.push(open);
+        root.children.push(alert);
+        let driver = MockPlatformDriver::new(root);
+        let mut flow = make_flow(vec![make_block(Some("b"), vec![])]);
+        flow.flow.apps = vec![app_with_permissions(Some("com.example"), &[])];
+        let mut ctx = test_ctx(Path::new("."));
+        execute_flow(
+            &flow,
+            &driver,
+            &mut VariableStore::new(),
+            None,
+            DEFAULT_TIMEOUT,
+            &mut ctx,
+            None,
+        )
+        .await
+        .expect("execute_flow");
+        assert_eq!(
+            ctx.alert_at_start(),
+            Some(vec!["Open in \"Test\"?".to_string()])
+        );
+    }
+
+    #[tokio::test]
+    async fn no_alert_after_the_app_reset_records_none() {
+        let driver = MockPlatformDriver::new(hierarchy_with_text(&["Home"]));
+        let mut flow = make_flow(vec![make_block(Some("b"), vec![])]);
+        flow.flow.apps = vec![app_with_permissions(Some("com.example"), &[])];
+        let mut ctx = test_ctx(Path::new("."));
+        execute_flow(
+            &flow,
+            &driver,
+            &mut VariableStore::new(),
+            None,
+            DEFAULT_TIMEOUT,
+            &mut ctx,
+            None,
+        )
+        .await
+        .expect("execute_flow");
+        assert_eq!(ctx.alert_at_start(), None);
     }
 
     // Each entry drives one driver.set_permission(bundle, permission, mode).
