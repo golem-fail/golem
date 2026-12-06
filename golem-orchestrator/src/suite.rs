@@ -676,10 +676,26 @@ impl SuiteRunner {
             }
         }
         let fingerprint = Arc::new(if needs_cache {
-            golem_runner::fingerprint::Fingerprint::compute(&self.config.project_root)
+            let output_dir = &self.config.output_dir;
+            let output_dir = output_dir
+                .strip_prefix(&self.config.project_root)
+                .unwrap_or(output_dir);
+            let excluded: Vec<&std::path::Path> = [output_dir]
+                .into_iter()
+                .filter(|p| p.is_relative())
+                .collect();
+            golem_runner::fingerprint::Fingerprint::compute_excluding(
+                &self.config.project_root,
+                &excluded,
+            )
         } else {
             golem_runner::fingerprint::Fingerprint::None
         });
+        if needs_cache {
+            self.install_cache
+                .begin_run(&fingerprint, self.config.rebuild)
+                .await;
+        }
         if self.config.verbose && needs_cache {
             golem_common::diag::info(format!(
                 "[install] source fingerprint: {}",
