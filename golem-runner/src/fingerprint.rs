@@ -3,7 +3,9 @@
 //! Two tiers, both pure-Rust:
 //!
 //! 1. **Git tier** — when the project is a git repo, fingerprint =
-//!    `(HEAD rev, sha1(porcelain status))`. ~10ms, gitignore-aware free.
+//!    `(HEAD rev, sha1(working-tree changes))`: the status lines, the diff of
+//!    tracked files against HEAD, and the contents of untracked, non-ignored
+//!    files. Gitignore-aware for free.
 //! 2. **Content-hash tier** — fallback for non-git projects. Uses the
 //!    `ignore` crate (same engine as ripgrep) to walk the tree honouring
 //!    `.gitignore` if present, then sha1's the (path, content-sha1) pairs.
@@ -27,8 +29,9 @@ use sha1::{Digest, Sha1};
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Fingerprint {
     /// Project is a git repo. `rev` = `git rev-parse HEAD`; `porcelain` =
-    /// sha1 of `git status --porcelain` output (catches uncommitted edits,
-    /// new untracked files honouring `.gitignore`).
+    /// sha1 of the working tree's changes against it: `git status
+    /// --porcelain`, `git diff HEAD`, and each untracked, non-ignored file's
+    /// contents. The field keeps its name so cached entries still parse.
     Git { rev: String, porcelain: String },
     /// Project is not a git repo (or `git` is absent). `hash` = sha1 over
     /// `(relative_path, sha1(content))` pairs in sorted order, walking via
@@ -51,10 +54,20 @@ impl Fingerprint {
     /// blocking. If a future project hits ~1s walks, switch to a
     /// `tokio::task::spawn_blocking` wrapper.
     pub fn compute(project_root: &Path) -> Self {
-        if let Some(g) = git_fingerprint(project_root) {
+        Self::compute_excluding(project_root, &[])
+    }
+
+    /// [`compute`](Self::compute), also leaving out `excluded` (paths
+    /// relative to `project_root`, such as the results directory). golem's
+    /// own `.golem/` is always left out: a run writing its results there
+    /// must not change the fingerprint of the next.
+    pub fn compute_excluding(project_root: &Path, excluded: &[&Path]) -> Self {
+        let mut excluded: Vec<&Path> = excluded.to_vec();
+        excluded.push(Path::new(".golem"));
+        if let Some(g) = git_fingerprint(project_root, &excluded) {
             return g;
         }
-        if let Some(c) = content_fingerprint(project_root) {
+        if let Some(c) = content_fingerprint(project_root, &excluded) {
             return c;
         }
         Fingerprint::None
@@ -138,7 +151,19 @@ fn is_git_tracked(project_root: &Path, name: &str) -> bool {
         .is_some_and(|o| o.status.success() && !o.stdout.is_empty())
 }
 
-fn git_fingerprint(project_root: &Path) -> Option<Fingerprint> {
+/// Run git in `project_root` and return its stdout, or `None` when it fails.
+fn git_output(project_root: &Path, args: &[&str], pathspec: &[String]) -> Option<Vec<u8>> {
+    let out = Command::new("git")
+        .args(args)
+        .arg("--")
+        .args(pathspec)
+        .current_dir(project_root)
+        .output()
+        .ok()?;
+    out.status.success().then_some(out.stdout)
+}
+
+fn git_fingerprint(project_root: &Path, excluded: &[&Path]) -> Option<Fingerprint> {
     let rev_out = Command::new("git")
         .args(["rev-parse", "HEAD"])
         .current_dir(project_root)
@@ -152,17 +177,24 @@ fn git_fingerprint(project_root: &Path) -> Option<Fingerprint> {
         return None;
     }
 
-    // `git status --porcelain` lists tracked-modified + untracked-not-ignored
-    // entries one per line. Hashing the output catches every relevant
-    // working-tree change without enumerating files ourselves.
-    let porc_out = Command::new("git")
-        .args(["status", "--porcelain"])
-        .current_dir(project_root)
-        .output()
-        .ok()?;
-    if !porc_out.status.success() {
-        return None;
-    }
+    // The whole repo (`:/`), less the excluded paths, which are relative to
+    // `project_root` like the commands' working directory.
+    let mut pathspec = vec![":/".to_string()];
+    pathspec.extend(
+        excluded
+            .iter()
+            .map(|p| format!(":(exclude){}", p.display())),
+    );
+    // Status names what changed; it says nothing about how, so a second
+    // edit to a modified file, or any edit to an untracked one, would leave
+    // it the same. The diff and the untracked files' contents carry that.
+    let status = git_output(project_root, &["status", "--porcelain"], &pathspec)?;
+    let diff = git_output(project_root, &["diff", "HEAD", "--binary"], &pathspec)?;
+    let untracked = git_output(
+        project_root,
+        &["ls-files", "--others", "--exclude-standard", "-z"],
+        &pathspec,
+    )?;
     // Fold untracked lockfile contents into the SAME hash rather than a
     // new field: `Fingerprint` is serialized into the install cache's
     // `PersistedInstall`, so a shape change would fail to deserialize
@@ -172,7 +204,17 @@ fn git_fingerprint(project_root: &Path) -> Option<Fingerprint> {
     // A tree whose only untracked file is a lockfile now carries a
     // porcelain suffix in `short_label` where it previously read clean.
     // That is honest: the tree has a build input git cannot see.
-    let mut hash_input = porc_out.stdout.clone();
+    let mut hash_input = status;
+    hash_input.extend_from_slice(&diff);
+    for path in untracked.split(|b| *b == 0).filter(|p| !p.is_empty()) {
+        let rel = String::from_utf8_lossy(path);
+        let Ok(bytes) = std::fs::read(project_root.join(rel.as_ref())) else {
+            continue;
+        };
+        hash_input.extend_from_slice(path);
+        hash_input.push(0);
+        hash_input.extend_from_slice(&sha1_digest(&bytes));
+    }
     for name in UNTRACKED_LOCKFILES {
         let path = project_root.join(name);
         if !path.is_file() || is_git_tracked(project_root, name) {
@@ -188,7 +230,7 @@ fn git_fingerprint(project_root: &Path) -> Option<Fingerprint> {
     Some(Fingerprint::Git { rev, porcelain })
 }
 
-fn content_fingerprint(project_root: &Path) -> Option<Fingerprint> {
+fn content_fingerprint(project_root: &Path, excluded: &[&Path]) -> Option<Fingerprint> {
     use ignore::WalkBuilder;
 
     // Build a walker that:
@@ -241,6 +283,10 @@ fn content_fingerprint(project_root: &Path) -> Option<Fingerprint> {
         {
             continue;
         }
+        let rel_path = path.strip_prefix(project_root).unwrap_or(path);
+        if excluded.iter().any(|e| rel_path.starts_with(e)) {
+            continue;
+        }
         let rel = path
             .strip_prefix(project_root)
             .unwrap_or(path)
@@ -275,6 +321,12 @@ fn content_fingerprint(project_root: &Path) -> Option<Fingerprint> {
     Some(Fingerprint::Content {
         hash: hex_lower(&final_hash),
     })
+}
+
+fn sha1_digest(input: &[u8]) -> [u8; 20] {
+    let mut h = Sha1::new();
+    h.update(input);
+    h.finalize().into()
 }
 
 fn sha1_hex(input: &[u8]) -> String {
@@ -741,6 +793,73 @@ mod tests {
 
     // 12. Git tier: an uncommitted edit SHALL flip the porcelain hash away
     //     from the clean value, producing a dirty label with the + suffix.
+    fn committed_repo(root: &Path) {
+        let run = git_in(root);
+        run(&["init", "-q"]);
+        std::fs::write(root.join("a.txt"), "hello").expect("write");
+        run(&["add", "a.txt"]);
+        run(&["commit", "-q", "-m", "init"]);
+    }
+
+    #[test]
+    fn a_second_edit_to_a_modified_file_moves_the_fingerprint() {
+        let dir = tempdir().expect("tempdir");
+        let root = dir.path();
+        committed_repo(root);
+        std::fs::write(root.join("a.txt"), "hello, once").expect("write");
+        let first = Fingerprint::compute(root);
+        std::fs::write(root.join("a.txt"), "hello, twice").expect("write");
+        let second = Fingerprint::compute(root);
+        assert_ne!(
+            first, second,
+            "a tracked file's content SHALL count, not just its status"
+        );
+    }
+
+    #[test]
+    fn an_edit_inside_an_untracked_folder_moves_the_fingerprint() {
+        let dir = tempdir().expect("tempdir");
+        let root = dir.path();
+        committed_repo(root);
+        std::fs::create_dir(root.join("new")).expect("mkdir");
+        std::fs::write(root.join("new/b.txt"), "one").expect("write");
+        let first = Fingerprint::compute(root);
+        std::fs::write(root.join("new/b.txt"), "two").expect("write");
+        let second = Fingerprint::compute(root);
+        assert_ne!(first, second, "an untracked file's content SHALL count");
+    }
+
+    #[test]
+    fn golem_results_do_not_move_the_fingerprint() {
+        let dir = tempdir().expect("tempdir");
+        let root = dir.path();
+        committed_repo(root);
+        std::fs::write(root.join("a.txt"), "edited").expect("write");
+        let before = Fingerprint::compute_excluding(root, &[Path::new("out")]);
+        std::fs::create_dir_all(root.join(".golem/results")).expect("mkdir");
+        std::fs::write(root.join(".golem/results/results.json"), "{}").expect("write");
+        std::fs::write(root.join(".golem/install-cache.json"), "{}").expect("write");
+        std::fs::create_dir(root.join("out")).expect("mkdir");
+        std::fs::write(root.join("out/results.toon"), "R:PASS").expect("write");
+        let after = Fingerprint::compute_excluding(root, &[Path::new("out")]);
+        assert_eq!(
+            before, after,
+            ".golem/ and the output directory SHALL NOT count, though not gitignored"
+        );
+    }
+
+    #[test]
+    fn golem_results_do_not_move_a_content_fingerprint() {
+        let dir = tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::write(root.join("a.txt"), "hello").expect("write");
+        let before = Fingerprint::compute_excluding(root, &[Path::new("out")]);
+        std::fs::create_dir(root.join("out")).expect("mkdir");
+        std::fs::write(root.join("out/results.toon"), "R:PASS").expect("write");
+        let after = Fingerprint::compute_excluding(root, &[Path::new("out")]);
+        assert_eq!(before, after, "the output directory SHALL NOT count");
+    }
+
     #[test]
     fn compute_git_repo_dirty_tree_changes_porcelain() {
         let dir = tempdir().expect("tempdir");

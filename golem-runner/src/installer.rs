@@ -167,11 +167,30 @@ pub struct InstallCache {
     /// Path to the JSON cache file. `None` disables persistence (loads /
     /// saves are no-ops).
     persistent_path: Arc<Mutex<Option<PathBuf>>>,
+    /// The source fingerprint the in-memory outcomes above were reached
+    /// under. The daemon shares one cache across runs, so a run whose source
+    /// differs must not reuse them.
+    outcomes_fingerprint: Arc<Mutex<Option<crate::fingerprint::Fingerprint>>>,
 }
 
 impl InstallCache {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Start a run's installs. Keeps the outcomes earlier runs reached (an
+    /// app installed by one run is not installed again by the next) only
+    /// when the source is the same, and never for `--rebuild`. Without this,
+    /// a run whose source changed got a cache miss, then reused the earlier
+    /// run's outcome and built nothing.
+    pub async fn begin_run(&self, fingerprint: &crate::fingerprint::Fingerprint, rebuild: bool) {
+        let mut last = self.outcomes_fingerprint.lock().await;
+        let same = fingerprint.is_some() && last.as_ref() == Some(fingerprint);
+        if !same || rebuild {
+            self.inner.lock().await.clear();
+            self.build_outcomes.lock().await.clear();
+        }
+        *last = Some(fingerprint.clone());
     }
 
     pub async fn get(&self, key: &InstallKey) -> Option<InstallOutcome> {
@@ -577,6 +596,64 @@ pub async fn run_install_script(
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    fn git_fp(porcelain: &str) -> crate::fingerprint::Fingerprint {
+        crate::fingerprint::Fingerprint::Git {
+            rev: "abc".into(),
+            porcelain: porcelain.into(),
+        }
+    }
+
+    async fn outcomes_after(
+        first: &crate::fingerprint::Fingerprint,
+        second: &crate::fingerprint::Fingerprint,
+        rebuild: bool,
+    ) -> (Option<InstallOutcome>, bool) {
+        let cache = InstallCache::new();
+        cache.begin_run(first, false).await;
+        let key = ("udid".to_string(), "app".to_string());
+        cache.set(key.clone(), InstallOutcome::Succeeded).await;
+        if let BuildRole::Build(slot) = cache.acquire_build("ios", "app").await {
+            slot.record_success().await;
+        }
+        cache.begin_run(second, rebuild).await;
+        let built = matches!(
+            cache.acquire_build("ios", "app").await,
+            BuildRole::Installed(_)
+        );
+        (cache.get(&key).await, built)
+    }
+
+    #[tokio::test]
+    async fn a_run_on_the_same_source_reuses_the_last_runs_installs() {
+        let (outcome, built) = outcomes_after(&git_fp("x"), &git_fp("x"), false).await;
+        assert!(matches!(outcome, Some(InstallOutcome::Succeeded)));
+        assert!(built);
+    }
+
+    #[tokio::test]
+    async fn a_run_on_changed_source_installs_again() {
+        let (outcome, built) = outcomes_after(&git_fp("x"), &git_fp("y"), false).await;
+        assert!(
+            outcome.is_none(),
+            "a cache miss SHALL NOT reuse the last run's install"
+        );
+        assert!(!built, "nor its build");
+    }
+
+    #[tokio::test]
+    async fn rebuild_installs_again_on_the_same_source() {
+        let (outcome, built) = outcomes_after(&git_fp("x"), &git_fp("x"), true).await;
+        assert!(outcome.is_none());
+        assert!(!built);
+    }
+
+    #[tokio::test]
+    async fn no_fingerprint_never_reuses_an_install() {
+        let none = crate::fingerprint::Fingerprint::None;
+        let (outcome, _) = outcomes_after(&none, &none, false).await;
+        assert!(outcome.is_none());
+    }
 
     fn write_script(dir: &Path, body: &str) -> std::path::PathBuf {
         let path = dir.join("install.sh");
