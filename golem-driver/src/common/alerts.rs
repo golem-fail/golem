@@ -39,7 +39,8 @@ pub fn detect_anr(el: &Element) -> bool {
 /// over the app's tree. The user can only answer such an alert, so every
 /// element of the app gets empty visible bounds: it leaves the visible
 /// tree, which a step judges against, and stays in the full tree as a
-/// hint. The alerts become the root's last children, drawn on top.
+/// hint. The alerts go under one [`SYSTEM_ALERTS`] node, the root's last
+/// child, drawn on top.
 pub fn cover_with_alerts(root: &mut Element, alerts: Vec<Element>) {
     fn hide(e: &mut Element) {
         e.visible_bounds = Some(golem_element::Bounds::new(0, 0, 0, 0));
@@ -50,7 +51,50 @@ pub fn cover_with_alerts(root: &mut Element, alerts: Vec<Element>) {
         return;
     }
     root.children.iter_mut().for_each(hide);
-    root.children.extend(alerts);
+    root.children.push(Element {
+        element_type: SYSTEM_ALERTS.to_string(),
+        text: None,
+        accessibility_label: None,
+        accessibility_id: None,
+        placeholder: None,
+        enabled: true,
+        checked: false,
+        clickable: false,
+        focused: false,
+        bounds: root.bounds,
+        visible_bounds: None,
+        hit_points: Vec::new(),
+        drawing_order: None,
+        children: alerts,
+    });
+}
+
+/// The element type of the node [`cover_with_alerts`] holds the OS's alerts
+/// under, which tells them from an alert the app draws.
+pub const SYSTEM_ALERTS: &str = "system_alerts";
+
+/// An alert the OS draws over the app (iOS SpringBoard). It is answered only
+/// through the system-alert endpoint: a tap through the app fires XCTest's
+/// interruption monitor, which accepts it, whatever the step asked.
+pub fn find_system_alert(root: &Element) -> Option<Element> {
+    root.children
+        .iter()
+        .filter(|c| c.element_type == SYSTEM_ALERTS)
+        .find_map(find_typed_alert)
+}
+
+/// An alert the app draws, which a tap answers. Not one of the OS's.
+pub fn find_app_alert(root: &Element) -> Option<Element> {
+    if !root
+        .children
+        .iter()
+        .any(|c| c.element_type == SYSTEM_ALERTS)
+    {
+        return find_alert(root);
+    }
+    let mut app = root.clone();
+    app.children.retain(|c| c.element_type != SYSTEM_ALERTS);
+    find_alert(&app)
 }
 
 /// Find an alert dialog in the hierarchy.
@@ -248,6 +292,27 @@ mod tests {
             "the full tree SHALL keep it, as a hint"
         );
         assert!(find_alert(&root).is_some());
+        assert!(
+            find_system_alert(&root).is_some(),
+            "it SHALL be known as the OS's"
+        );
+        assert!(
+            find_app_alert(&root).is_none(),
+            "and not as one the app draws"
+        );
+    }
+
+    #[test]
+    fn an_alert_the_app_draws_is_not_a_system_alert() {
+        let root = parse(serde_json::json!({
+            "element_type": "window", "bounds": {"x": 0, "y": 0, "width": 400, "height": 800},
+            "children": [{"element_type": "alert", "text": "Delete?",
+                          "bounds": {"x": 60, "y": 380, "width": 270, "height": 104},
+                          "children": [{"element_type": "button", "text": "Cancel",
+                                        "bounds": {"x": 60, "y": 440, "width": 130, "height": 44}}]}]
+        }));
+        assert!(find_app_alert(&root).is_some());
+        assert!(find_system_alert(&root).is_none());
     }
 
     #[test]
