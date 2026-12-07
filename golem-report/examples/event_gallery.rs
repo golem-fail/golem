@@ -600,6 +600,7 @@ fn gallery() -> Vec<(DeviceId, EventKind)> {
             os_major: 26,
             code: None,
             repeat: Some(RepeatContext { index: 0, total: 3 }),
+            reason: None,
         },
     ));
 

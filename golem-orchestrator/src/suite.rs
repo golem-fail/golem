@@ -263,7 +263,8 @@ pub struct Handoff {
 
 /// Configuration for a suite run.
 pub struct SuiteConfig {
-    /// Skip cleaning device state between flows.
+    /// `--no-clean`, which has no effect: golem never clears app data
+    /// between flows.
     pub no_clean: bool,
     /// Skip teardown steps after each flow.
     pub no_teardown: bool,
@@ -4230,6 +4231,7 @@ async fn run_flow_on_device(
                 os_major: device.os_major,
                 code: result.failed_code,
                 repeat: repeat_ctx,
+                reason: None,
             });
             FlowReport {
                 flow_name: flow_name.clone(),
@@ -4269,12 +4271,13 @@ async fn run_flow_on_device(
                 os_major: device.os_major,
                 code: Some(flow_code),
                 repeat: repeat_ctx,
+                reason: Some(format!("{e:#}")),
             });
             FlowReport {
                 flow_name: flow_name.clone(),
                 success: false,
                 step_results: Vec::new(),
-                warnings: vec![format!("Execution error: {e}")],
+                warnings: vec![format!("Execution error: {e:#}")],
                 duration_ms,
                 seed: Some(actual_seed),
                 screenshot_path: None,

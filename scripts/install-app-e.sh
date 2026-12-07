@@ -243,6 +243,10 @@ install_android_artifact() {
 # downstream project may have hand-edited its native directory, and silently
 # discarding that would be worse than the staleness this is fixing. If the
 # regenerated project needs a clean slate, delete the directory.
+#
+# Expo itself still clears a native directory it finds malformed (an ios/ with
+# no Xcode project, an android/ without its Gradle files), and logs
+# "Clearing ios" when it does: without a terminal it doesn't ask.
 ensure_prebuild() {
   local platform="$1"
   local want
