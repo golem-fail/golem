@@ -243,11 +243,12 @@ pub(crate) async fn handle_type(
     driver: &dyn PlatformDriver,
     ctx: &ExecutionContext<'_>,
 ) -> Result<()> {
-    let value = step
-        .input
-        .as_deref()
-        .or(step.on_text.as_deref())
-        .unwrap_or("");
+    let value = step.input.as_deref().ok_or_else(|| {
+        golem_events::coded(
+            golem_events::FailureCode::ParseMissingParam,
+            anyhow::anyhow!("type action requires 'input' param"),
+        )
+    })?;
 
     // Prepare the input method BEFORE focusing the field — Android may
     // need to switch to its Unicode IME, which must be active when the

@@ -819,7 +819,7 @@ Same selectors and options as `tap`.
 
 </details>
 
-<details><summary><code>help("act", "type")</code> · type — Type text into an element · 489 chars</summary>
+<details><summary><code>help("act", "type")</code> · type — Type text into an element · 499 chars</summary>
 
 Source: [src/actions-reference/10-interaction/30-type.md](src/actions-reference/10-interaction/30-type.md)
 
@@ -837,7 +837,7 @@ string. No selector = type into the focused field.
 
 | Field | Description |
 |-------|-------------|
-| `input` | Text to type. Supports `${variable}` interpolation. |
+| `input` | Required. Text to type. Supports `${variable}` interpolation. |
 ````
 
 </details>

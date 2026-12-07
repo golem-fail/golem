@@ -41,6 +41,9 @@ pub enum ValidationErrorKind {
     /// An action is missing a parameter it cannot run without (e.g.
     /// `open_link` with no `url`).
     MissingParam,
+    /// `type` given its text in `text`, which is a selector key; the text
+    /// to type goes in `input`.
+    TypeTextNotInput,
     /// A step's `secret` is not `true` or a list of paths, or the step
     /// saves nothing (`save_to`) for it to tag.
     InvalidSecret,
@@ -154,6 +157,7 @@ pub const REQUIRED_PARAMS: &[(&str, &[&str])] = &[
     ("run", &["script"]),
     ("set_dark_mode", &["enabled"]),
     ("set_location", &["latitude", "longitude"]),
+    ("type", &["input"]),
 ];
 
 /// Whether `action` is one a step may name.
@@ -196,6 +200,7 @@ pub(crate) fn missing_params(step: &Step) -> Vec<&'static str> {
         .filter(|p| match *p {
             // A named field, so serde consumed it before `params`.
             "save_to" => step.save_to.is_none(),
+            "input" => step.input.is_none(),
             _ => !step.params.contains_key(*p),
         })
         .collect()
@@ -266,8 +271,24 @@ pub(crate) fn validate_step(step: &Step) -> Vec<ValidationError> {
         }
     }
 
+    // 14. `text` on `type`: the text to type goes in `input`, and the field
+    //     is targeted with `on_text`. Other actions take a `text` parameter,
+    //     so the unknown-key lint lets it through.
+    let type_text = step.action == "type" && step.params.contains_key("text");
+    if type_text {
+        errors.push(ValidationError {
+            message: "type takes the text to type in 'input', not 'text'; \
+                      select the field with an on_* key, such as on_text"
+                .to_string(),
+            kind: ValidationErrorKind::TypeTextNotInput,
+        });
+    }
+
     // 12. A required parameter is missing.
     for param in missing_params(step) {
+        if type_text && param == "input" {
+            continue;
+        }
         errors.push(ValidationError {
             message: format!("{} requires '{param}'", step.action),
             kind: ValidationErrorKind::MissingParam,
@@ -1023,6 +1044,42 @@ steps = [
             [
                 "open_link requires 'url'",
                 "create_inbox requires 'save_to'"
+            ]
+        );
+    }
+
+    #[test]
+    fn type_needs_input_and_rejects_text() {
+        let toml_str = r#"
+[flow]
+name = "type"
+
+[[block]]
+steps = [
+  { action = "type", on_text = "Name" },
+  { action = "type", on_text = "Name", text = "abc" },
+  { action = "type", on_text = "Name", input = "abc" },
+  { action = "type", input = "abc" },
+]
+"#;
+        let flow = parse_flow(toml_str).expect("should parse");
+        let errors: Vec<(ValidationErrorKind, String)> = validate_flow(&flow)
+            .into_iter()
+            .map(|e| (e.kind, e.message))
+            .collect();
+        assert_eq!(
+            errors,
+            [
+                (
+                    ValidationErrorKind::MissingParam,
+                    "type requires 'input'".to_string()
+                ),
+                (
+                    ValidationErrorKind::TypeTextNotInput,
+                    "type takes the text to type in 'input', not 'text'; \
+                     select the field with an on_* key, such as on_text"
+                        .to_string()
+                ),
             ]
         );
     }

@@ -11,4 +11,4 @@ string. No selector = type into the focused field.
 
 | Field | Description |
 |-------|-------------|
-| `input` | Text to type. Supports `${variable}` interpolation. |
+| `input` | Required. Text to type. Supports `${variable}` interpolation. |
