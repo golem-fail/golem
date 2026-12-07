@@ -18,6 +18,12 @@ const GOLEM_TOML_TEMPLATE: &str = r#"# GOLEM project configuration
 # See docs/test-structure.md §Project config.
 #
 # Run `golem install-script` to add an app and install script interactively.
+#
+# Folders:
+#   flows/         — flows, one per *.test.toml file
+#   __fixtures__/  — test data: files of [vars] a flow loads with load_fixture
+#   __mixins__/    — reusable [[step]] lists a flow inlines with load_mixin
+#   .golem/        — run results and the install cache; .gitignore lists it
 
 # Per-platform device settings applied once per session before any
 # flow runs. Useful for suppressing OS-level interruptions that bias
@@ -73,8 +79,9 @@ const PROJECT_DIRS: &[&str] = &["flows", "__fixtures__", "__mixins__", ".golem"]
 
 /// Initialize a new GOLEM project in the given directory.
 ///
-/// Creates `golem.toml`, `flows/`, `__fixtures__/`, `__mixins__/`, and `.golem/`.
-/// Existing files and directories are skipped (idempotent).
+/// Creates `golem.toml`, `flows/`, `__fixtures__/`, `__mixins__/`, and `.golem/`,
+/// and lists `.golem/` in `.gitignore`. Existing files and directories are
+/// kept (idempotent).
 pub fn init_project(dir: &Path) -> Result<()> {
     // Create the project root if it doesn't exist
     fs::create_dir_all(dir)
@@ -96,7 +103,30 @@ pub fn init_project(dir: &Path) -> Result<()> {
         }
     }
 
-    Ok(())
+    ignore_golem_dir(dir)
+}
+
+/// Adds `.golem/` to the project's `.gitignore`, unless it already lists it.
+fn ignore_golem_dir(dir: &Path) -> Result<()> {
+    let path = dir.join(".gitignore");
+    let current = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).with_context(|| format!("failed to read {}", path.display())),
+    };
+    let listed = current
+        .lines()
+        .any(|l| matches!(l.trim(), ".golem" | ".golem/" | "/.golem" | "/.golem/"));
+    if listed {
+        return Ok(());
+    }
+    let newline = if current.is_empty() || current.ends_with('\n') {
+        ""
+    } else {
+        "\n"
+    };
+    fs::write(&path, format!("{current}{newline}.golem/\n"))
+        .with_context(|| format!("failed to write {}", path.display()))
 }
 
 /// Create a new flow file template.
@@ -301,6 +331,9 @@ pub fn update_golem_toml_install_script(
         .parse()
         .with_context(|| format!("parse {}", golem_toml_path.display()))?;
 
+    let mut doc_trailing = doc.trailing().as_str().map(str::to_owned);
+    doc.set_trailing("");
+
     // Ensure `apps` is an array-of-tables.
     if !doc.contains_key("apps") {
         doc["apps"] = toml_edit::Item::ArrayOfTables(toml_edit::ArrayOfTables::new());
@@ -325,6 +358,12 @@ pub fn update_golem_toml_install_script(
         None => {
             let mut t = toml_edit::Table::new();
             t["name"] = toml_edit::value(app_name);
+            // Comments after the last table, all of `golem init`'s header in
+            // a fresh golem.toml, print after every table: carry them above
+            // the new one so it doesn't land on top of them.
+            if let Some(text) = doc_trailing.take_if(|t| !t.trim().is_empty()) {
+                t.decor_mut().set_prefix(text);
+            }
             apps.push(t);
             apps.get_mut(apps.len() - 1).expect("just pushed")
         }
@@ -359,6 +398,9 @@ pub fn update_golem_toml_install_script(
         }
     }
 
+    if let Some(text) = doc_trailing {
+        doc.set_trailing(text);
+    }
     fs::write(golem_toml_path, doc.to_string())
         .with_context(|| format!("write {}", golem_toml_path.display()))?;
     Ok(())
@@ -614,6 +656,85 @@ mod tests {
                 .mode();
             assert_eq!(mode & 0o755, 0o755, "SHALL be executable: {:o}", mode);
         }
+    }
+
+    #[test]
+    fn init_lists_the_golem_dir_in_gitignore() {
+        let tmp = TempDir::new().expect("tempdir");
+        init_project(tmp.path()).expect("init");
+        let ignore = fs::read_to_string(tmp.path().join(".gitignore")).expect(".gitignore");
+        assert_eq!(ignore, ".golem/\n");
+    }
+
+    #[test]
+    fn init_appends_to_an_existing_gitignore_once() {
+        let tmp = TempDir::new().expect("tempdir");
+        let path = tmp.path().join(".gitignore");
+        fs::write(&path, "node_modules").expect("write");
+        init_project(tmp.path()).expect("init");
+        init_project(tmp.path()).expect("init again");
+        assert_eq!(
+            fs::read_to_string(&path).expect("read"),
+            "node_modules\n.golem/\n"
+        );
+    }
+
+    #[test]
+    fn init_leaves_a_gitignore_that_already_lists_the_golem_dir() {
+        let tmp = TempDir::new().expect("tempdir");
+        let path = tmp.path().join(".gitignore");
+        fs::write(&path, "/.golem\n").expect("write");
+        init_project(tmp.path()).expect("init");
+        assert_eq!(fs::read_to_string(&path).expect("read"), "/.golem\n");
+    }
+
+    #[test]
+    fn init_names_each_folder_in_the_header() {
+        for dir in PROJECT_DIRS {
+            assert!(
+                GOLEM_TOML_TEMPLATE.contains(&format!("#   {dir}/")),
+                "{dir} SHALL be described"
+            );
+        }
+    }
+
+    #[test]
+    fn update_golem_toml_adds_a_new_app_below_the_init_header() {
+        let tmp = TempDir::new().expect("tempdir");
+        let path = tmp.path().join("golem.toml");
+        fs::write(&path, GOLEM_TOML_TEMPLATE).expect("write");
+        update_golem_toml_install_script(
+            &path,
+            "app",
+            Some("com.example.app"),
+            "scripts/install-app.sh",
+            None,
+        )
+        .expect("update");
+        let content = fs::read_to_string(&path).expect("read");
+        assert!(
+            content.starts_with(GOLEM_TOML_TEMPLATE),
+            "the header SHALL stay first:\n{content}"
+        );
+        assert!(content.ends_with(
+            "[[apps]]\nname = \"app\"\nbundle = \"com.example.app\"\n\
+             install_script = \"scripts/install-app.sh\"\n"
+        ));
+        content
+            .parse::<toml_edit::DocumentMut>()
+            .expect("SHALL parse");
+    }
+
+    #[test]
+    fn update_golem_toml_keeps_comments_after_an_existing_app() {
+        let tmp = TempDir::new().expect("tempdir");
+        let path = tmp.path().join("golem.toml");
+        fs::write(&path, "[[apps]]\nname = \"app\"\n\n# notes at the end\n").expect("write");
+        update_golem_toml_install_script(&path, "app", None, "scripts/i.sh", None).expect("update");
+        assert_eq!(
+            fs::read_to_string(&path).expect("read"),
+            "[[apps]]\nname = \"app\"\ninstall_script = \"scripts/i.sh\"\n\n# notes at the end\n"
+        );
     }
 
     #[test]

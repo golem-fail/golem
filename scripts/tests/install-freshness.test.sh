@@ -145,6 +145,23 @@ d3=$(new_project)
 check_eq "a failed install writes no stamp" \
   "absent" "$([[ -f "$d3/node_modules/.golem/deps" ]] && echo present || echo absent)"
 
+# A workspace keeps its lockfile at the repo root, above the app.
+outer=$(mktemp -d)
+ws="$outer/repo"
+mkdir -p "$ws/.git" "$ws/apps/mobile"
+printf 'lockfile v1' > "$ws/bun.lock"
+printf '{"name":"x"}' > "$ws/apps/mobile/package.json"
+run_expo "$ws/apps/mobile" 'ensure_deps' > /dev/null
+printf 'lockfile v2' > "$ws/bun.lock"
+check_eq "a changed lockfile at the workspace root reinstalls" \
+  "install" "$(run_expo "$ws/apps/mobile" 'ensure_deps')"
+check_eq "…and settles again afterwards" \
+  "" "$(run_expo "$ws/apps/mobile" 'ensure_deps')"
+printf 'not ours' > "$outer/bun.lock"
+check_eq "a lockfile above the repo root is not the project's" \
+  "" "$(run_expo "$ws/apps/mobile" 'ensure_deps')"
+rm -rf "$outer"
+
 echo "expo: prebuild freshness"
 
 d4=$(new_project)
@@ -177,6 +194,24 @@ check_eq "an existing but unstamped native project is regenerated" \
 rm -rf "$d5/node_modules"
 check_eq "a dependency wipe re-triggers prebuild" \
   "prebuild:ios" "$(run_expo "$d5" 'ensure_prebuild ios')"
+
+echo "expo: Sentry upload"
+
+# The template's Sentry section, run with $1 as SENTRY_AUTH_TOKEN and $2 as
+# SENTRY_DISABLE_AUTO_UPLOAD (empty: unset); echoes the resulting setting.
+sentry_upload() {
+  (
+    unset SENTRY_AUTH_TOKEN SENTRY_DISABLE_AUTO_UPLOAD
+    [[ -n "$1" ]] && export SENTRY_AUTH_TOKEN="$1"
+    [[ -n "$2" ]] && export SENTRY_DISABLE_AUTO_UPLOAD="$2"
+    # shellcheck disable=SC1090
+    source <(awk '/^# ── Sentry ─/ { grab = 1 } grab { print } grab && /^fi$/ { exit }' "$EXPO_TEMPLATE")
+    bash -c 'echo "${SENTRY_DISABLE_AUTO_UPLOAD:-unset}"'
+  )
+}
+check_eq "with no token, the upload is off" "true" "$(sentry_upload "" "")"
+check_eq "with a token, the upload is left alone" "unset" "$(sentry_upload "tok" "")"
+check_eq "a setting of the user's own wins" "false" "$(sentry_upload "" "false")"
 
 echo "tauri: dependency freshness"
 

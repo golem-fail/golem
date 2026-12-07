@@ -185,7 +185,8 @@ fn scaffold(ask: &Ask, args: &InstallScriptArgs, cwd: &Path) -> Result<()> {
 
     // app_name is used for: default output filename, iOS scheme default,
     // and as the name key when we scaffold an [[apps]] entry in golem.toml.
-    // Bundle id is asked later, only if the user opts into updating golem.toml.
+    // Bundle id is asked later, only if the user opts into updating golem.toml;
+    // a framework that names it in its config gives that prompt's default.
     let app_name = match &args.app {
         Some(a) => a.clone(),
         None => ask.input(
@@ -198,6 +199,7 @@ fn scaffold(ask: &Ask, args: &InstallScriptArgs, cwd: &Path) -> Result<()> {
     let dir_default = Some(".".to_string());
 
     let mut placeholders: Vec<(&'static str, String)> = Vec::new();
+    let mut bundle_default: Option<String> = None;
 
     match framework {
         InstallFramework::NativeIos => {
@@ -284,7 +286,7 @@ fn scaffold(ask: &Ask, args: &InstallScriptArgs, cwd: &Path) -> Result<()> {
                 ("bun tauri", "bun"),
                 ("cargo tauri", "cargo (direct)"),
             ];
-            let default_idx = detect_tauri_command(&cwd.join(&tauri_dir), &pm_items);
+            let default_idx = detect_package_manager(&cwd.join(&tauri_dir), &pm_items);
             let pm_idx = ask.select(
                 "Tauri CLI runner",
                 &pm_items.iter().map(|(_, label)| *label).collect::<Vec<_>>(),
@@ -308,7 +310,7 @@ fn scaffold(ask: &Ask, args: &InstallScriptArgs, cwd: &Path) -> Result<()> {
                     ("pnpm install", "pnpm"),
                     ("bun install", "bun"),
                 ];
-                install_items[detect_tauri_command(&project_dir, &install_items)]
+                install_items[detect_package_manager(&project_dir, &install_items)]
                     .0
                     .to_string()
             } else {
@@ -330,7 +332,7 @@ fn scaffold(ask: &Ask, args: &InstallScriptArgs, cwd: &Path) -> Result<()> {
             )?;
 
             // Package-manager runner + install command, detected from lockfiles.
-            // (runner, install, label). detect_tauri_command matches on the
+            // (runner, install, label). detect_package_manager matches on the
             // runner prefix (npx/yarn/pnpm/bun), so it works for Expo too.
             let pm_items = [
                 ("npx expo", "npm install", "npm (npx)"),
@@ -340,7 +342,7 @@ fn scaffold(ask: &Ask, args: &InstallScriptArgs, cwd: &Path) -> Result<()> {
             ];
             let detect_items: Vec<(&str, &str)> =
                 pm_items.iter().map(|(r, _, l)| (*r, *l)).collect();
-            let default_idx = detect_tauri_command(&cwd.join(&expo_dir), &detect_items);
+            let default_idx = detect_package_manager(&cwd.join(&expo_dir), &detect_items);
             let pm_idx = ask.select(
                 "Package manager",
                 &pm_items.iter().map(|(_, _, l)| *l).collect::<Vec<_>>(),
@@ -348,12 +350,15 @@ fn scaffold(ask: &Ask, args: &InstallScriptArgs, cwd: &Path) -> Result<()> {
             )?;
             let (pm_runner, pm_install, _) = pm_items[pm_idx];
 
-            // Expo names the iOS scheme after the app (its `name` in app.json).
+            // Expo derives the scheme from the app's name in its own way, so
+            // a guess here is often wrong; the script reads it from the
+            // generated project when this is empty.
             let ios_scheme = ask.input(
-                "iOS scheme name (Expo names it after the app)",
-                Some(app_name.clone()),
-                false,
+                "iOS scheme name (empty: read it from the generated project)",
+                Some(String::new()),
+                true,
             )?;
+            bundle_default = expo_bundle_id(&cwd.join(&expo_dir));
 
             placeholders.push(("EXPO_DIR", expo_dir));
             placeholders.push(("PM_RUNNER", pm_runner.to_string()));
@@ -379,7 +384,7 @@ fn scaffold(ask: &Ask, args: &InstallScriptArgs, cwd: &Path) -> Result<()> {
             ];
             let detect_items: Vec<(&str, &str)> =
                 pm_items.iter().map(|(r, _, _, l)| (*r, *l)).collect();
-            let default_idx = detect_tauri_command(&project, &detect_items);
+            let default_idx = detect_package_manager(&project, &detect_items);
             let pm_idx = ask.select(
                 "Package manager",
                 &pm_items.iter().map(|(_, _, _, l)| *l).collect::<Vec<_>>(),
@@ -466,7 +471,7 @@ fn scaffold(ask: &Ask, args: &InstallScriptArgs, cwd: &Path) -> Result<()> {
             ];
             let detect_items: Vec<(&str, &str)> =
                 pm_items.iter().map(|(r, _, l)| (*r, *l)).collect();
-            let default_idx = detect_tauri_command(&project, &detect_items);
+            let default_idx = detect_package_manager(&project, &detect_items);
             let pm_idx = ask.select(
                 "Package manager",
                 &pm_items.iter().map(|(_, _, l)| *l).collect::<Vec<_>>(),
@@ -535,7 +540,7 @@ fn scaffold(ask: &Ask, args: &InstallScriptArgs, cwd: &Path) -> Result<()> {
                 // [[apps]] entry. Leave blank if the entry already has one.
                 let bundle_input = ask.input(
                     "Bundle id (optional — leave blank if already set in [[apps]])",
-                    Some(String::new()),
+                    Some(bundle_default.unwrap_or_default()),
                     true,
                 )?;
                 let bundle_id = if bundle_input.trim().is_empty() {
@@ -588,6 +593,30 @@ fn scaffold(ask: &Ask, args: &InstallScriptArgs, cwd: &Path) -> Result<()> {
     }
 
     Ok(())
+}
+
+/// The bundle id an Expo project's `app.json` gives its iOS and Android
+/// apps, when they agree: `[[apps]]` has one bundle for both. A config in
+/// `app.config.js`/`.ts` is code, and is not read.
+fn expo_bundle_id(project: &Path) -> Option<String> {
+    let text = std::fs::read_to_string(project.join("app.json")).ok()?;
+    let json: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let config = json.get("expo").unwrap_or(&json);
+    let ios = config
+        .pointer("/ios/bundleIdentifier")
+        .and_then(|v| v.as_str());
+    let android = config.pointer("/android/package").and_then(|v| v.as_str());
+    match (ios, android) {
+        (Some(i), Some(a)) if i != a => {
+            println!(
+                "  app.json gives iOS and Android different bundle ids ({i}, {a}): \
+                 [[apps]] takes one, so none is filled in"
+            );
+            None
+        }
+        (Some(id), _) | (None, Some(id)) => Some(id.to_string()),
+        (None, None) => None,
+    }
 }
 
 fn pathdiff_relative(path: &Path, base: &Path) -> Option<PathBuf> {
@@ -1090,39 +1119,42 @@ fn walk_for(
     }
 }
 
-/// Detect package manager from lockfiles present in the Tauri project dir
-/// (or its immediate parent — often the lockfile lives at repo root while
-/// tauri lives in a subdir). Returns index into `pm_items` matching the
-/// preferred command, or 0 (npm) when nothing detected.
-fn detect_tauri_command(tauri_dir: &Path, pm_items: &[(&str, &str)]) -> usize {
-    let candidates = [tauri_dir.to_path_buf(), tauri_dir.join("..")];
-    for dir in &candidates {
-        if dir.join("bun.lockb").exists() || dir.join("bun.lock").exists() {
-            return pm_items
+/// The `pm_items` index of the package manager whose lockfile is nearest
+/// `project`, or 0 (npm) when there is none.
+fn detect_package_manager(project: &Path, pm_items: &[(&str, &str)]) -> usize {
+    // bun first: a project moving to bun often keeps its old lockfile.
+    const LOCKFILES: [(&str, &str); 5] = [
+        ("bun.lockb", "bun"),
+        ("bun.lock", "bun"),
+        ("pnpm-lock.yaml", "pnpm"),
+        ("yarn.lock", "yarn"),
+        ("package-lock.json", "npx"),
+    ];
+    lockfile_dirs(project)
+        .iter()
+        .find_map(|dir| {
+            LOCKFILES
                 .iter()
-                .position(|(cmd, _)| cmd.starts_with("bun"))
-                .unwrap_or(0);
-        }
-        if dir.join("pnpm-lock.yaml").exists() {
-            return pm_items
-                .iter()
-                .position(|(cmd, _)| cmd.starts_with("pnpm"))
-                .unwrap_or(0);
-        }
-        if dir.join("yarn.lock").exists() {
-            return pm_items
-                .iter()
-                .position(|(cmd, _)| cmd.starts_with("yarn"))
-                .unwrap_or(0);
-        }
-        if dir.join("package-lock.json").exists() || dir.join("package.json").exists() {
-            return pm_items
-                .iter()
-                .position(|(cmd, _)| cmd.starts_with("npx"))
-                .unwrap_or(0);
-        }
+                .find(|(file, _)| dir.join(file).exists())
+                .map(|(_, runner)| *runner)
+        })
+        .and_then(|runner| pm_items.iter().position(|(cmd, _)| cmd.starts_with(runner)))
+        .unwrap_or(0)
+}
+
+/// Where a project's lockfile can be, nearest first: the project folder and
+/// each folder above it up to the repo root, where a workspace keeps it.
+fn lockfile_dirs(project: &Path) -> Vec<PathBuf> {
+    let project = project
+        .canonicalize()
+        .unwrap_or_else(|_| project.to_path_buf());
+    let ancestors: Vec<PathBuf> = project.ancestors().map(Path::to_path_buf).collect();
+    match ancestors.iter().position(|d| d.join(".git").exists()) {
+        Some(root) => ancestors[..=root].to_vec(),
+        // Outside a repo there is no root to stop at, and a lockfile further
+        // up (in a home folder, say) belongs to something else.
+        None => ancestors.into_iter().take(2).collect(),
     }
-    0
 }
 
 fn sanitize_app_name_for_path(name: &str) -> String {
@@ -1243,7 +1275,7 @@ mod tests {
         for line in [
             "EXPO_DIR=\"apps/mobile\"",
             "PM_RUNNER=\"bunx expo\"",
-            "IOS_SCHEME=\"mobile\"",
+            "IOS_SCHEME=\"\"",
         ] {
             assert!(script.contains(line), "{line}");
         }
@@ -1542,7 +1574,7 @@ mod tests {
     }
 
     #[test]
-    fn detect_tauri_command_prefers_lockfile() {
+    fn detect_package_manager_prefers_lockfile() {
         let items = [
             ("npx tauri", "npm"),
             ("yarn tauri", "yarn"),
@@ -1553,29 +1585,29 @@ mod tests {
 
         // no lockfile → npx default
         let tmp = tempfile::tempdir().expect("tempdir() SHALL succeed");
-        assert_eq!(detect_tauri_command(tmp.path(), &items), 0);
+        assert_eq!(detect_package_manager(tmp.path(), &items), 0);
 
         // yarn.lock → yarn
         let tmp = tempfile::tempdir().expect("tempdir() SHALL succeed");
         std::fs::write(tmp.path().join("yarn.lock"), "").expect("value SHALL be present");
-        assert_eq!(detect_tauri_command(tmp.path(), &items), 1);
+        assert_eq!(detect_package_manager(tmp.path(), &items), 1);
 
         // pnpm-lock.yaml → pnpm
         let tmp = tempfile::tempdir().expect("tempdir() SHALL succeed");
         std::fs::write(tmp.path().join("pnpm-lock.yaml"), "").expect("value SHALL be present");
-        assert_eq!(detect_tauri_command(tmp.path(), &items), 2);
+        assert_eq!(detect_package_manager(tmp.path(), &items), 2);
 
         // bun.lockb → bun
         let tmp = tempfile::tempdir().expect("tempdir() SHALL succeed");
         std::fs::write(tmp.path().join("bun.lockb"), "").expect("value SHALL be present");
-        assert_eq!(detect_tauri_command(tmp.path(), &items), 3);
+        assert_eq!(detect_package_manager(tmp.path(), &items), 3);
 
         // parent dir lockfile is checked (tauri subdir case)
         let tmp = tempfile::tempdir().expect("tempdir() SHALL succeed");
         let sub = tmp.path().join("app");
         std::fs::create_dir(&sub).expect("create_dir() SHALL succeed");
         std::fs::write(tmp.path().join("pnpm-lock.yaml"), "").expect("value SHALL be present");
-        assert_eq!(detect_tauri_command(&sub, &items), 2);
+        assert_eq!(detect_package_manager(&sub, &items), 2);
     }
 
     #[test]
@@ -1731,7 +1763,7 @@ mod tests {
     // 11. bun is detected ahead of all others when bun.lock(b) co-exists with
     //    a pnpm/yarn/npm lockfile in the same dir (check order is bun-first).
     #[test]
-    fn detect_tauri_command_bun_wins_over_others() {
+    fn detect_package_manager_bun_wins_over_others() {
         let items = [
             ("npx tauri", "npm"),
             ("yarn tauri", "yarn"),
@@ -1746,7 +1778,7 @@ mod tests {
         std::fs::write(d.join("yarn.lock"), "").expect("write");
         std::fs::write(d.join("package-lock.json"), "").expect("write");
         assert_eq!(
-            detect_tauri_command(d, &items),
+            detect_package_manager(d, &items),
             3,
             "bun SHALL take priority"
         );
@@ -1754,7 +1786,7 @@ mod tests {
 
     // 12. package-lock.json (npm) and bare package.json both fall back to npx.
     #[test]
-    fn detect_tauri_command_npm_lockfiles() {
+    fn detect_package_manager_npm_lockfiles() {
         let items = [
             ("npx tauri", "npm"),
             ("yarn tauri", "yarn"),
@@ -1765,7 +1797,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         std::fs::write(tmp.path().join("package-lock.json"), "").expect("write");
         assert_eq!(
-            detect_tauri_command(tmp.path(), &items),
+            detect_package_manager(tmp.path(), &items),
             0,
             "package-lock SHALL pick npx"
         );
@@ -1773,7 +1805,7 @@ mod tests {
         let tmp2 = tempfile::tempdir().expect("tempdir");
         std::fs::write(tmp2.path().join("package.json"), "{}").expect("write");
         assert_eq!(
-            detect_tauri_command(tmp2.path(), &items),
+            detect_package_manager(tmp2.path(), &items),
             0,
             "package.json SHALL pick npx"
         );
@@ -1782,7 +1814,7 @@ mod tests {
     // 13. The dir's own lockfile takes precedence over a parent dir lockfile
     //    (candidates are scanned dir-first, parent-second).
     #[test]
-    fn detect_tauri_command_own_dir_beats_parent() {
+    fn detect_package_manager_own_dir_beats_parent() {
         let items = [
             ("npx tauri", "npm"),
             ("yarn tauri", "yarn"),
@@ -1796,10 +1828,116 @@ mod tests {
         std::fs::write(sub.join("yarn.lock"), "").expect("write child");
         std::fs::write(tmp.path().join("pnpm-lock.yaml"), "").expect("write parent");
         assert_eq!(
-            detect_tauri_command(&sub, &items),
+            detect_package_manager(&sub, &items),
             1,
             "own-dir lockfile SHALL win"
         );
+    }
+
+    const PM_ITEMS: [(&str, &str); 4] = [
+        ("npx expo", "npm"),
+        ("yarn expo", "yarn"),
+        ("pnpm expo", "pnpm"),
+        ("bunx expo", "bun"),
+    ];
+
+    /// A repo at `<tmp>/repo` with an app at `apps/mobile` that has a
+    /// package.json and no lockfile of its own.
+    fn workspace(tmp: &Path) -> (PathBuf, PathBuf) {
+        let root = tmp.join("repo");
+        let app = root.join("apps/mobile");
+        std::fs::create_dir_all(root.join(".git")).expect("repo");
+        std::fs::create_dir_all(&app).expect("app");
+        std::fs::write(app.join("package.json"), "{}").expect("package.json");
+        (root, app)
+    }
+
+    #[test]
+    fn detect_package_manager_finds_the_lockfile_at_the_repo_root() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (root, app) = workspace(tmp.path());
+        std::fs::write(root.join("bun.lock"), "").expect("lockfile");
+        assert_eq!(detect_package_manager(&app, &PM_ITEMS), 3);
+    }
+
+    #[test]
+    fn detect_package_manager_prefers_the_nearest_lockfile() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (root, app) = workspace(tmp.path());
+        std::fs::write(root.join("bun.lock"), "").expect("root lockfile");
+        std::fs::write(app.join("yarn.lock"), "").expect("app lockfile");
+        assert_eq!(detect_package_manager(&app, &PM_ITEMS), 1);
+    }
+
+    #[test]
+    fn detect_package_manager_stops_at_the_repo_root() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (_, app) = workspace(tmp.path());
+        std::fs::write(tmp.path().join("bun.lock"), "").expect("lockfile above the repo");
+        assert_eq!(detect_package_manager(&app, &PM_ITEMS), 0);
+    }
+
+    #[test]
+    fn expo_bundle_id_reads_app_json() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let app_json = tmp.path().join("app.json");
+        let cases = [
+            (
+                r#"{"expo":{"ios":{"bundleIdentifier":"com.example.app"},"android":{"package":"com.example.app"}}}"#,
+                Some("com.example.app"),
+            ),
+            (
+                r#"{"expo":{"android":{"package":"com.example.app"}}}"#,
+                Some("com.example.app"),
+            ),
+            (
+                r#"{"ios":{"bundleIdentifier":"com.example.app"}}"#,
+                Some("com.example.app"),
+            ),
+            (
+                r#"{"expo":{"ios":{"bundleIdentifier":"com.example.ios"},"android":{"package":"com.example.android"}}}"#,
+                None,
+            ),
+            (r#"{"expo":{"name":"ClientApp"}}"#, None),
+        ];
+        for (json, want) in cases {
+            std::fs::write(&app_json, json).expect("app.json");
+            assert_eq!(expo_bundle_id(tmp.path()).as_deref(), want, "{json}");
+        }
+        std::fs::remove_file(&app_json).expect("rm");
+        assert_eq!(expo_bundle_id(tmp.path()), None, "no app.json");
+    }
+
+    #[test]
+    fn expo_in_a_workspace_takes_its_bundle_and_package_manager_from_the_project() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (root, app) = workspace(tmp.path());
+        crate::scaffold::init_project(&root).expect("init");
+        std::fs::write(root.join("bun.lock"), "").expect("lockfile");
+        std::fs::write(
+            app.join("app.json"),
+            r#"{"expo":{"name":"ClientApp","ios":{"bundleIdentifier":"com.example.app"}}}"#,
+        )
+        .expect("app.json");
+
+        scaffold(
+            &Ask::Defaults,
+            &flags(InstallFramework::Expo, "mobile", "apps/mobile"),
+            &root,
+        )
+        .expect("SHALL scaffold without a terminal");
+
+        let script = std::fs::read_to_string(root.join("scripts/install-mobile.sh"))
+            .expect("the script SHALL be written");
+        for line in [
+            "PM_RUNNER=\"bunx expo\"",
+            "PM_INSTALL=\"bun install\"",
+            "IOS_SCHEME=\"\"",
+        ] {
+            assert!(script.contains(line), "{line}");
+        }
+        let toml = std::fs::read_to_string(root.join("golem.toml")).expect("golem.toml");
+        assert!(toml.contains("bundle = \"com.example.app\""), "{toml}");
     }
 
     // 14. walk_for honours its depth budget: at depth 1 only direct children

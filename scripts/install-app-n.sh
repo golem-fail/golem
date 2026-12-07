@@ -173,6 +173,26 @@ GOLEM_STAMP_DIR="node_modules/.golem"
 # stays correct if the package manager is switched.
 GOLEM_DEP_INPUTS=(package.json package-lock.json yarn.lock pnpm-lock.yaml bun.lockb bun.lock)
 
+# A workspace keeps its lockfile at the repo root, above the project: add the
+# lockfiles of each folder up to the nearest one holding `.git`. Outside a
+# repo, only the parent's: a lockfile further up (in a home folder, say)
+# belongs to something else.
+golem_add_workspace_lockfiles() {
+  local dir root f
+  dir=$(pwd -P)
+  root="$dir"
+  until [[ -e "$root/.git" || -z "$root" ]]; do root="${root%/*}"; done
+  [[ -n "$root" ]] || root="${dir%/*}"
+  while [[ "$dir" != "$root" && -n "$dir" ]]; do
+    dir="${dir%/*}"
+    for f in package-lock.json yarn.lock pnpm-lock.yaml bun.lockb bun.lock; do
+      if [[ -f "$dir/$f" ]]; then GOLEM_DEP_INPUTS+=("$dir/$f"); fi
+    done
+  done
+  return 0
+}
+golem_add_workspace_lockfiles
+
 # Hash of the named files, in order. A file's NAME is hashed alongside its
 # contents so that swapping one lockfile flavour for an identical-looking
 # other still counts as a change. Missing files contribute nothing.
