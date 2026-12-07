@@ -322,7 +322,7 @@ pub struct GeneratorDef {
 }
 
 impl GeneratorDef {
-    /// Parse a generator definition string like "fake:email" or "fake:name(prefix=test,domain=acme.com)".
+    /// Parse a generator definition string like "fake:email" or "fake:name(prefix=test,domain=acme.example)".
     /// Returns `None` if the input doesn't start with "fake:".
     pub fn parse(input: &str) -> Option<Self> {
         let rest = input.strip_prefix("fake:")?;
@@ -483,11 +483,11 @@ mod tests {
 
     #[test]
     fn generator_def_parse_with_params() {
-        let def = GeneratorDef::parse("fake:email(prefix=test,domain=acme.com)");
+        let def = GeneratorDef::parse("fake:email(prefix=test,domain=acme.example)");
         let gen = def.expect("should parse");
         assert_eq!(gen.name, "email");
         assert_eq!(gen.params.get("prefix"), Some(&"test".to_string()));
-        assert_eq!(gen.params.get("domain"), Some(&"acme.com".to_string()));
+        assert_eq!(gen.params.get("domain"), Some(&"acme.example".to_string()));
     }
 
     #[test]

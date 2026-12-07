@@ -2,7 +2,7 @@
 
 ← [Back to README](../README.md) · See also [Architecture](architecture.md) · [Companions](companions.md) · [Versioning](versioning.md)
 
-golem is a Cargo workspace. The agent-facing workflow lives in [`AGENTS.md`](../AGENTS.md) (`CLAUDE.md` symlinks to it); this doc is the human-readable version of the same gates and matrix.
+golem is a Cargo workspace. The agent-facing workflow lives in [`AGENTS.md`](../AGENTS.md); this doc is the human-readable version of the same gates and matrix.
 
 ## Gate before every commit
 

@@ -1707,12 +1707,16 @@ on_text = "Submit"
             os = "ios"
         "#,
         );
-        let apps = vec![project_app("a", "com.project.a", Some("scripts/a.sh"))];
+        let apps = vec![project_app(
+            "a",
+            "com.example.project.a",
+            Some("scripts/a.sh"),
+        )];
         let suite = plan(&[flow], &apps, tmp.path(), None, None, 1, None, false)
             .await
             .expect("async operation SHALL succeed");
         let app = &suite.flows[0].flow.flow.apps[0];
-        assert_eq!(app.bundle.as_deref(), Some("com.project.a"));
+        assert_eq!(app.bundle.as_deref(), Some("com.example.project.a"));
     }
 
     #[tokio::test]
@@ -1859,7 +1863,7 @@ on_text = "Submit"
             name = "f"
             [[flow.apps]]
             name = "a"
-            bundle = "com.flow.a"
+            bundle = "com.example.flow.a"
             install_script = "scripts/flow-only.sh"
             [[flow.apps.devices]]
             os = "ios"
@@ -2943,13 +2947,17 @@ on_text = "Submit"
     #[test]
     fn merge_project_apps_flow_value_wins() {
         let mut app = mk_app_with_devices("a", vec![]);
-        app.bundle = Some("com.flow.win".into());
+        app.bundle = Some("com.example.flow.win".into());
         let mut flow = flow_with_app(app);
-        let projects = vec![project_app("a", "com.project.lose", Some("scripts/p.sh"))];
+        let projects = vec![project_app(
+            "a",
+            "com.example.project.lose",
+            Some("scripts/p.sh"),
+        )];
         merge_project_apps(&mut flow, &projects);
         assert_eq!(
             flow.flow.apps[0].bundle.as_deref(),
-            Some("com.flow.win"),
+            Some("com.example.flow.win"),
             "flow-set bundle SHALL win over project bundle"
         );
         // install_script was None on the flow → filled from project.
@@ -3148,8 +3156,8 @@ on_text = "Submit"
             app_p("fixed", None, None),
         ]);
         let proj = vec![
-            papp_p("varies", "com.varies.default", None, None),
-            papp_p("varies", "com.varies.eas", None, Some("eas")),
+            papp_p("varies", "com.example.varies.default", None, None),
+            papp_p("varies", "com.example.varies.eas", None, Some("eas")),
             papp_p("fixed", "com.fixed", None, None),
         ];
         resolve_app_profiles(&mut flow, &proj, Some("eas")).expect("SHALL resolve");
@@ -3165,7 +3173,7 @@ on_text = "Submit"
             .iter()
             .find(|a| a.name == "fixed")
             .expect("fixed SHALL resolve");
-        assert_eq!(varies.bundle.as_deref(), Some("com.varies.eas"));
+        assert_eq!(varies.bundle.as_deref(), Some("com.example.varies.eas"));
         assert_eq!(fixed.bundle.as_deref(), Some("com.fixed"));
     }
 

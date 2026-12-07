@@ -873,7 +873,7 @@ module parallel_execution {
   action step = any {
     // Add a device.
     nondet dev_id  = Set("dev_1", "dev_2", "dev_3", "dev_4").oneOf()
-    nondet dev_app = Set("com.app.a", "com.app.b", "").oneOf()
+    nondet dev_app = Set("com.example.app.a", "com.example.app.b", "").oneOf()
     nondet vars    = Set(
       Map(),
       Map("_type" -> "phone", "_os" -> "ios:17"),
@@ -885,7 +885,7 @@ module parallel_execution {
     // Add a block.
     nondet blk_id   = Set("setup", "login", "test", "verify", "teardown").oneOf()
     nondet blk_idx  = Set(0, 1, 2, 3, 4).oneOf()
-    nondet blk_app  = Set("", "com.app.a", "com.app.b").oneOf()
+    nondet blk_app  = Set("", "com.example.app.a", "com.example.app.b").oneOf()
     nondet blk_steps = Set(
       List(),
       List("tap_login"),
@@ -893,7 +893,7 @@ module parallel_execution {
       List("scroll", "tap", "assert_visible", "assert"),
     ).oneOf()
     nondet blk_next    = Set("", "login", "test", "verify", "setup").oneOf()
-    nondet blk_fe      = Set("", "com.app.a", "com.app.b").oneOf()
+    nondet blk_fe      = Set("", "com.example.app.a", "com.example.app.b").oneOf()
     nondet blk_wt      = Set("", "phone", "tablet").oneOf()
     nondet blk_wo      = Set("", "ios:17", "android:14").oneOf()
     nondet blk_max     = Set(0, 1, 3, 5).oneOf()

@@ -818,7 +818,7 @@ module device_resolution {
     add_available_device({ id: id, name: name, os: os, dtype: dtype, physical: phys, state: state }),
 
     // Add coverage requirements.
-    nondet app     = Set("com.example.app", "com.test.runner").oneOf()
+    nondet app     = Set("com.example.app", "com.example.test.runner").oneOf()
     nondet os_vals = Set(
       Set("ios:17"),
       Set("ios:17", "ios:18"),
@@ -853,7 +853,7 @@ module device_resolution {
     nondet dev_dtype = Set("phone", "tablet").oneOf()
     nondet dev_phys = Set(true, false).oneOf()
     nondet dev_state = Set(Booted, Shutdown, NeedsCreation).oneOf()
-    nondet sel_app = Set("com.example.app", "com.test.runner").oneOf()
+    nondet sel_app = Set("com.example.app", "com.example.test.runner").oneOf()
     nondet sel_origin = Set(Explicit, AutoSelected).oneOf()
     nondet sel_created = Set(true, false).oneOf()
     select_device(
@@ -863,7 +863,7 @@ module device_resolution {
 
     // Share a device between apps.
     nondet share_id  = Set("dev1", "dev2", "dev3").oneOf()
-    nondet share_app = Set("com.example.app", "com.test.runner").oneOf()
+    nondet share_app = Set("com.example.app", "com.example.test.runner").oneOf()
     share_device(share_id, share_app),
 
     // Fail resolution.

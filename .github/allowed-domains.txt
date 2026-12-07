@@ -1,0 +1,94 @@
+# Domains golem may publish: in added lines, commit messages and PR text
+# (scripts/check-public-data.sh). Anything else fails the check, so adding a
+# domain is a reviewed change: put it under the section that says why.
+#
+# An entry allows the domain and its subdomains. A reverse-DNS identifier is
+# checked as its domain: `com.apple.springboard` as apple.com.
+#
+# Examples, tests and fake data use [reserved] names only: com.example.app,
+# user@example.com, staging.example.com. A real domain used as a placeholder
+# (a@b.com, com.acme.web) belongs to someone.
+
+[reserved]          # can never be registered (RFC 2606, RFC 6761)
+example.com
+example.org
+example.net
+*.example
+*.test
+*.invalid
+*.localhost
+localhost
+
+[project]           # ours
+golem.fail
+users.noreply.github.com
+
+[services]          # services golem itself talks to
+ethereal.email      # create_inbox's disposable test inboxes
+
+[links]             # sites the docs and code link to
+github.com
+githubusercontent.com
+shields.io
+apple.com
+android.com
+google.com
+googlesource.com
+chrome.com
+chromium.org
+crates.io
+rustup.rs
+nexte.st
+npmjs.com
+json.org
+gnu.org
+fsf.org
+developercertificate.org
+modelcontextprotocol.io
+nodemailer.com
+pydantic.dev
+ai-sdk.dev
+tauri.app
+flutter.dev
+dart.dev
+pub.dev
+nativescript.org
+spring.io
+# MCP clients, in the setup docs
+claude.com
+openai.com
+cursor.com
+zed.dev
+continue.dev
+cline.bot
+opencode.ai
+librechat.ai
+goose-docs.ai
+geminicli.com
+anythingllm.com
+devin.ai
+
+[platform]          # SDK and framework identifiers in code (com.apple.*, org.junit.*)
+jetbrains.org
+junit.org
+apache.org
+gradle.org
+hamcrest.org
+squareup.com        # com.squareup.okhttp3
+tns.com             # com.tns.NativeScriptActivity
+flutter.io          # io.flutter.*
+
+[test-data]         # payment sandboxes' published test cards and addresses (data/cards)
+klarna.com
+univapay.com
+multisafepay.com
+pay.jp
+checkout.com
+authorize.net
+
+[agent-coauthors]   # coding agents' addresses; allowed only in a Co-authored-by trailer
+noreply@anthropic.com
+copilot@github.com
+cursoragent@cursor.com
+aider@aider.chat
+noreply@openai.com

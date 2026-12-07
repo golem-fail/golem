@@ -239,7 +239,7 @@ fn fixture_vars_accessible_via_dot_path() {
     write_fixture(
         dir,
         "creds",
-        "[vars]\nemail = \"bob@test.com\"\npassword = \"hunter2\"\n",
+        "[vars]\nemail = \"bob@example.com\"\npassword = \"hunter2\"\n",
     );
 
     let mut store = VariableStore::new();
@@ -254,7 +254,7 @@ fn fixture_vars_accessible_via_dot_path() {
         .get_path("email")
         .and_then(|v| v.as_str())
         .expect("user.email should resolve");
-    assert_eq!(email, "bob@test.com");
+    assert_eq!(email, "bob@example.com");
 
     let password = user_val
         .get_path("password")
@@ -277,7 +277,7 @@ fn fixture_vars_available_to_child_subflow() {
     write_fixture(
         dir,
         "login_creds",
-        "[vars]\nemail = \"admin@corp.com\"\npassword = \"admin_pass\"\n",
+        "[vars]\nemail = \"admin@corp.example\"\npassword = \"admin_pass\"\n",
     );
 
     let mut parent = VariableStore::new();
@@ -297,7 +297,7 @@ fn fixture_vars_available_to_child_subflow() {
         .get_path("email")
         .and_then(|v| v.as_str())
         .expect("creds.email should exist");
-    assert_eq!(email, "admin@corp.com");
+    assert_eq!(email, "admin@corp.example");
 
     // Child should also have the override
     assert_eq!(child.get("env"), Some(&VarValue::string("test")),);

@@ -199,12 +199,12 @@ mod tests {
         let step = Step {
             action: "type".into(),
             on_text: Some("${field}".into()),
-            input: Some("${user}@x.com".into()),
+            input: Some("${user}@example.com".into()),
             ..Default::default()
         };
         let out = interpolate_step(&step, &ctx).expect("interpolation SHALL succeed");
         assert_eq!(out.on_text.as_deref(), Some("Email"));
-        assert_eq!(out.input.as_deref(), Some("alice@x.com"));
+        assert_eq!(out.input.as_deref(), Some("alice@example.com"));
     }
 
     #[test]

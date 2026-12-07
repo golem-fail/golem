@@ -335,7 +335,7 @@ mod tests {
     fn parse_fixture_with_vars() {
         let toml_str = r#"
 [vars]
-email = "${fake:email(prefix=test,domain=acme-qa.com)}"
+email = "${fake:email(prefix=test,domain=acme-qa.example)}"
 password = "${fake:password(length=12)}"
 city = "${fake:address.city}"
 "#;
@@ -343,7 +343,7 @@ city = "${fake:address.city}"
         assert_eq!(fixture.vars.len(), 3);
         assert_eq!(
             fixture.vars.get("email").map(|s| s.as_str()),
-            Some("${fake:email(prefix=test,domain=acme-qa.com)}")
+            Some("${fake:email(prefix=test,domain=acme-qa.example)}")
         );
         assert_eq!(
             fixture.vars.get("password").map(|s| s.as_str()),

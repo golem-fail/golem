@@ -574,7 +574,7 @@ mod tests {
         r#"{ action = "stop", app = "app" }"#,
         r#"{ action = "swipe", start = { x = "50%", y = "80%" }, end = { x = "50%", y = "20%" } }"#,
         r#"{ action = "tap", on_text = "Sign in" }"#,
-        r#"{ action = "type", on_accessibility_label = "Email", input = "test@acme.com" }"#,
+        r#"{ action = "type", on_accessibility_label = "Email", input = "test@acme.example" }"#,
     ];
 
     #[test]

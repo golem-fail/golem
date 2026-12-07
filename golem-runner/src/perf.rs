@@ -720,7 +720,7 @@ user     12345   ??    0.0 S    31T   0:00.02   0:00.05 /path/to/app
 
     #[test]
     fn ios_launchctl_pid_not_found() {
-        let output = "80823\t0\tUIKitApplication:com.other.app[1234][rb-legacy]\n";
+        let output = "80823\t0\tUIKitApplication:com.example.other.app[1234][rb-legacy]\n";
         assert!(parse_ios_launchctl_pid(output, "fail.golem.test").is_none());
     }
 

@@ -1224,7 +1224,7 @@ mod tests {
         let root = tmp.path();
         std::fs::write(
             root.join("golem.toml"),
-            "[[apps]]\nname = \"mobile\"\nbundle = \"com.x.mobile\"\n",
+            "[[apps]]\nname = \"mobile\"\nbundle = \"com.example.x.mobile\"\n",
         )
         .expect("golem.toml");
         let app = root.join("apps/mobile");

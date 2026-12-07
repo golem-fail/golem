@@ -1425,7 +1425,7 @@ mod tests {
     #[test]
     fn terminating_an_app_that_is_not_running_is_a_stopped_app() {
         let e = anyhow::anyhow!(
-            "xcrun simctl [\"terminate\", \"A73E\", \"com.x\"] failed: Simulator device failed to terminate com.x.\nfound nothing to terminate"
+            "xcrun simctl [\"terminate\", \"A73E\", \"com.x\"] failed: Simulator device failed to terminate com.example.x.\nfound nothing to terminate"
         );
         assert!(not_running(&e));
         assert!(!not_running(&anyhow::anyhow!("Invalid device: A73E")));
@@ -1888,7 +1888,7 @@ mod tests {
     fn ios_driver_new_custom_port() {
         let driver = IosDriver::new(
             "device-99".to_string(),
-            "com.test.bundle".to_string(),
+            "com.example.test.bundle".to_string(),
             9999,
             true,
         );

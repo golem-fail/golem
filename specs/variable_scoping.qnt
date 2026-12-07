@@ -791,7 +791,7 @@ module variable_scoping {
 
     nondet alias = Set("user", "admin", "config").oneOf()
     nondet data  = Set(
-      Map("name" -> "Alice", "email" -> "alice@test.com"),
+      Map("name" -> "Alice", "email" -> "alice@example.com"),
       Map("name" -> "Bob", "role" -> "admin")
     ).oneOf()
     load_fixture(alias, data),
