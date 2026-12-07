@@ -192,12 +192,7 @@ fn intrinsic_duration_ms(step: &Step) -> u64 {
             // delay. For a 20-char email the 2x base = 10s alone
             // underflows (observed mid-paste timeouts leaving partial
             // text); per-char dominance kicks in around 17 chars.
-            let char_count = step
-                .input
-                .as_deref()
-                .or(step.on_text.as_deref())
-                .map(|s| s.len())
-                .unwrap_or(0);
+            let char_count = step.input.as_deref().map_or(0, str::len);
             (char_count as u64) * 500
         }
         "backspace" => {
@@ -1358,21 +1353,17 @@ mod tests {
     }
 
     // -----------------------------------------------------------------
-    // 19. Type falls back to on_text length when input is None
+    // 19. Type budgets for its input only
     // -----------------------------------------------------------------
     #[test]
-    fn type_uses_on_text_when_input_absent() {
-        // No input, but a long on_text: per-char cost still applies.
+    fn type_budgets_for_the_input_not_the_selector() {
+        // A long field label adds nothing: only the typed text costs time.
         let mut step = Step {
             action: "type".into(),
+            input: Some("hi".to_string()),
             ..Default::default()
         };
         step.on_text = Some("x".repeat(80));
-        // 80 * 500 = 40000 intrinsic + 2000 settle = 42000 > 2x base.
-        assert_eq!(effective_timeout(&step, 5_000), 42_000);
-
-        // input wins over on_text when both present.
-        step.input = Some("hi".to_string());
         // 2 * 500 = 1000 intrinsic + 2000 = 3000, under 2x base → 10000.
         assert_eq!(effective_timeout(&step, 5_000), 10_000);
     }

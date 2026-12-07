@@ -54,6 +54,16 @@ pub fn parse_step_inline(input: &str) -> Result<InlineStep> {
                 }
                 format!("{}; e.g. {}", error.message, render(&fixed))
             }
+            ValidationErrorKind::TypeTextNotInput => {
+                let fixed: Vec<_> = pairs
+                    .iter()
+                    .map(|(k, v)| match k.as_str() {
+                        "text" => ("input".to_string(), v.clone()),
+                        _ => (k.clone(), v.clone()),
+                    })
+                    .collect();
+                format!("{}; e.g. {}", error.message, render(&fixed))
+            }
             _ => error.message,
         });
     }
@@ -368,6 +378,19 @@ mod tests {
         assert_eq!(
             e,
             r#"the step has no action; add one, e.g. { action = "tap", on_text = "OK" }"#
+        );
+    }
+
+    #[test]
+    fn type_without_input_shows_where_the_text_goes() {
+        assert_eq!(
+            err(r#"{ action = "type", on_text = "Name" }"#),
+            r#"type requires 'input'; e.g. { action = "type", on_text = "Name", input = … }"#
+        );
+        assert_eq!(
+            err(r#"{ action = "type", on_text = "Name", text = "abc" }"#),
+            "type takes the text to type in 'input', not 'text'; select the field with an \
+             on_* key, such as on_text; e.g. { action = \"type\", on_text = \"Name\", input = \"abc\" }"
         );
     }
 
