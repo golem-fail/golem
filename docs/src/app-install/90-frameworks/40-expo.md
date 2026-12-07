@@ -6,7 +6,9 @@ Expo / React Native, one script for both platforms. `EXPO_BUILD_MODE` picks the 
 - `local` (default): `expo prebuild`, then a **Release** native build, then `simctl` or `adb` install. The build embeds the JS bundle, so the app runs without Metro. It needs no Expo account and no signing account on a simulator or emulator.
 - `eas`: an EAS cloud build, downloaded and installed. It uses the latest finished build unless `GOLEM_REBUILD=1`, and needs `EXPO_TOKEN`. **golem's own CI does not test this mode**, so try it on your project first.
 
-The script finds the package manager from the lockfile. `IOS_SCHEME` may stay empty: the script then reads the scheme from the project that `expo prebuild` generates.
+`golem install-script` picks the package manager from the nearest lockfile: in the app's folder, or a folder above it up to the repo root, where a workspace keeps it. It takes the bundle id from `app.json` and leaves `IOS_SCHEME` empty, so the script reads the scheme from the project that `expo prebuild` generates. The script reinstalls dependencies when any of those lockfiles changes.
+
+With no `SENTRY_AUTH_TOKEN`, the script sets `SENTRY_DISABLE_AUTO_UPLOAD=true`, so a Release build of an app that uses `@sentry/react-native` doesn't fail trying to upload source maps. Set `SENTRY_DISABLE_AUTO_UPLOAD=false` to upload with a token from `sentry.properties`.
 
 The template is for Expo only: it needs `expo prebuild`. A **bare React Native** project (no `expo` dependency) commits its own `ios/` and `android/`; use **native-ios** and **native-android** for it.
 

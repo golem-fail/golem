@@ -1,7 +1,7 @@
 ## 1. `golem.toml` and the app
 <!-- summary: golem init, then the app's [[apps]] entry -->
 
-`golem init` writes `golem.toml`, `flows/` and `.golem/`. Add each app to `[[apps]]`. Flows and steps refer to it by its `name`:
+`golem init` writes `golem.toml`, `flows/`, `__fixtures__/`, `__mixins__/` and `.golem/`, and adds `.golem/` to `.gitignore`. Add each app to `[[apps]]`. Flows and steps refer to it by its `name`:
 
 ```toml
 [[apps]]

@@ -21,6 +21,9 @@
 #     EAS_PROFILE     = EAS build profile for cloud builds (default "preview")
 #     EXPO_TOKEN      = required when EXPO_BUILD_MODE=eas (non-interactive auth)
 #     DERIVED_DATA    = iOS xcodebuild derived-data dir (default ./build/DerivedData)
+#     SENTRY_DISABLE_AUTO_UPLOAD = "true" by default when SENTRY_AUTH_TOKEN is
+#                       unset, so a Release build doesn't fail uploading
+#                       source maps with no token
 #   golem builtins (golem injects these; the GOLEM_ prefix is reserved for them):
 #     GOLEM_REBUILD   = "1" under `golem run --rebuild`; the EAS branch forces a
 #                       fresh build then instead of reusing the latest one.
@@ -44,6 +47,13 @@ BUILD_MODE="${EXPO_BUILD_MODE:-local}"
 EAS_PROFILE="${EAS_PROFILE:-preview}"
 GOLEM_REBUILD="${GOLEM_REBUILD:-0}"
 DERIVED_DATA="${DERIVED_DATA:-./build/DerivedData}"
+
+# ── Sentry ──────────────────────────────────────────────────────────
+# A token in sentry.properties isn't seen here: with one, set
+# SENTRY_DISABLE_AUTO_UPLOAD=false to keep uploading.
+if [[ -z "${SENTRY_AUTH_TOKEN:-}" ]]; then
+  export SENTRY_DISABLE_AUTO_UPLOAD="${SENTRY_DISABLE_AUTO_UPLOAD:-true}"
+fi
 
 cd "$EXPO_DIR"
 
@@ -156,6 +166,26 @@ GOLEM_STAMP_DIR="node_modules/.golem"
 # lockfile flavour is listed rather than just this project's, so the stamp
 # stays correct if the package manager is switched.
 GOLEM_DEP_INPUTS=(package.json package-lock.json yarn.lock pnpm-lock.yaml bun.lockb bun.lock)
+
+# A workspace keeps its lockfile at the repo root, above the project: add the
+# lockfiles of each folder up to the nearest one holding `.git`. Outside a
+# repo, only the parent's: a lockfile further up (in a home folder, say)
+# belongs to something else.
+golem_add_workspace_lockfiles() {
+  local dir root f
+  dir=$(pwd -P)
+  root="$dir"
+  until [[ -e "$root/.git" || -z "$root" ]]; do root="${root%/*}"; done
+  [[ -n "$root" ]] || root="${dir%/*}"
+  while [[ "$dir" != "$root" && -n "$dir" ]]; do
+    dir="${dir%/*}"
+    for f in package-lock.json yarn.lock pnpm-lock.yaml bun.lockb bun.lock; do
+      if [[ -f "$dir/$f" ]]; then GOLEM_DEP_INPUTS+=("$dir/$f"); fi
+    done
+  done
+  return 0
+}
+golem_add_workspace_lockfiles
 
 # Hash of the named files, in order. A file's NAME is hashed alongside its
 # contents so that swapping one lockfile flavour for an identical-looking

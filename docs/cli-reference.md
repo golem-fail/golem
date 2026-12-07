@@ -329,7 +329,7 @@ iOS Simulators:
 
 ## `golem init`
 
-Scaffold a new project: creates `golem.toml`, `flows/`, `__fixtures__/`, `__mixins__/`, and `.golem/`.
+Scaffold a new project: creates `golem.toml`, `flows/`, `__fixtures__/`, `__mixins__/`, and `.golem/`, and adds `.golem/` (run results, the install cache) to `.gitignore`.
 
 ## `golem create <name>`
 

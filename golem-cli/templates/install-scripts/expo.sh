@@ -21,6 +21,9 @@
 #     EAS_PROFILE     = EAS build profile for cloud builds (default "preview")
 #     EXPO_TOKEN      = required when EXPO_BUILD_MODE=eas (non-interactive auth)
 #     DERIVED_DATA    = iOS xcodebuild derived-data dir (default ./build/DerivedData)
+#     SENTRY_DISABLE_AUTO_UPLOAD = "true" by default when SENTRY_AUTH_TOKEN is
+#                       unset, so a Release build doesn't fail uploading
+#                       source maps with no token
 #   golem builtins (golem injects these; the GOLEM_ prefix is reserved for them):
 #     GOLEM_REBUILD   = "1" under `golem run --rebuild`; the EAS branch forces a
 #                       fresh build then instead of reusing the latest one.
@@ -44,6 +47,13 @@ BUILD_MODE="${EXPO_BUILD_MODE:-local}"
 EAS_PROFILE="${EAS_PROFILE:-preview}"
 GOLEM_REBUILD="${GOLEM_REBUILD:-0}"
 DERIVED_DATA="${DERIVED_DATA:-./build/DerivedData}"
+
+# ── Sentry ──────────────────────────────────────────────────────────
+# A token in sentry.properties isn't seen here: with one, set
+# SENTRY_DISABLE_AUTO_UPLOAD=false to keep uploading.
+if [[ -z "${SENTRY_AUTH_TOKEN:-}" ]]; then
+  export SENTRY_DISABLE_AUTO_UPLOAD="${SENTRY_DISABLE_AUTO_UPLOAD:-true}"
+fi
 
 cd "$EXPO_DIR"
 
