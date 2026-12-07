@@ -1167,10 +1167,7 @@ impl SuiteRunner {
             taken.into_suite_report()
         };
         for report in &mut flow_reports {
-            if let Some(acc_flow) = acc_report.flows.iter().find(|f| {
-                f.device_name.as_deref() == report.device_name.as_deref()
-                    && f.flow_name == report.flow_name
-            }) {
+            if let Some(acc_flow) = accumulated_run(&acc_report.flows, report) {
                 // Accumulator built its own FlowReport from live events —
                 // prefer its wall-clock timestamps and os_major since
                 // run_flow_on_device doesn't capture them directly on the
@@ -2646,6 +2643,20 @@ struct InstallRunCtx<'a> {
 /// outcome. Returns `Err` when the script fails, a prior build for the
 /// same `(platform, bundle)` already failed, or when a prior per-device
 /// install is cached as failed.
+/// The accumulator's report for the same run as `report`: same flow, device
+/// and `--repeat` index. Without the index, every repeat on one device took
+/// the first run's steps.
+fn accumulated_run<'a>(
+    accumulated: &'a [golem_report::FlowReport],
+    report: &golem_report::FlowReport,
+) -> Option<&'a golem_report::FlowReport> {
+    accumulated.iter().find(|f| {
+        f.device_name.as_deref() == report.device_name.as_deref()
+            && f.flow_name == report.flow_name
+            && f.repeat.map(|r| r.index) == report.repeat.map(|r| r.index)
+    })
+}
+
 async fn run_install_with_build_coord(
     install_target: &InstallTarget<'_>,
     ctx: &InstallRunCtx<'_>,
@@ -4274,7 +4285,7 @@ async fn run_flow_on_device(
                 covered_axes: device_covered_axes(&device),
                 recordings: Vec::new(),
                 branches: Vec::new(),
-                repeat: None,
+                repeat: repeat_ctx,
                 started_at: None,
                 finished_at: None,
                 first_failure_code: Some(flow_code),
@@ -5290,6 +5301,37 @@ mod tests {
                 );
             assert!(format!("{err:#}").contains("not ready"), "got: {err:#}");
         }
+    }
+
+    fn repeat_run(index: u32, duration_ms: u64) -> FlowReport {
+        let mut r = passing_flow("f");
+        r.device_name = Some("iPhone 17".into());
+        r.repeat = Some(golem_events::RepeatContext { index, total: 2 });
+        r.duration_ms = duration_ms;
+        r
+    }
+
+    #[test]
+    fn each_repeat_takes_its_own_runs_steps() {
+        let accumulated = vec![repeat_run(0, 9168), repeat_run(1, 8412)];
+        for (index, duration) in [(0, 9168), (1, 8412)] {
+            let found = accumulated_run(&accumulated, &repeat_run(index, 0))
+                .expect("the accumulator SHALL have this run");
+            assert_eq!(
+                found.duration_ms, duration,
+                "repeat {index} SHALL take its own run's data, not the first run's"
+            );
+        }
+    }
+
+    #[test]
+    fn a_single_run_matches_without_a_repeat_index() {
+        let mut single = passing_flow("f");
+        single.device_name = Some("iPhone 17".into());
+        assert!(accumulated_run(std::slice::from_ref(&single), &single).is_some());
+        let mut other_device = single.clone();
+        other_device.device_name = Some("Pixel 7a".into());
+        assert!(accumulated_run(&[other_device], &single).is_none());
     }
 
     /// Helper to create a passing FlowReport with the given name.

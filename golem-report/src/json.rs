@@ -56,6 +56,9 @@ struct JsonFlow {
     device: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     os_major: Option<u32>,
+    /// With `--repeat`, which run this is, from 1: its files are in `run_{run}/`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    run: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     screenshot: Option<String>,
     steps: Vec<JsonStep>,
@@ -294,6 +297,7 @@ fn flow_to_json(report: &FlowReport) -> JsonFlow {
         seed: report.seed,
         device: report.device_name.clone(),
         os_major: report.os_major,
+        run: report.repeat.map(|r| r.index + 1),
         screenshot: report.screenshot_path.clone(),
         steps: report.step_results.iter().map(step_to_json).collect(),
         warnings: report.warnings.clone(),
@@ -635,6 +639,18 @@ mod tests {
     // 2. JSON contains all flow fields --------------------------------
 
     #[test]
+    fn a_repeated_run_says_which_run_it_is() {
+        let mut report = sample_flow();
+        report.repeat = Some(golem_events::RepeatContext { index: 1, total: 3 });
+        let v: Value = serde_json::from_str(&format_flow_json(&report).expect("serializes"))
+            .expect("valid JSON");
+        assert_eq!(
+            v["run"], 2,
+            "run SHALL count from 1, like the run_{{i}} folders"
+        );
+    }
+
+    #[test]
     fn flow_json_contains_all_fields() {
         let report = sample_flow();
         let json_str = format_flow_json(&report).expect("serialization should succeed");
@@ -856,6 +872,10 @@ mod tests {
         assert!(v.get("seed").is_none(), "seed SHALL be absent");
         assert!(v.get("screenshot").is_none(), "screenshot SHALL be absent");
         assert!(v.get("device").is_none(), "device SHALL be absent");
+        assert!(
+            v.get("run").is_none(),
+            "run SHALL be absent without --repeat"
+        );
         assert!(
             v.get("covered_axes").is_none(),
             "covered_axes SHALL be absent when empty"
