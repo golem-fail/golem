@@ -1,6 +1,6 @@
 # golem — agent workflow
 
-`CLAUDE.md` symlinks here. CLI: `README.md` · versions: `docs/versioning.md` · tracking: [GitHub Issues](https://github.com/golem-fail/golem/issues) (preferred) + `docs/roadmap.md` (being migrated — see [Tracking](#tracking-issues-vs-roadmap)).
+CLI: `README.md` · versions: `docs/versioning.md` · tracking: [GitHub Issues](https://github.com/golem-fail/golem/issues) (preferred) + `docs/roadmap.md` (being migrated — see [Tracking](#tracking-issues-vs-roadmap)).
 
 ## Tracking (issues vs roadmap)
 Prefer **GitHub Issues** for any work with a clear problem, reproduction, and acceptance criteria — set the issue **Type** (Bug/Feature/Task), scoped **labels** (`platform:`/`host:`/`lang:`/`framework:`/`area:`/`action:`), **Effort**, and **blocked by** where relevant. `docs/roadmap.md` is a **temporary** home for still-vague items (no crisp repro/acceptance); we're gradually migrating them to issues and roadmap.md will eventually be deleted. Rule of thumb: if you can write Problem + Reproduction + Acceptance, file an issue, not a roadmap entry.
@@ -9,7 +9,8 @@ Prefer **GitHub Issues** for any work with a clear problem, reproduction, and ac
 - Unit: `cargo t` (nextest; NOT `cargo test --release`). Output shows only fail/retry/slow by default (no tailing needed); `--status-level pass` for full output.
 - iOS companion Swift logic changed (`companions/ios`): `./scripts/test-ios-companion.sh` (Swift Testing on a sim; `cargo t` does NOT cover Swift — not part of nextest).
 - Lint: `cargo clippy --workspace --all-targets` (workspace denies `unwrap_used`, and `print!`/`println!`/`stdout()` outside the command renderers — stdout carries command output and `golem mcp`'s JSON-RPC; see `clippy.toml`). A child process golem spawns gets a piped or null stdout, never an inherited one.
-- Format: `cargo fmt --all -- --check` (uses the pinned toolchain; matches CI). Opt-in pre-push hook: `git config core.hooksPath .githooks`.
+- Format: `cargo fmt --all -- --check` (uses the pinned toolchain; matches CI). Opt-in pre-push hook: `git config core.hooksPath .githooks` (also runs the private-data check below).
+- Private data: `scripts/check-public-data.sh range origin/main HEAD`. Every domain in added lines and commit messages must be on `.github/allowed-domains.txt`, and author, committer and sign-off addresses must be GitHub no-reply ones. CI runs it on each PR, but a pushed branch is already public, so run it (or the hook) before pushing.
 - Docs: `docs/{actions-reference,selectors,test-structure,fake-data,error-codes,app-install}.md` are generated. Edit the parts in `docs/src/`, then `GOLEM_UPDATE_DOCS=1 cargo nextest run -p golem-docs` (see `docs/contributing.md`). `docs/mcp-context.md` too: after an MCP tool, description or instructions change, `GOLEM_UPDATE_DOCS=1 cargo nextest run -p golem-cli mcp_context`.
 - E2E per matrix, live on sim/emu.
 - New features SHALL add/amend Rust tests. Goal = full unit + e2e coverage.
@@ -17,6 +18,9 @@ Prefer **GitHub Issues** for any work with a clear problem, reproduction, and ac
 - Sign off every commit: `git commit -s` (the DCO check fails unsigned commits — see `docs/contributing.md`). Author identity is the repo-local GitHub no-reply (auto); do NOT override it or reintroduce a personal/work email.
 - PR body needs a release-notes block — a `## Release notes` header, then one or more `- category: line` bullets (`- fixed:`/`- added:`/`- internal:`/…) between the `<!-- release-notes -->` and `<!-- /release-notes -->` markers — the leading `- ` is required, and note the slash in the closing marker (the header is required and CI checks for it — any heading text passes; the generator reads the markers, the header orients a human reviewer) — or the `no-release-note` label, else the required gate blocks merge.
 - Stacked PRs (a PR that builds on another open PR): use GitHub stacked PRs through the `gh stack` extension (`gh extension install github/gh-stack`). Do not chain base branches by hand. Start a new stack with `gh stack init`, add layers with `gh stack add`, and push and open the PRs with `gh stack submit`. To make PRs that are already open into a stack, run `gh stack link --base main <pr>…`, bottom to top. Merge from the bottom up. Merging the top PR merges the whole stack.
+
+## Keep private work out of the public repo
+golem is tested against private apps; their details never go into this repo or its issues, PRs and commits. That covers app and company names, bundle ids, domains (staging ones too), repo paths, email addresses and on-screen text. Write findings with reserved names instead: `com.example.app`, `staging.example.com`, `user@example.com`, `apps/mobile`, "ClientApp". A real domain is not a placeholder either: an address or bundle id at a registrable domain belongs to someone. `scripts/check-public-data.sh` catches domains and addresses, not names, so the names are on you.
 
 ## Where information belongs (How / What / Why / Why not)
 Put each fact where it lives; don't write it in the wrong place.

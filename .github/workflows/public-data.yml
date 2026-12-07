@@ -1,0 +1,38 @@
+name: Public data
+
+# Keeps private domains and addresses out of the public repo: every domain in
+# a PR's added lines, commit messages, title and body must be on
+# .github/allowed-domains.txt, and authors, committers and sign-offs must use
+# GitHub no-reply addresses. The logic lives in scripts/check-public-data.sh,
+# tested by `cargo t`. CI is the backstop: a pushed branch is already public in
+# refs/pull, so the pre-push hook (.githooks/pre-push) is what keeps it local.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  public-data:
+    runs-on: ubuntu-slim # 1 vCPU / 5 GB, cheapest tier; ample for a diff scan
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Check added lines and commits
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git fetch --no-tags --quiet origin "$BASE" || true
+          scripts/check-public-data.sh range "$BASE" "$HEAD"
+
+      - name: Check the PR title and body
+        env:
+          TITLE: ${{ github.event.pull_request.title }}
+          BODY: ${{ github.event.pull_request.body }}
+        run: printf '%s\n%s\n' "$TITLE" "$BODY" | scripts/check-public-data.sh text "PR"

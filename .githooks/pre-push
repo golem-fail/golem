@@ -1,16 +1,40 @@
 #!/bin/sh
-# Fail fast on formatting drift before it reaches CI.
+# Two fast checks before anything reaches GitHub:
 #
-# Scope is deliberately fmt-only: it is instant and deterministic, and it is
-# the one check that silently diverges between a local edit and CI. Heavier
-# gates (clippy, tests, e2e) stay in CI and the documented commit gate — a
-# push hook that compiled the workspace would make every push slow.
+# - Private data (scripts/check-public-data.sh): domains and addresses in the
+#   commits being pushed. This one has to run here: once pushed, a branch is
+#   public in refs/pull, and only a history rewrite and GitHub Support remove
+#   it. Also reads your private denylist, ~/.config/golem/denylist.
+# - Formatting drift, the one check that silently diverges between a local
+#   edit and CI. Heavier gates (clippy, tests, e2e) stay in CI and the
+#   documented commit gate: a push hook that compiled the workspace would make
+#   every push slow.
 #
 # Opt in (hooks are never auto-installed):
 #   git config core.hooksPath .githooks
 #
 # `cargo fmt` resolves the toolchain pinned in rust-toolchain.toml, so this
 # matches CI's rustfmt byte-for-byte. Skips cleanly when cargo is absent.
+
+# stdin: one "<local ref> <local sha> <remote ref> <remote sha>" per ref pushed.
+zero=0000000000000000000000000000000000000000
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [ "$local_sha" = "$zero" ] && continue # a deletion
+    if [ "$remote_sha" != "$zero" ] && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+        base=$remote_sha
+    else
+        # A new branch, or a remote commit this clone lacks (after a force
+        # push): what it adds over the remote's main.
+        base=$(git merge-base "$local_sha" origin/main 2>/dev/null) || base=""
+    fi
+    [ -n "$base" ] || continue
+    if ! scripts/check-public-data.sh range "$base" "$local_sha"; then
+        echo >&2
+        echo "pre-push: $local_ref holds private data — fix it before it is public." >&2
+        echo "          (bypass once with: git push --no-verify)" >&2
+        exit 1
+    fi
+done
 
 if ! command -v cargo >/dev/null 2>&1; then
     echo "pre-push: cargo not found — skipping fmt check" >&2
