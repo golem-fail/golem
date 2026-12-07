@@ -123,6 +123,20 @@ fn fmt_dur(ms: u64, use_color: bool) -> String {
     }
 }
 
+/// How many of a block's accessibility findings the console lists without
+/// `--verbose`.
+const A11Y_FINDINGS_SHOWN: usize = 5;
+
+/// The line after a cut-short findings list: how many more, and where they are.
+fn a11y_more_line(total: usize, shown: usize) -> Option<String> {
+    (total > shown).then(|| {
+        format!(
+            "… {} more: --verbose lists them, and results.toon / results.json have them all",
+            total - shown
+        )
+    })
+}
+
 /// A trailing ` · a11y: N error(s), M warning(s)` rollup, appended to the flow
 /// and suite summary lines. Empty when the flow/suite had no a11y findings.
 fn a11y_rollup(errors: usize, warnings: usize, use_color: bool) -> String {
@@ -519,10 +533,17 @@ pub async fn stream_human(
                     } else {
                         eprintln!("{ts}  {dp}   \u{2570}\u{2500} a11y: {summary}");
                     }
-                    if verbose {
+                    {
                         // 1-based marker matching the rectangle drawn on the PNG
                         // (issue order is canonical across all surfaces).
-                        for (i, issue) in audit.issues.iter().enumerate() {
+                        // Without --verbose, the first few, so a count is never
+                        // all a reader gets.
+                        let shown = if verbose {
+                            audit.issues.len()
+                        } else {
+                            A11Y_FINDINGS_SHOWN
+                        };
+                        for (i, issue) in audit.issues.iter().enumerate().take(shown) {
                             let n = i + 1;
                             let (tag, color) = match issue.severity {
                                 golem_events::Severity::Error => ("ERR", BOLD_RED),
@@ -556,6 +577,13 @@ pub async fn stream_human(
                                     "{ts}  {dp}      {n:>2} [{tag}] {} {}{conf}",
                                     issue.check_id, issue.message
                                 );
+                            }
+                        }
+                        if let Some(more) = a11y_more_line(audit.issues.len(), shown) {
+                            if use_color {
+                                eprintln!("{ts}  {dp}      {DIM}{more}{RESET}");
+                            } else {
+                                eprintln!("{ts}  {dp}      {more}");
                             }
                         }
                     }
@@ -750,6 +778,7 @@ pub async fn stream_human(
                 duration_ms,
                 seed,
                 code,
+                reason,
                 ..
             } => {
                 eprintln!();
@@ -790,6 +819,9 @@ pub async fn stream_human(
                     );
                 } else {
                     eprintln!("{ts}  {dp}{kw} {dur}  {name}  {code_str}seed:{seed}{a11y}");
+                }
+                if let Some(reason) = reason.as_deref().filter(|_| !*success) {
+                    eprintln!("{ts}  {dp}   \u{2570}\u{2500} {reason}");
                 }
             }
             EventKind::SuiteFinished {
@@ -1204,6 +1236,16 @@ fn format_host_diagnostic(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_findings_list_says_how_many_more_and_where() {
+        assert_eq!(a11y_more_line(5, 5), None);
+        assert_eq!(a11y_more_line(3, 5), None);
+        assert_eq!(
+            a11y_more_line(31, 5).as_deref(),
+            Some("… 26 more: --verbose lists them, and results.toon / results.json have them all")
+        );
+    }
 
     #[test]
     fn a_step_that_recovered_its_companion_says_so() {

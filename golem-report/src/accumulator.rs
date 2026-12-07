@@ -922,6 +922,7 @@ mod tests {
                 os_major: 0,
                 code: None,
                 repeat: None,
+                reason: None,
             },
         ));
 
@@ -1012,6 +1013,7 @@ mod tests {
                 os_major: 0,
                 code: None,
                 repeat: None,
+                reason: None,
             },
         ));
         acc.process(&make_event(
@@ -1140,6 +1142,7 @@ mod tests {
                 os_major: 0,
                 code: None,
                 repeat: None,
+                reason: None,
             },
         ));
         acc.process(&make_event(
@@ -1153,6 +1156,7 @@ mod tests {
                 os_major: 0,
                 code: None,
                 repeat: None,
+                reason: None,
             },
         ));
 

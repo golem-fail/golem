@@ -261,9 +261,38 @@ fn is_fully_occluded(node: &Element) -> bool {
 /// surface, not a perceived control, and judging it as one (missing_label,
 /// touch target, overlap) is a false positive.
 fn is_actionable(node: &Element, viewport: &Viewport, config: &A11yConfig) -> bool {
-    node.clickable
-        && !has_clickable_descendant(node)
+    is_target(node)
+        && !has_target_descendant(node)
         && !is_oversized_container(node, viewport, config)
+}
+
+/// iOS element types that take no tap of their own. The iOS companion reports
+/// every enabled element as `clickable`, so without this a button's own title
+/// text, or a progress bar, was audited as a tiny tap target in place of the
+/// control. These are the companion's names for XCUIElement types; DOM nodes
+/// (tag names) and Android classes never use them.
+const IOS_NON_TARGET_TYPES: [&str; 16] = [
+    "text",
+    "other",
+    "image",
+    "icon",
+    "progress_indicator",
+    "activity_indicator",
+    "scroll_view",
+    "table",
+    "collection_view",
+    "navigation_bar",
+    "tab_bar",
+    "toolbar",
+    "status_bar",
+    "window",
+    "group",
+    "web_view",
+];
+
+/// Whether the element is a control a user taps.
+fn is_target(node: &Element) -> bool {
+    node.clickable && !IOS_NON_TARGET_TYPES.contains(&node.element_type.as_str())
 }
 
 /// Whether the element's visible area is at least `max_control_area_fraction`
@@ -278,10 +307,10 @@ fn is_oversized_container(node: &Element, viewport: &Viewport, config: &A11yConf
     area >= config.max_control_area_fraction * vp_area
 }
 
-fn has_clickable_descendant(node: &Element) -> bool {
+fn has_target_descendant(node: &Element) -> bool {
     node.children
         .iter()
-        .any(|c| c.clickable || has_clickable_descendant(c))
+        .any(|c| is_target(c) || has_target_descendant(c))
 }
 
 /// Whether the element exposes an accessible name anywhere in its subtree —
@@ -1202,6 +1231,49 @@ mod tests {
         assert!(!A11yLevel::Critical.forces_screenshot());
         assert!(!A11yLevel::Relaxed.forces_screenshot());
         assert!(A11yLevel::Strict.forces_screenshot());
+    }
+
+    // ── iOS elements that take no tap ───────────────────────────────
+    // The iOS companion marks every enabled element clickable. A React
+    // Native tab bar's button and its title text were both "clickable", so
+    // the title (the innermost) was audited as a 20dp tap target in place
+    // of the 48dp button (#509).
+    #[test]
+    fn a_tab_buttons_title_is_not_audited_as_the_tap_target() {
+        let mut tab = with_text(el("button", 0, 791, 134, 48), "ホーム, tab, 1 of 3");
+        tab.children = vec![with_text(el("text", 47, 822, 40, 14), "ホーム")];
+        let issues = audit_hierarchy(&root_with(vec![tab]), &vp(), &relaxed());
+        assert!(
+            !ids(&issues).contains(&"touch_target_too_small"),
+            "the 48dp button SHALL be the target, not its 14dp title: {issues:?}"
+        );
+    }
+
+    #[test]
+    fn a_progress_bar_or_static_text_is_not_a_tap_target() {
+        let root = root_with(vec![
+            el("progress_indicator", 0, 120, 402, 4),
+            with_text(el("text", 16, 200, 80, 20), "Ready"),
+            el("other", 16, 300, 2, 2),
+        ]);
+        assert!(
+            audit_hierarchy(&root, &vp(), &relaxed()).is_empty(),
+            "no iOS node that takes no tap SHALL be audited as a target"
+        );
+    }
+
+    #[test]
+    fn a_small_ios_button_and_a_small_web_span_are_still_found() {
+        let root = root_with(vec![
+            with_text(el("button", 16, 200, 20, 20), "x"),
+            with_text(el("span", 16, 300, 20, 20), "close"),
+        ]);
+        let issues = audit_hierarchy(&root, &vp(), &relaxed());
+        let small = issues
+            .iter()
+            .filter(|i| i.check_id == "touch_target_too_small")
+            .count();
+        assert_eq!(small, 2, "real targets SHALL still be measured: {issues:?}");
     }
 
     // ── alerts iOS draws ────────────────────────────────────────────

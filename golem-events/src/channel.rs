@@ -162,6 +162,7 @@ mod tests {
                 os_major: 0,
                 code: None,
                 repeat: None,
+                reason: None,
             },
         );
 

@@ -1625,7 +1625,18 @@ async fn take_branch(
     default_timeout_ms: u64,
     ctx: &ExecutionContext<'_>,
 ) -> Result<usize> {
-    let d = evaluate_branch(block, driver, vars, default_timeout_ms).await?;
+    // F406 (no arm matched) already names the block and what it saw.
+    let d = evaluate_branch(block, driver, vars, default_timeout_ms)
+        .await
+        .map_err(|e| {
+            if golem_events::extract_code(&e)
+                == Some(golem_events::FailureCode::FlowNoBranchMatched)
+            {
+                e
+            } else {
+                e.context(format!("block {block_name:?}, checking its branch"))
+            }
+        })?;
     let idx = find_block_index(blocks, &d.goto)?;
     ctx.emit(golem_events::EventKind::BranchTaken {
         block_name,
@@ -2937,6 +2948,43 @@ mod tests {
         let calls = driver.get_calls();
         let screenshot_calls: Vec<_> = calls.iter().filter(|c| c.0 == "screenshot").collect();
         assert_eq!(screenshot_calls.len(), 2, "login block SHALL be skipped");
+    }
+
+    #[tokio::test]
+    async fn a_branch_check_that_fails_names_its_block_and_keeps_the_code() {
+        let driver = MockPlatformDriver::new(hierarchy_with_text(&["Welcome"]));
+        driver.set_error_coded(
+            "get_hierarchy",
+            FailureCode::DeviceCompanionWedged,
+            "hierarchy timed out",
+        );
+        let flow = make_flow(vec![
+            make_block_with_branch(
+                Some("check"),
+                vec![make_success_step()],
+                vec![cond_if_visible("Welcome", "dashboard")],
+            ),
+            make_block(Some("dashboard"), vec![make_success_step()]),
+        ]);
+        let err = execute_flow(
+            &flow,
+            &driver,
+            &mut VariableStore::new(),
+            None,
+            DEFAULT_TIMEOUT,
+            &mut test_ctx(Path::new(".")),
+            None,
+        )
+        .await
+        .expect_err("a branch check that can't read the screen SHALL fail the flow");
+        assert!(
+            format!("{err:#}").starts_with("block \"check\", checking its branch: "),
+            "the error SHALL name the block and that it was its branch: {err:#}"
+        );
+        assert_eq!(
+            golem_events::extract_code(&err),
+            Some(FailureCode::DeviceCompanionWedged)
+        );
     }
 
     // ---------------------------------------------------------------
