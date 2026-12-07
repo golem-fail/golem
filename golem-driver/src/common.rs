@@ -6,7 +6,10 @@ mod webview;
 #[cfg(test)]
 use golem_element::Element;
 
-pub use alerts::{alert_texts, cover_with_alerts, detect_anr, find_alert, find_alert_buttons};
+pub use alerts::{
+    alert_texts, cover_with_alerts, detect_anr, find_alert, find_alert_buttons, find_app_alert,
+    find_system_alert, SYSTEM_ALERTS,
+};
 pub use hierarchy::{parse_hierarchy, CornerPosition, CutoutRect, HierarchyMeta, RoundedCorner};
 pub use http::{is_companion_watchdog, CompanionClient, CompanionHealth, COMPANION_WATCHDOG};
 

@@ -635,10 +635,13 @@ async fn answer_alert(
         // companion DEATH won't answer a re-poll: propagate
         // it so the step surfaces the death code (not a swallowed EF408) and the
         // step loop's commit-aware recovery can fire.
-        let alert = match crate::resolution::get_hierarchy_bounded(driver).await {
+        let (alert, system_alert) = match crate::resolution::get_hierarchy_bounded(driver).await {
             Err(e) if crate::recovery::is_companion_death_err(&e) => return Err(e),
-            Err(_) => None,
-            Ok((root, _meta)) => golem_driver::common::find_alert(&root),
+            Err(_) => (None, None),
+            Ok((root, _meta)) => (
+                golem_driver::common::find_app_alert(&root),
+                golem_driver::common::find_system_alert(&root),
+            ),
         };
         // SpringBoard answers its alert by label: the tree's last button is
         // not always the affirmative (the photo prompt's is the middle one).
@@ -652,8 +655,17 @@ async fn answer_alert(
                 continue;
             }
             SystemAlertStep::CheckTree => {}
+            SystemAlertStep::Unanswered(e) => {
+                if let Some(system_alert) = &system_alert {
+                    return Err(system_alert_unanswered(answer, system_alert, &e));
+                }
+            }
         }
-        if let Some(alert) = alert {
+        // The tree's system alert is never tapped: a tap through the app
+        // fires XCTest's interruption monitor, which accepts it whatever the
+        // step asked. When the endpoint saw none, it has just closed: look
+        // again.
+        if let Some(alert) = alert.filter(|_| system_alert.is_none()) {
             return tap_alert_button(&alert, answer, &buttons_param, driver, ctx).await;
         }
         // Re-poke every iteration: a system permission prompt (iOS) appears
@@ -681,8 +693,11 @@ enum SystemAlertStep {
     Done,
     /// A system alert is up but not ready: ask again.
     Poll,
-    /// SpringBoard has no alert up, or did not answer: tap the tree's alert.
+    /// SpringBoard has no alert up: tap the app's alert in the tree, if any.
     CheckTree,
+    /// The endpoint failed. An alert the app draws can still be tapped from
+    /// the tree; a system alert cannot.
+    Unanswered(String),
 }
 
 /// Answer an OS-owned alert (iOS SpringBoard) by its button's label.
@@ -695,11 +710,9 @@ enum SystemAlertStep {
 /// listing its buttons. A companion death propagates
 /// so recovery can engage.
 ///
-/// Two cases still reach the tree: an alert hosted outside SpringBoard
-/// (`com.apple.springboard.SystemApp`, whose query blocks the companion's
-/// main thread while an in-app alert is up), and any other endpoint error.
-/// An error is not polled: an endpoint that keeps failing would then hold an
-/// in-app alert to the step timeout.
+/// An endpoint error is not polled: an endpoint that keeps failing would then
+/// hold an in-app alert to the step timeout. The caller taps an in-app alert
+/// from the tree, and fails on a system alert.
 async fn answer_system_alert(
     driver: &dyn PlatformDriver,
     answer: Answer,
@@ -729,8 +742,31 @@ async fn answer_system_alert(
             Err(alert_buttons::no_match_error(answer, &buttons))
         }
         Err(e) if crate::recovery::is_companion_death_err(&e) => Err(e),
-        Err(_) => Ok(SystemAlertStep::CheckTree),
+        Err(e) => Ok(SystemAlertStep::Unanswered(format!("{e:#}"))),
     }
+}
+
+/// A system alert golem could not ask iOS to answer: tapping it through the
+/// app would accept it, so the step fails, listing its buttons.
+fn system_alert_unanswered(
+    answer: Answer,
+    alert: &golem_element::Element,
+    error: &str,
+) -> anyhow::Error {
+    let buttons: Vec<String> = golem_driver::common::find_alert_buttons(alert)
+        .iter()
+        .map(|b| format!("{:?}", alert_buttons::label_of(b)))
+        .collect();
+    golem_events::coded(
+        golem_events::FailureCode::FlowAlertInteraction,
+        anyhow::anyhow!(
+            "{} failed: iOS did not answer for its system alert {:?} ({error}), and a tap \
+             through the app would accept it. Its buttons: {}",
+            answer.action(),
+            golem_driver::common::alert_texts(alert),
+            buttons.join(", "),
+        ),
+    )
 }
 
 /// The step's `buttons`: labels tried before the built-in ones, in order.
@@ -1525,6 +1561,80 @@ mod tests {
         .expect("SHALL not poll to the step timeout")
         .expect("the in-app alert SHALL be accepted");
         assert!(driver.get_calls().iter().any(|c| c.0 == "tap"));
+    }
+
+    fn root_with_system_alert() -> golem_element::Element {
+        let mut root = make_element("View", Bounds::new(0, 0, 375, 812));
+        root.children.push(make_element_with_text(
+            "Button",
+            "Submit",
+            Bounds::new(10, 100, 100, 44),
+        ));
+        let mut alert = make_element("Alert", Bounds::new(50, 200, 275, 150));
+        alert.children.push(make_element_with_text(
+            "StaticText",
+            "Open in “App”?",
+            Bounds::new(60, 210, 255, 20),
+        ));
+        alert.children.push(make_element_with_text(
+            "Button",
+            "Cancel",
+            Bounds::new(60, 310, 80, 30),
+        ));
+        alert.children.push(make_element_with_text(
+            "Button",
+            "Open",
+            Bounds::new(200, 310, 80, 30),
+        ));
+        golem_driver::common::cover_with_alerts(&mut root, vec![alert]);
+        root
+    }
+
+    // #465: a tap through the app on a system alert fires XCTest's
+    // interruption monitor, which accepts it. With the endpoint failing, the
+    // step SHALL fail listing the buttons, and tap nothing.
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn dismiss_alert_never_taps_a_system_alert_when_springboard_errors() {
+        let driver = MockPlatformDriver::new(root_with_system_alert());
+        driver.set_error("dismiss_system_alert", "504 dismiss-system-alert timed out");
+        let step = make_step("dismiss_alert");
+        let ctx = test_ctx(Path::new("."));
+        let err = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            handle_dismiss_alert(&step, &driver, &ctx),
+        )
+        .await
+        .expect("SHALL fail at once, not poll to the step timeout")
+        .expect_err("an unanswerable system alert SHALL fail the step");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("\"Cancel\", \"Open\""),
+            "SHALL list its buttons: {msg}"
+        );
+        assert_eq!(
+            golem_events::extract_code(&err),
+            Some(golem_events::FailureCode::FlowAlertInteraction)
+        );
+        assert!(
+            !driver.get_calls().iter().any(|c| c.0 == "tap"),
+            "SHALL tap nothing through the app"
+        );
+    }
+
+    // SpringBoard reporting no alert while the tree still holds one means it
+    // has just closed: look again, never tap it.
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn a_system_alert_springboard_no_longer_reports_is_not_tapped() {
+        let driver = MockPlatformDriver::new(make_element("View", Bounds::new(0, 0, 375, 812)));
+        driver.push_hierarchy(root_with_system_alert());
+        let step = make_step("accept_alert");
+        let ctx = test_ctx(Path::new("."));
+        let _ = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            handle_accept_alert(&step, &driver, &ctx),
+        )
+        .await;
+        assert!(!driver.get_calls().iter().any(|c| c.0 == "tap"));
     }
 
     fn id_button(id: &str, label: &str, x: i32) -> golem_element::Element {
