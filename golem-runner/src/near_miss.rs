@@ -138,9 +138,7 @@ mod tests {
         let h = hints("Over 600 services", &["Over 700 services"]);
         assert_eq!(
             h,
-            [
-                r#"visible text "Over 700 services" differs only in numbers → try "Over * services""#
-            ]
+            [r#"visible text "Over 700 services" differs only in numbers → try "Over * services""#]
         );
     }
 

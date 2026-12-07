@@ -3797,7 +3797,7 @@ Items (help("install", item)):
 - frameworks: The templates golem install-script writes, one per framework — native-ios, native-android, tauri, expo, capacitor, kmp, nativescript, flutter
 ```
 
-<details><summary><code>help("install", "quick-start")</code> · Quick start · 1510 chars</summary>
+<details><summary><code>help("install", "quick-start")</code> · Quick start · 1490 chars</summary>
 
 Source: [src/app-install/10-quick-start.md](src/app-install/10-quick-start.md)
 
