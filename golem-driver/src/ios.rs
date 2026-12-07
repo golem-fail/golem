@@ -1636,7 +1636,7 @@ mod tests {
         assert_eq!(btn.bounds, Bounds::new(100, 400, 190, 44));
     }
 
-    /// The shape of ClientApp's home tab: a native header and tab bar around a
+    /// A common app shape: a native header and tab bar around a
     /// WebView whose accessibility children run down the whole page.
     fn embedded_webview_screen() -> Element {
         fn node(

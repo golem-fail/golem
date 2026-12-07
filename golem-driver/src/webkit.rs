@@ -1405,7 +1405,7 @@ mod tests {
 
     #[test]
     fn the_one_visible_page_is_chosen_over_a_hidden_one() {
-        // ClientApp after a tab switch: the home tab's page is kept alive off screen.
+        // An app with tabs, after a tab switch: the home tab's page is kept alive off screen.
         assert_eq!(choose_page(&[(6, false), (10, true)]), PageChoice::One(10));
     }
 
