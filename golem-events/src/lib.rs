@@ -399,6 +399,10 @@ pub enum EventKind {
         /// flow-level aborts that have no owning step.
         code: Option<FailureCode>,
         repeat: Option<RepeatContext>,
+        /// Why the flow failed, when no step carries it: an error outside a
+        /// step, such as a block's branch check. Names where it happened.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
     },
 
     // Block level

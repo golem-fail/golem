@@ -525,7 +525,9 @@ pub struct RunArgs {
     #[arg(long)]
     pub trace: bool,
 
-    /// Skip app data clear between flows
+    /// No effect: golem never clears app data between flows. A flow's
+    /// `app_lifecycle = "reset"` (the default) stops and relaunches its app,
+    /// keeping its data; a `clear_data` step empties it
     #[arg(long)]
     pub no_clean: bool,
 
