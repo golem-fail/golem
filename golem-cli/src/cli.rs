@@ -497,8 +497,9 @@ pub struct RunArgs {
     #[arg(long)]
     pub no_results: bool,
 
-    /// Repeat the entire suite N times. Each run writes to
-    /// `{output-dir}/run_{i}/`. A flake summary is printed at the end
+    /// Repeat the entire suite N times. `results.json` holds every run,
+    /// each flow with its `run` number; a run's screenshots, recordings
+    /// and traces go to `{output-dir}/run_{i}/`. A flake summary is printed at the end
     /// listing tests that didn't pass every run. Useful for chasing
     /// intermittents — `--repeat 5 --trace` gives 5 fully-traced
     /// passes. Capped at 100; the daemon schedules all N runs as
