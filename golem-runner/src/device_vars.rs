@@ -149,12 +149,12 @@ mod tests {
         // Write to global store
         let global = mgr.global_store();
         global.push_scope(Scope::new(ScopeLevel::Flow));
-        global.set("api_base", VarValue::string("https://api.test.com"));
+        global.set("api_base", VarValue::string("https://api.example.com"));
 
         // Read from global store (simulating different device context)
         assert_eq!(
             mgr.read_global_var("api_base"),
-            Some(&VarValue::string("https://api.test.com")),
+            Some(&VarValue::string("https://api.example.com")),
         );
     }
 
@@ -169,7 +169,7 @@ mod tests {
         let mut base = VariableStore::new();
         let mut scope = Scope::new(ScopeLevel::Project);
         scope.set("env", VarValue::string("staging"));
-        scope.set("api_url", VarValue::string("https://staging.api.com"));
+        scope.set("api_url", VarValue::string("https://staging.example.com"));
         base.push_scope(scope);
 
         mgr.init_device("device_x", &base);
@@ -181,7 +181,7 @@ mod tests {
         );
         assert_eq!(
             mgr.read_device_var("device_x", "api_url"),
-            Some(&VarValue::string("https://staging.api.com")),
+            Some(&VarValue::string("https://staging.example.com")),
         );
 
         // Mutating the original base should NOT affect the cloned store

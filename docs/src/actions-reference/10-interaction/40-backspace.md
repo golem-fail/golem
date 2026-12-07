@@ -5,7 +5,7 @@ field. `type` or `tap` the field first; `type` leaves the caret at the end of
 the text. A selector is an error.
 
 ```toml
-{ action = "type", on_text = "Email", input = "me@example.comm" },
+{ action = "type", on_text = "Email", input = "me@example.com" },
 { action = "backspace", count = 1 }
 ```
 

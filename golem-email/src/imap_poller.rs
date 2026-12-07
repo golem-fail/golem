@@ -389,7 +389,7 @@ mod tests {
 
     #[test]
     fn parse_email_unix_line_endings() {
-        let raw = "From: a@b.com\nTo: c@d.com\nSubject: hi\n\nBody text";
+        let raw = "From: a@b.example\nTo: c@d.example\nSubject: hi\n\nBody text";
         let msg = EmailMessage::from_raw(raw).expect("should parse");
         assert_eq!(msg.subject, "hi");
         assert_eq!(msg.body, "Body text");
@@ -397,7 +397,7 @@ mod tests {
 
     #[test]
     fn parse_email_missing_from_is_error() {
-        let raw = "To: c@d.com\nSubject: hi\n\nBody text";
+        let raw = "To: c@d.example\nSubject: hi\n\nBody text";
         assert!(EmailMessage::from_raw(raw).is_err());
     }
 
@@ -405,7 +405,7 @@ mod tests {
     //    "missing To header" context, distinct from the From failure.
     #[test]
     fn parse_email_missing_to_is_error() {
-        let raw = "From: a@b.com\nSubject: hi\n\nBody text";
+        let raw = "From: a@b.example\nSubject: hi\n\nBody text";
         let err = EmailMessage::from_raw(raw).expect_err("missing To SHALL error");
         let msg = format!("{err:#}");
         assert!(msg.contains("missing To header"), "unexpected error: {msg}");
@@ -414,7 +414,7 @@ mod tests {
     // 2. A missing Subject header SHALL surface as an error.
     #[test]
     fn parse_email_missing_subject_is_error() {
-        let raw = "From: a@b.com\nTo: c@d.com\n\nBody text";
+        let raw = "From: a@b.example\nTo: c@d.example\n\nBody text";
         let err = EmailMessage::from_raw(raw).expect_err("missing Subject SHALL error");
         let msg = format!("{err:#}");
         assert!(
@@ -427,7 +427,7 @@ mod tests {
     //    while parsing still succeeds.
     #[test]
     fn parse_email_missing_date_defaults_empty() {
-        let raw = "From: a@b.com\nTo: c@d.com\nSubject: hi\n\nBody text";
+        let raw = "From: a@b.example\nTo: c@d.example\nSubject: hi\n\nBody text";
         let msg = EmailMessage::from_raw(raw).expect("SHALL parse without Date");
         assert_eq!(msg.date, "", "absent Date SHALL be empty string");
         assert_eq!(msg.body, "Body text");
@@ -437,7 +437,7 @@ mod tests {
     //    SHALL default to empty (headers still parse).
     #[test]
     fn parse_email_no_blank_line_has_empty_body() {
-        let raw = "From: a@b.com\nTo: c@d.com\nSubject: hi";
+        let raw = "From: a@b.example\nTo: c@d.example\nSubject: hi";
         let msg = EmailMessage::from_raw(raw).expect("SHALL parse header-only message");
         assert_eq!(msg.body, "", "no blank line SHALL yield empty body");
         assert_eq!(msg.subject, "hi");
@@ -447,10 +447,10 @@ mod tests {
     //    lowercase keys like "from:").
     #[test]
     fn parse_email_case_insensitive_headers() {
-        let raw = "from: a@b.com\nto: c@d.com\nsubject: hi\n\nBody";
+        let raw = "from: a@b.example\nto: c@d.example\nsubject: hi\n\nBody";
         let msg = EmailMessage::from_raw(raw).expect("SHALL parse lowercase headers");
-        assert_eq!(msg.from, "a@b.com");
-        assert_eq!(msg.to, "c@d.com");
+        assert_eq!(msg.from, "a@b.example");
+        assert_eq!(msg.to, "c@d.example");
         assert_eq!(msg.subject, "hi");
     }
 
@@ -458,9 +458,9 @@ mod tests {
     //    CRLF-separated body SHALL be preferred and trimmed.
     #[test]
     fn parse_email_trims_header_and_body() {
-        let raw = "From: a@b.com  \r\nTo: c@d.com\r\nSubject: spaced  \r\n\r\n  Body  ";
+        let raw = "From: a@b.example  \r\nTo: c@d.example\r\nSubject: spaced  \r\n\r\n  Body  ";
         let msg = EmailMessage::from_raw(raw).expect("SHALL parse");
-        assert_eq!(msg.from, "a@b.com", "From SHALL be trimmed");
+        assert_eq!(msg.from, "a@b.example", "From SHALL be trimmed");
         assert_eq!(msg.subject, "spaced", "Subject SHALL be trimmed");
         assert_eq!(msg.body, "Body", "body SHALL be trimmed");
     }
@@ -471,14 +471,14 @@ mod tests {
     // no such slice. A value containing colons (the Date) SHALL also survive.
     #[test]
     fn parse_email_handles_multibyte_and_colon_values() {
-        let raw = "From: 山田太郎 <a@b.com>\r\n\
-                   To: c@d.com\r\n\
+        let raw = "From: 山田太郎 <a@b.example>\r\n\
+                   To: c@d.example\r\n\
                    Subject: 日本語の verify code\r\n\
                    Date: Mon, 23 Mar 2026 10:00:00 +0000\r\n\
                    \r\n\
                    コードは 123456 です。";
         let msg = EmailMessage::from_raw(raw).expect("multibyte headers SHALL parse");
-        assert_eq!(msg.from, "山田太郎 <a@b.com>");
+        assert_eq!(msg.from, "山田太郎 <a@b.example>");
         assert_eq!(msg.subject, "日本語の verify code");
         assert_eq!(msg.date, "Mon, 23 Mar 2026 10:00:00 +0000");
         assert_eq!(msg.body, "コードは 123456 です。");

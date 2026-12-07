@@ -121,7 +121,7 @@ name = "linear test"
 
 [[flow.apps]]
 name = "app"
-bundle = "com.test.app"
+bundle = "com.example.test.app"
 
 [[block]]
 name = "first"

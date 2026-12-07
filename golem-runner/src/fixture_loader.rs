@@ -166,7 +166,7 @@ mod tests {
         write_fixture(
             dir,
             "creds",
-            "[vars]\nemail = \"bob@test.com\"\npassword = \"hunter2\"\n",
+            "[vars]\nemail = \"bob@example.com\"\npassword = \"hunter2\"\n",
         );
 
         let mut store = VariableStore::new();
@@ -182,7 +182,7 @@ mod tests {
             .get_path("email")
             .and_then(|v| v.as_str())
             .expect("user.email should resolve");
-        assert_eq!(email, "bob@test.com");
+        assert_eq!(email, "bob@example.com");
 
         let password = user_val
             .get_path("password")

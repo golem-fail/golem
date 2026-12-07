@@ -1743,7 +1743,7 @@ mod tests {
     fn android_driver_new_custom_port() {
         let driver = AndroidDriver::new(
             "device-abc123".to_string(),
-            "com.test.app".to_string(),
+            "com.example.test.app".to_string(),
             9999,
             true,
         );
@@ -1774,9 +1774,9 @@ mod tests {
 
     #[test]
     fn adb_launch_app_args_with_different_serial() {
-        let args = build_launch_app_args("192.168.1.100:5555", "org.test.sample");
+        let args = build_launch_app_args("192.168.1.100:5555", "org.example.test.sample");
         assert_eq!(args[1], "192.168.1.100:5555");
-        assert_eq!(args[5], "org.test.sample");
+        assert_eq!(args[5], "org.example.test.sample");
     }
 
     // -----------------------------------------------------------------------

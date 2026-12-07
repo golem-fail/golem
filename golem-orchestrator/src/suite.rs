@@ -6326,7 +6326,7 @@ mod tests {
             install_matrix: vec![InstallEntry {
                 platform: Platform::Android,
                 app_name: "MyApp".to_string(),
-                bundle_id: "com.my.app".to_string(),
+                bundle_id: "com.example.my.app".to_string(),
                 script_path: PathBuf::from("i.sh"),
                 timeout_ms: 1000,
                 device_constraints: Vec::new(),
@@ -6344,7 +6344,7 @@ mod tests {
             } => {
                 assert_eq!(
                     install_entries,
-                    vec!["android MyApp → com.my.app".to_string()]
+                    vec!["android MyApp → com.example.my.app".to_string()]
                 );
                 assert_eq!(
                     device_availability,

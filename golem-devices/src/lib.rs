@@ -280,14 +280,17 @@ mod tests {
 
         let resolved = ResolvedDevice {
             device,
-            apps: vec!["com.example.app".to_string(), "com.test.runner".to_string()],
+            apps: vec![
+                "com.example.app".to_string(),
+                "com.example.test.runner".to_string(),
+            ],
             created: true,
         };
 
         assert_eq!(resolved.device.name, "iPhone 15");
         assert_eq!(resolved.apps.len(), 2);
         assert_eq!(resolved.apps[0], "com.example.app");
-        assert_eq!(resolved.apps[1], "com.test.runner");
+        assert_eq!(resolved.apps[1], "com.example.test.runner");
         assert!(resolved.created);
     }
 

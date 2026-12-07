@@ -96,8 +96,8 @@ Each returns one string. Defaults are shown for each.
 
 **Real-inbox / plus-addressing.** Put a `+` in `prefix` and your mailbox's domain
 in `domain` to keep every address unique while delivering to one real mailbox:
-`fake:email(prefix=alice+, domain=gmail.com)` → `alice+<random>@gmail.com`, all
-delivered to `alice@gmail.com`. Combine with the
+`fake:email(prefix=qa+, domain=yourcompany.example)` → `qa+<random>@yourcompany.example`,
+all delivered to `qa@yourcompany.example` (use your real mailbox's domain). Combine with the
 [`await_email`](actions-reference.md#await_email--poll-imap-inbox) action to
 verify mail end-to-end.
 

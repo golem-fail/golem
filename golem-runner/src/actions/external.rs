@@ -1129,18 +1129,18 @@ mod tests {
     #[test]
     fn recipient_filter_reads_the_recipient_param() {
         assert_eq!(
-            recipient_mismatch(&email_step(&[("recipient", "a@b.com")]), "a@b.com"),
+            recipient_mismatch(&email_step(&[("recipient", "a@b.example")]), "a@b.example"),
             None,
             "an exact match SHALL pass"
         );
         assert_eq!(
-            recipient_mismatch(&email_step(&[("recipient", "*@b.com")]), "x@b.com"),
+            recipient_mismatch(&email_step(&[("recipient", "*@b.example")]), "x@b.example"),
             None,
             "the filter SHALL be a glob"
         );
         assert_eq!(
-            recipient_mismatch(&email_step(&[("recipient", "a@b.com")]), "c@d.com"),
-            Some("a@b.com"),
+            recipient_mismatch(&email_step(&[("recipient", "a@b.example")]), "c@d.example"),
+            Some("a@b.example"),
             "a mismatch SHALL be reported, carrying the filter for the message"
         );
     }
@@ -1160,7 +1160,7 @@ mod tests {
     #[test]
     fn a_to_param_is_not_the_recipient_filter() {
         assert_eq!(
-            recipient_mismatch(&email_step(&[("to", "a@b.com")]), "c@d.com"),
+            recipient_mismatch(&email_step(&[("to", "a@b.example")]), "c@d.example"),
             None,
             "`to` SHALL NOT be read as the recipient filter"
         );

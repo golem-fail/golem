@@ -35,8 +35,8 @@ steps = [
   # The resolver auto-dismisses the keyboard once if the target field is
   # keyboard-occluded — no manual `hide_keyboard` boilerplate needed between
   # consecutive type/assert actions.
-  { action = "type", on_text = "Enter email", input = "webview@test.com" },
-  { action = "assert_visible", on_text = "webview@test.com" },
+  { action = "type", on_text = "Enter email", input = "webview@example.com" },
+  { action = "assert_visible", on_text = "webview@example.com" },
 
   { action = "type", on_text = "Search", input = "webview search query" },
   { action = "assert_visible", on_text = "webview search query" },

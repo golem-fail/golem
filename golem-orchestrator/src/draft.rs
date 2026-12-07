@@ -1285,23 +1285,23 @@ steps = [{ action = "assert_visible", on_text = "Done" }]
         let (_dir, mut d) = draft_of(INLINE);
         d.app_set(&obj(serde_json::json!({
             "name": "web",
-            "bundle": "com.acme.web",
+            "bundle": "com.example.acme.web",
             "devices": [{ "os": "ios:latest", "type": "phone" }],
             "permissions": { "camera": "allow" },
         })))
         .expect("app_set");
         let want = INLINE.replace(
             "os = \"android:latest\"\n\n# Open the form first.",
-            "os = \"android:latest\"\n\n[[flow.apps]]\nname = \"web\"\nbundle = \"com.acme.web\"\n\
+            "os = \"android:latest\"\n\n[[flow.apps]]\nname = \"web\"\nbundle = \"com.example.acme.web\"\n\
              devices = [{ os = \"ios:latest\", type = \"phone\" }]\npermissions = { camera = \"allow\" }\n\n# Open the form first.",
         );
         assert_eq!(d.text(), want);
         d.app_set(&obj(
-            serde_json::json!({ "name": "web", "bundle": "com.acme.web2" }),
+            serde_json::json!({ "name": "web", "bundle": "com.example.acme.web2" }),
         ))
         .expect("replace");
         assert!(
-            d.text().contains("bundle = \"com.acme.web2\""),
+            d.text().contains("bundle = \"com.example.acme.web2\""),
             "{}",
             d.text()
         );

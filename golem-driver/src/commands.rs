@@ -345,7 +345,7 @@ mod tests {
     #[test]
     fn push_notification_with_spaces_in_path() {
         let payload = "/tmp/my payloads/notif.json";
-        let cmd = push_notification_command_ios("DEV-1", "com.app.test", payload);
+        let cmd = push_notification_command_ios("DEV-1", "com.example.app.test", payload);
         assert_eq!(cmd[5], payload);
     }
 
@@ -370,11 +370,11 @@ mod tests {
         let cmd = permission_command_android(
             "192.168.1.50:5555",
             "grant",
-            "com.test.pkg",
+            "com.example.test.pkg",
             "android.permission.ACCESS_FINE_LOCATION",
         );
         assert_eq!(cmd[2], "192.168.1.50:5555");
-        assert_eq!(cmd[6], "com.test.pkg");
+        assert_eq!(cmd[6], "com.example.test.pkg");
         assert_eq!(cmd[7], "android.permission.ACCESS_FINE_LOCATION");
     }
 

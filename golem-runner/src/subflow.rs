@@ -339,7 +339,7 @@ mod tests {
         let mut scope = Scope::new(ScopeLevel::Flow);
         let user_obj = VarValue::object(vec![
             ("name", VarValue::string("Alice")),
-            ("email", VarValue::string("alice@test.com")),
+            ("email", VarValue::string("alice@example.com")),
         ]);
         scope.set("user", user_obj.clone());
         child_store.push_scope(scope);

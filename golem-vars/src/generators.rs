@@ -335,7 +335,7 @@ mod tests {
     #[test]
     fn email_with_prefix_and_domain() {
         let mut rng = seeded_rng();
-        let d = def_with_params("email", &[("prefix", "test"), ("domain", "acme.com")]);
+        let d = def_with_params("email", &[("prefix", "test"), ("domain", "acme.example")]);
         let result = generate_simple(&d, &mut rng).expect("should generate");
         let email = result.as_str().expect("should be string");
         assert!(
@@ -343,8 +343,8 @@ mod tests {
             "SHALL start with prefix, got: {email}"
         );
         assert!(
-            email.ends_with("@acme.com"),
-            "SHALL end with @acme.com, got: {email}"
+            email.ends_with("@acme.example"),
+            "SHALL end with @acme.example, got: {email}"
         );
     }
 

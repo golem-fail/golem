@@ -160,7 +160,7 @@ mod tests {
     fn cross_reference_prior_string_variable() {
         let mut rng = seeded_rng();
         let vars = vec![
-            ("domain".to_string(), "acme.com".to_string()),
+            ("domain".to_string(), "acme.example".to_string()),
             (
                 "email".to_string(),
                 "${fake:email(domain=${domain})}".to_string(),
@@ -171,7 +171,7 @@ mod tests {
         let email_val = result.get("email").expect("should have email");
         let email_str = email_val.as_str().expect("should be string");
         assert!(
-            email_str.ends_with("@acme.com"),
+            email_str.ends_with("@acme.example"),
             "should use resolved domain, got: {email_str}"
         );
     }

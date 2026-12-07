@@ -842,7 +842,7 @@ string. No selector = type into the focused field.
 
 </details>
 
-<details><summary><code>help("act", "backspace")</code> · backspace — Delete characters · 486 chars</summary>
+<details><summary><code>help("act", "backspace")</code> · backspace — Delete characters · 485 chars</summary>
 
 Source: [src/actions-reference/10-interaction/40-backspace.md](src/actions-reference/10-interaction/40-backspace.md)
 
@@ -854,7 +854,7 @@ field. `type` or `tap` the field first; `type` leaves the caret at the end of
 the text. A selector is an error.
 
 ```toml
-{ action = "type", on_text = "Email", input = "me@example.comm" },
+{ action = "type", on_text = "Email", input = "me@example.com" },
 { action = "backspace", count = 1 }
 ```
 
@@ -4359,7 +4359,7 @@ Items (help("fake", item)):
 - phone: Phone number formatted for a country
 ```
 
-<details><summary><code>help("fake", "email")</code> · email · 825 chars</summary>
+<details><summary><code>help("fake", "email")</code> · email · 879 chars</summary>
 
 Source: [src/fake-data/30-simple-generators/10-email.md](src/fake-data/30-simple-generators/10-email.md)
 
@@ -4375,8 +4375,8 @@ Source: [src/fake-data/30-simple-generators/10-email.md](src/fake-data/30-simple
 
 **Real-inbox / plus-addressing.** Put a `+` in `prefix` and your mailbox's domain
 in `domain` to keep every address unique while delivering to one real mailbox:
-`fake:email(prefix=alice+, domain=gmail.com)` → `alice+<random>@gmail.com`, all
-delivered to `alice@gmail.com`. Combine with the
+`fake:email(prefix=qa+, domain=yourcompany.example)` → `qa+<random>@yourcompany.example`,
+all delivered to `qa@yourcompany.example` (use your real mailbox's domain). Combine with the
 `await_email` (help("act", "await_email")) action to
 verify mail end-to-end.
 

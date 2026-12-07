@@ -680,18 +680,18 @@ mod tests {
         // Only the Android device has a Succeeded hit on its own bundle.
         cache
             .set(
-                ("udid-android".into(), "com.app.android".into()),
+                ("udid-android".into(), "com.example.app.android".into()),
                 InstallOutcome::Succeeded,
             )
             .await;
 
         let slot = test_slot(&["app"]);
         let matrix = vec![
-            test_matrix_entry("app", "com.app.ios"),
+            test_matrix_entry("app", "com.example.app.ios"),
             InstallEntry {
                 platform: Platform::Android,
                 app_name: "app".to_string(),
-                bundle_id: "com.app.android".to_string(),
+                bundle_id: "com.example.app.android".to_string(),
                 script_path: PathBuf::from("/tmp/noop.sh"),
                 timeout_ms: 1000,
                 device_constraints: Vec::new(),
