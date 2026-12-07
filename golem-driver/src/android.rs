@@ -89,6 +89,11 @@ const HIDE_KEYBOARD_RETRY_BACKOFF_SECS: u64 = 1;
 /// response, giving dexopt/GC/JIT warm-up time to land.
 const LAUNCH_APP_TIMEOUT_RETRY_DELAY_MS: u64 = 500;
 
+/// How long `open_url` keeps retrying its deep-link poke while the screen
+/// shows a WebView whose page doesn't answer yet.
+const OPEN_URL_POKE_WINDOW: std::time::Duration = std::time::Duration::from_secs(5);
+const OPEN_URL_POKE_RETRY: std::time::Duration = std::time::Duration::from_millis(300);
+
 /// Delay (ms) after SIGINT-ing `screenrecord` to let the device finalise
 /// the mp4 (moov atom write) before the file is pulled.
 const RECORDING_FLUSH_DELAY_MS: u64 = 800;
@@ -449,9 +454,17 @@ impl AndroidDriver {
             Ok(s) => Some(s),
             Err(e) => {
                 golem_common::diag::debug(format!("[cdp] eval_in_webview failed: {e}"));
+                // A dead socket stays dead: set CDP up again on the next use.
+                *self.cdp.lock().expect("cdp mutex poisoned") = CdpLifecycle::Failed;
                 None
             }
         }
+    }
+
+    /// Forget the CDP connection: the app's process, and its devtools socket
+    /// with it, is gone.
+    fn reset_cdp(&self) {
+        *self.cdp.lock().expect("cdp mutex poisoned") = CdpLifecycle::Idle;
     }
 
     /// Run an `adb` subcommand targeting this device.
@@ -943,6 +956,7 @@ impl PlatformDriver for AndroidDriver {
     }
 
     async fn stop_app(&self, bundle_id: &str) -> Result<()> {
+        self.reset_cdp();
         self.adb(&["shell", "am", "force-stop", bundle_id]).await?;
         Ok(())
     }
@@ -1005,6 +1019,8 @@ impl PlatformDriver for AndroidDriver {
     }
 
     async fn clear_app_data(&self, bundle_id: &str) -> Result<()> {
+        // `pm clear` kills the app too.
+        self.reset_cdp();
         self.adb(&["shell", "pm", "clear", bundle_id]).await?;
         Ok(())
     }
@@ -1049,10 +1065,13 @@ impl PlatformDriver for AndroidDriver {
     }
 
     async fn open_url(&self, url: &str) -> Result<()> {
+        // `-W` waits for the activity the link starts to draw, so the settle
+        // below sees the app, not the launcher it is replacing.
         self.adb(&[
             "shell",
             "am",
             "start",
+            "-W",
             "-a",
             "android.intent.action.VIEW",
             "-d",
@@ -1074,11 +1093,22 @@ impl PlatformDriver for AndroidDriver {
         // which doesn't fire `onOpenUrl` reliably in 2.4.x. Native
         // screens / apps without the hook quietly no-op.
         let url_escaped = url.replace('\\', "\\\\").replace('\'', "\\'");
-        let _ = self
-            .eval_in_webview(&format!(
-                "window.__golemSetDeepLink && window.__golemSetDeepLink('{url_escaped}')"
-            ))
-            .await;
+        let poke =
+            format!("window.__golemSetDeepLink && window.__golemSetDeepLink('{url_escaped}')");
+        // After a cold start the WebView can come up after the settle, and
+        // CDP with it: retry while the screen has a WebView. A screen without
+        // one has no page to poke.
+        let deadline = std::time::Instant::now() + OPEN_URL_POKE_WINDOW;
+        while self.eval_in_webview(&poke).await.is_none() && std::time::Instant::now() < deadline {
+            let has_webview = self
+                .get_hierarchy()
+                .await
+                .is_ok_and(|(root, _)| root.webview_subtree_count().is_some());
+            if !has_webview {
+                break;
+            }
+            tokio::time::sleep(OPEN_URL_POKE_RETRY).await;
+        }
         Ok(())
     }
 
@@ -1355,6 +1385,27 @@ fn resumed_package(dumpsys: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn cdp_is_idle(driver: &AndroidDriver) -> bool {
+        matches!(*driver.cdp.lock().expect("cdp mutex"), CdpLifecycle::Idle)
+    }
+
+    // #472: a stopped app's devtools socket is gone; an eval through the old
+    // connection fails and drops the deep-link poke.
+    #[tokio::test]
+    async fn stopping_or_clearing_the_app_forgets_its_cdp_connection() {
+        let driver = AndroidDriver::new("no-such-serial".into(), "com.example".into(), 0, false);
+        *driver.cdp.lock().expect("cdp mutex") = CdpLifecycle::Ready(CdpState { port: 9222 });
+        let _ = driver.stop_app("com.example").await;
+        assert!(
+            cdp_is_idle(&driver),
+            "stop_app SHALL leave CDP to be set up again"
+        );
+
+        *driver.cdp.lock().expect("cdp mutex") = CdpLifecycle::Ready(CdpState { port: 9222 });
+        let _ = driver.clear_app_data("com.example").await;
+        assert!(cdp_is_idle(&driver), "clear_app_data SHALL too");
+    }
 
     #[test]
     fn the_resumed_package_comes_from_dumpsys() {
