@@ -1320,10 +1320,7 @@ mod tests {
             Some("PID:82147")
         );
         let safari = app("PID:5", "com.apple.mobilesafari", 1);
-        assert_eq!(
-            app_id_if_bundle(&safari, "com.example.shop"),
-            None
-        );
+        assert_eq!(app_id_if_bundle(&safari, "com.example.shop"), None);
     }
 
     #[test]
@@ -1341,12 +1338,7 @@ mod tests {
         let listing = dict(&[
             (
                 "6",
-                page(
-                    6,
-                    "https://staging.example.com/",
-                    "WIRTypeWebPage",
-                    None,
-                ),
+                page(6, "https://staging.example.com/", "WIRTypeWebPage", None),
             ),
             (
                 "10",
