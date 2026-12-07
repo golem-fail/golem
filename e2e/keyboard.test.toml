@@ -58,4 +58,10 @@ steps = [
   { action = "hide_keyboard" },
   { action = "assert_visible", on_text = "test@example.com" },
   { action = "assert_visible", on_text = "refilled" },
+
+  # A field with no placeholder, named only by the <label> around it, is in
+  # the tree while empty, and its label targets it.
+  { action = "assert_visible", on_accessibility_label = "Nickname", auto_scroll = true },
+  { action = "type", on_accessibility_label = "Nickname", input = "golem" },
+  { action = "assert_visible", on_text = "golem", on_accessibility_label = "Nickname" },
 ]

@@ -80,10 +80,24 @@
   // `contentDescription` shadows the Android companion field of the same
   // name — the Rust normaliser promotes it to `accessibility_label` when
   // the element has no explicit id.
+  // A form field's accessible name when it has no aria-label: the text of
+  // its <label>, wrapping it or naming it with `for`.
+  function fieldLabel(el) {
+    const label = el.labels && el.labels[0];
+    if (!label) return '';
+    let text = '';
+    for (const child of label.childNodes) {
+      if (child.nodeType === 3) text += child.textContent;
+    }
+    return text.trim();
+  }
+
   function buildNode(el) {
     nodeCount++;
     const r = el.getBoundingClientRect();
     const ariaLabel = el.getAttribute('aria-label') || '';
+    const isField =
+      el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT';
 
     // Expose the placeholder ONLY when an empty input is showing it (so
     // `text === placeholder`). The a11y audit uses this to de-rate the
@@ -100,7 +114,7 @@
       class: el.tagName.toLowerCase(),
       text: extractText(el),
       placeholder: showingPlaceholder,
-      contentDescription: ariaLabel || el.id || '',
+      contentDescription: ariaLabel || el.id || (isField ? fieldLabel(el) : ''),
       bounds: {
         left: Math.round(r.left),
         top: Math.round(r.top),
@@ -108,7 +122,10 @@
         bottom: Math.round(r.top + r.height),
       },
       clickable:
-        el.tagName === 'BUTTON' || el.tagName === 'A' || el.getAttribute('role') === 'button',
+        isField ||
+        el.tagName === 'BUTTON' ||
+        el.tagName === 'A' ||
+        el.getAttribute('role') === 'button',
       enabled: !el.disabled,
       checked: !!el.checked,
       focused: document.activeElement === el,
