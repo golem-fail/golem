@@ -56,7 +56,26 @@ pub async fn find_webview_socket(device_serial: &str, package_name: &str) -> Opt
         .ok()?;
 
     let text = String::from_utf8_lossy(&output.stdout);
-    match_webview_socket(&text, &pids)
+    match_devtools_socket(&text, &pids, package_name)
+}
+
+/// The devtools socket for `package`: its WebView's, or, for Chrome, the one
+/// it serves its tabs on, with a fixed name rather than a per-process one.
+/// Chrome's own process has a WebView socket too, which holds none of its
+/// tabs, so for Chrome the tabs' socket wins.
+fn match_devtools_socket(proc_net_unix: &str, pids: &[&str], package: &str) -> Option<String> {
+    if is_chrome(package) && proc_net_unix.contains("@chrome_devtools_remote") {
+        return Some("chrome_devtools_remote".to_string());
+    }
+    match_webview_socket(proc_net_unix, pids)
+}
+
+/// Chrome, any channel, or Chromium: a browser whose tabs are read through
+/// `chrome_devtools_remote`.
+pub(crate) fn is_chrome(package: &str) -> bool {
+    package == "com.android.chrome"
+        || package.starts_with("com.chrome.")
+        || package.starts_with("org.chromium.")
 }
 
 /// Pure socket-matching logic for `find_webview_socket`: scan the contents of
@@ -161,8 +180,56 @@ pub async fn choose_page(port: u16) -> Result<PageChoice> {
         .text()
         .await?;
 
-    parse_page_choice(&resp)
+    let choice = parse_page_choice(&resp)?;
+    if let PageChoice::Ambiguous(_) = choice {
+        let tabs = undescribed_pages(&resp);
+        if !tabs.is_empty() {
+            return Ok(choose_visible_tab(port, &tabs).await);
+        }
+    }
+    Ok(choice)
 }
+
+/// The ids of pages with no view `description`: a browser's tabs. Empty
+/// when any page has one, as an app's WebViews do.
+fn undescribed_pages(resp: &str) -> Vec<String> {
+    let Ok(serde_json::Value::Array(targets)) = serde_json::from_str(resp) else {
+        return Vec::new();
+    };
+    let pages: Vec<&serde_json::Value> = targets
+        .iter()
+        .filter(|t| t.get("type").and_then(|v| v.as_str()).unwrap_or("page") == "page")
+        .collect();
+    if pages.iter().any(|t| {
+        t.get("description")
+            .and_then(|v| v.as_str())
+            .is_some_and(|d| !d.is_empty())
+    }) {
+        return Vec::new();
+    }
+    pages
+        .iter()
+        .filter_map(|t| t.get("id").and_then(|v| v.as_str()).map(str::to_string))
+        .collect()
+}
+
+/// The browser tab on screen: the first, in the browser's own order (most
+/// recently shown first), whose page reports itself visible. A phone shows
+/// one tab at a time. Probing stops there: a background tab may be frozen
+/// and answer only after the wait, which every read would otherwise pay.
+async fn choose_visible_tab(port: u16, tabs: &[String]) -> PageChoice {
+    for tab in tabs {
+        let probe = evaluate_js(port, tab, "document.visibilityState", false);
+        if let Ok(Ok(state)) = tokio::time::timeout(TAB_PROBE_TIMEOUT, probe).await {
+            if state.trim_matches('"') == "visible" {
+                return PageChoice::One(tab.clone());
+            }
+        }
+    }
+    PageChoice::None
+}
+
+const TAB_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_millis(1500);
 
 /// Android WebView targets describe their view in `description`, as JSON:
 /// `{attached, visible, empty, screenX, screenY, width, height}`. A page is on
@@ -611,6 +678,27 @@ mod tests {
         );
     }
 
+    #[test]
+    fn chrome_is_read_through_its_own_devtools_socket() {
+        let proc = "0000: 00000002 0 10000 0001 01 1234 @chrome_devtools_remote\n\
+                    0000: 00000002 0 10000 0001 01 1235 @webview_devtools_remote_999\n";
+        assert_eq!(
+            match_devtools_socket(proc, &["999"], "com.android.chrome").as_deref(),
+            Some("chrome_devtools_remote"),
+            "Chrome's tabs SHALL win over its own process's WebView socket"
+        );
+        assert_eq!(
+            match_devtools_socket(proc, &["999"], "com.example.app").as_deref(),
+            Some("webview_devtools_remote_999"),
+            "an app's own WebView SHALL keep its per-process socket"
+        );
+        assert_eq!(
+            match_devtools_socket(proc, &["4321"], "com.example.app"),
+            None,
+            "an app SHALL never be read through Chrome's socket"
+        );
+    }
+
     fn target(id: &str, view: &str) -> String {
         format!(
             r#"{{"id":"{id}","type":"page","url":"about:blank","description":{}}}"#,
@@ -678,6 +766,19 @@ mod tests {
     #[test]
     fn a_non_array_response_is_an_error() {
         assert!(parse_page_choice(r#"{"id":"x"}"#).is_err());
+    }
+
+    #[test]
+    fn a_browsers_tabs_are_the_pages_with_no_view_description() {
+        let tabs = r#"[{"type":"page","id":"A","description":""},{"type":"page","id":"B"},
+                       {"type":"service_worker","id":"W"}]"#;
+        assert_eq!(undescribed_pages(tabs), ["A", "B"]);
+        let webviews = r#"[{"type":"page","id":"A","description":"{\"attached\":true}"},
+                           {"type":"page","id":"B"}]"#;
+        assert!(
+            undescribed_pages(webviews).is_empty(),
+            "an app's WebViews SHALL keep their own visibility rule"
+        );
     }
 
     #[test]

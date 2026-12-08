@@ -144,9 +144,21 @@ private struct KeptView: UIViewRepresentable {
 
 /// Signs in through a browser sheet (`ASWebAuthenticationSession`) at the URL
 /// typed in, and shows the `code` the page hands back on `golemtestb://`.
+/// The code a sign-in hands back on `golemtestb://signed-in`: from the
+/// browser sheet's callback, or a link the app opens from the browser.
+final class SignInResult: ObservableObject {
+    static let shared = SignInResult()
+    @Published var code = "none"
+
+    func take(_ url: URL) {
+        code = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first { $0.name == "code" }?.value ?? "cancelled"
+    }
+}
+
 private struct SignInRow: View {
     @State private var url = ""
-    @State private var result = "none"
+    @ObservedObject private var result = SignInResult.shared
     @State private var session: ASWebAuthenticationSession?
 
     var body: some View {
@@ -159,7 +171,7 @@ private struct SignInRow: View {
                 Button("Sign in") { start() }
                     .frame(minWidth: 44, minHeight: 44)
             }
-            Text("signin:\(result)")
+            Text("signin:\(result.code)")
         }
         .padding()
     }
@@ -167,9 +179,11 @@ private struct SignInRow: View {
     private func start() {
         guard let url = URL(string: url) else { return }
         let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "golemtestb") { callback, _ in
-            let code = callback.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?
-                .queryItems?.first { $0.name == "code" }?.value
-            result = code ?? "cancelled"
+            if let callback {
+                SignInResult.shared.take(callback)
+            } else {
+                SignInResult.shared.code = "cancelled"
+            }
         }
         session.presentationContextProvider = SignInAnchor.shared
         self.session = session

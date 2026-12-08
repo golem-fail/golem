@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Merged with the build's generated keys. Holds only what a generated
+     Info.plist can't: the golemtestb:// scheme a browser page links back
+     into the app with (browser.test.toml). -->
+<plist version="1.0">
+<dict>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>fail.golem.testb</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>golemtestb</string>
+			</array>
+		</dict>
+	</array>
+</dict>
+</plist>

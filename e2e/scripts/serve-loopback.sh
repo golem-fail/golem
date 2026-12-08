@@ -34,4 +34,19 @@ done
     exit 1
 }
 
-printf 'http://127.0.0.1:%s/' "$(cat "$PORT_FILE")"
+PORT="$(cat "$PORT_FILE")"
+# A page opened in an Android device's browser reaches the host's loopback
+# only through `adb reverse`. No adb, or no device, leaves nothing to do. Each
+# call is cut off after a few seconds: a device that is still booting can
+# block it, and the flow's own device doesn't need that one. (perl's alarm:
+# macOS has no `timeout`; perl ends the call itself, so the shell reports no
+# killed job.)
+if command -v adb >/dev/null 2>&1; then
+    for serial in $(adb devices 2>/dev/null | awk 'NR > 1 && $2 == "device" {print $1}'); do
+        perl -e '$p = fork; exec @ARGV unless $p; $SIG{ALRM} = sub { kill 9, $p };
+                 alarm 5; waitpid $p, 0' \
+            adb -s "$serial" reverse "tcp:$PORT" "tcp:$PORT" >/dev/null 2>&1 || true
+    done
+fi
+
+printf 'http://127.0.0.1:%s/' "$PORT"

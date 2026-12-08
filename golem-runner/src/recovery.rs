@@ -373,6 +373,14 @@ impl PlatformDriver for WitnessDriver<'_> {
         self.inner.open_url(url).await
     }
 
+    async fn open_url_in(&self, url: &str, bundle_id: &str) -> anyhow::Result<()> {
+        self.inner.open_url_in(url, bundle_id).await
+    }
+
+    fn browser_bundle(&self) -> Option<&'static str> {
+        self.inner.browser_bundle()
+    }
+
     async fn push_notification(
         &self,
         title: &str,

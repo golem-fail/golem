@@ -436,6 +436,12 @@ const INSPECTOR_QUIET_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 /// answer is skipped, not waited on for the full inspector timeout.
 const PAGE_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// Safari, or the browser sheets an app shows: one page on screen at a time,
+/// among pages that are the user's own tabs.
+fn is_browser(bundle_id: &str) -> bool {
+    bundle_id == crate::IOS_BROWSER || bundle_id == crate::ios::BROWSER_SHEET_BUNDLE
+}
+
 /// How long to wait for a listing golem asked for.
 const LISTING_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
@@ -673,16 +679,36 @@ impl WebKitInspector {
         self.close_page().await?;
         let mut probed = Vec::new();
         let mut unanswered = Vec::new();
-        for page in pages.iter().filter(|p| p.is_candidate()) {
+        // A browser shows one tab at a time, so its first visible page is the
+        // one: newest first, the likeliest to be on screen. Probing the rest
+        // would cost each background tab, frozen ones up to the probe's
+        // timeout, on every selection. An app's WebViews are all probed,
+        // since two on screen at once must be told apart.
+        let browser = is_browser(&self.bundle_id);
+        let mut candidates: Vec<&ListedPage> = pages.iter().filter(|p| p.is_candidate()).collect();
+        if browser {
+            candidates.reverse();
+        }
+        for page in candidates {
             self.open_page(page.page_id).await?;
-            match self
+            let visible = match self
                 .evaluate_js_within("document.visibilityState", PAGE_PROBE_TIMEOUT)
                 .await
             {
-                Ok(state) => probed.push((page.page_id, state == "visible")),
-                Err(_) => unanswered.push(page.url.clone()),
-            }
+                Ok(state) => {
+                    probed.push((page.page_id, state == "visible"));
+                    state == "visible"
+                }
+                Err(_) => {
+                    unanswered.push(page.url.clone());
+                    false
+                }
+            };
             self.close_page().await?;
+            if browser && visible {
+                unanswered.clear();
+                break;
+            }
         }
         let choice = choose_page(&probed);
         if let PageChoice::One(id) = choice {

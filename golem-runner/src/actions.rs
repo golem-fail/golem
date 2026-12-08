@@ -81,7 +81,7 @@ pub async fn execute_action(
         "press" => handle_press(step, driver).await,
         "screenshot" => handle_screenshot(step, driver).await,
         "add_media" => handle_add_media(step, driver).await,
-        "open_link" => handle_open_link(step, driver).await,
+        "open_link" => handle_open_link(step, driver, apps).await,
         "push_notification" => handle_push_notification(step, driver).await,
         "bash" => handle_bash(step, vars, ctx).await,
         "run" => handle_run(step, vars, ctx).await,

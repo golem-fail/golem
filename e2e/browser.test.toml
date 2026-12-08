@@ -1,0 +1,43 @@
+[flow]
+name = "The device's browser as an app"
+tags = ["cross-platform", "webview", "browser"]
+
+# `browser` is Safari on iOS and Chrome on Android, with no [[apps]] entry. The
+# flow opens a page in it, drives the page with the usual steps, and follows
+# the page's link back into test-app-b, whose "signin:" row shows the code only
+# that link hands it.
+[[flow.apps]]
+name = "app-b"
+bundle = "fail.golem.testb"
+install_script = { ios = "scripts/install-app-b-ios.sh", android = "scripts/install-app-b-android.sh" }
+[[flow.apps.devices]]
+os = ["ios:latest", "android:latest"]
+type = "phone"
+
+[[block]]
+name = "browser"
+steps = [
+  # Prints the URL; `save_to` captures stdout, so the port is never guessed.
+  { action = "run", script = "scripts/serve-loopback.sh", save_to = "portal" },
+  # The row the link's code lands in.
+  { action = "tap", on_text = "Web" },
+  { action = "assert_visible", on_text = "signin:none" },
+
+  { action = "open_link", url = "${portal.stdout}signin.html", app = "browser" },
+  { action = "assert_visible", on_text = "Not signed in" },
+  { action = "type", on_accessibility_label = "Email", input = "user@example.com" },
+  { action = "tap", on_text = "Continue" },
+  { action = "assert_visible", on_text = "Signed in as user@example.com" },
+
+  { action = "tap", on_text = "Back to the app" },
+  # Safari asks before it opens another app; Chrome doesn't.
+  { action = "accept_alert", if_fail = "ignore" },
+  # Read the app again; it is already in front, so this doesn't restart it.
+  { action = "launch", app = "app-b" },
+  { action = "assert_visible", on_text = "signin:42" },
+]
+
+[[teardown]]
+steps = [
+  { action = "run", script = "scripts/stop-loopback.sh" },
+]
