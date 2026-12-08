@@ -19,8 +19,6 @@ pub mod tree;
 
 use std::path::{Path, PathBuf};
 
-use anyhow::Context;
-
 use cli::{Cli, Commands};
 use discovery::TagFilter;
 use golem_orchestrator::suite::SuiteConfig;
@@ -532,6 +530,7 @@ pub(crate) fn daemon_starter() -> Box<dyn golem_orchestrator::daemon::DaemonStar
 /// flag (the hidden flag is inert there).
 #[cfg(debug_assertions)]
 fn resolve_stub(path: Option<&Path>) -> anyhow::Result<Option<Vec<u32>>> {
+    use anyhow::Context;
     match path {
         None => Ok(None),
         Some(p) => {
