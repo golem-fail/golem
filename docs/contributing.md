@@ -10,7 +10,7 @@ Run these after coding, before committing:
 
 - **Format:** `cargo fmt --all -- --check`. Uses the toolchain pinned in `rust-toolchain.toml`, so it matches CI exactly. See [Git hooks](#git-hooks-optional) for an opt-in pre-push check.
 - **Unit tests:** `cargo t` (nextest, debug). **Not** `cargo test --release` — nextest debug is far faster. Output shows only fail/retry/slow by default; add `--status-level pass` for full output.
-- **Lint:** `cargo clippy --workspace --all-targets`. The workspace denies `unwrap_used` — no `.unwrap()` in non-test code.
+- **Lint:** `cargo clippy --workspace --all-targets -- -D warnings`. CI fails on any warning. The workspace also denies `unwrap_used` — no `.unwrap()` in non-test code.
 - **iOS companion Swift changes** (`companions/ios`): `./scripts/test-ios-companion.sh` (Swift Testing on a simulator). `cargo t` does **not** cover Swift.
 - **E2E** per the matrix below, run live on a simulator/emulator.
 

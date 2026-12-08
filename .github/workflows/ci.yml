@@ -126,11 +126,10 @@ jobs:
       - uses: actions/checkout@v5
       - run: rustup show
       - uses: Swatinem/rust-cache@v2
-      # Matches the documented gate. clippy fails on the workspace's
-      # `unwrap_used = deny`; plain warnings don't block (some are legitimately
-      # platform-specific, e.g. a cast that's redundant on Linux but needed on
-      # macOS). Add `-- -D warnings` later if the repo does a warning-clean pass.
-      - run: cargo clippy --workspace --all-targets
+      # Warnings fail the gate, so none build up unseen. A lint that is
+      # legitimately platform-specific (a cast redundant on Linux but needed
+      # on macOS) gets a targeted `#[allow]` at the site, not a looser gate.
+      - run: cargo clippy --workspace --all-targets -- -D warnings
       # The browser engine is on by default, so the `--no-default-features`
       # build — the one that reports H501 instead of driving Chrome — is never
       # compiled above. Typecheck it here so that path can't bit-rot unnoticed.
