@@ -1141,6 +1141,75 @@ fn content_inset_applied(
     layout_height_pt + i64::from(native_safe_area_top) <= i64::from(webview_height) + 1
 }
 
+/// What the traversal script's `meta` reports about how the page is laid out
+/// in its web view, in CSS px.
+#[derive(Debug, Default)]
+struct PageGeometry {
+    /// The CSS `env(safe-area-inset-*)` probe: non-zero when the page
+    /// declared `viewport-fit=cover`, so its layout viewport extends behind
+    /// the status bar / Dynamic Island.
+    css_safe_area_left: i32,
+    css_safe_area_top: i32,
+    /// How far iOS shifted the visual viewport, e.g. for the soft keyboard.
+    vv_offset_left: i32,
+    vv_offset_top: i32,
+    layout_width: i32,
+    layout_height: i32,
+}
+
+impl PageGeometry {
+    fn from_meta(meta: Option<&serde_json::Value>) -> Self {
+        let dim = |group: &str, key: &str| {
+            meta.and_then(|m| m.get(group))
+                .and_then(|g| g.get(key))
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0) as i32
+        };
+        Self {
+            css_safe_area_left: dim("cssSafeAreaInset", "left"),
+            css_safe_area_top: dim("cssSafeAreaInset", "top"),
+            vv_offset_left: dim("visualViewport", "offsetLeft"),
+            vv_offset_top: dim("visualViewport", "offsetTop"),
+            layout_width: dim("layoutViewport", "width"),
+            layout_height: dim("layoutViewport", "height"),
+        }
+    }
+}
+
+/// Where the page's CSS origin sits on screen. `webview_bounds_top` already
+/// has `native_safe_area_top` folded in by `ios.rs`; this decides how much
+/// of that inset the page really sits below. Taking both the fold-out for a
+/// web view that does not inset its content and the cover-page cancel here,
+/// from the one `native_safe_area_top`, keeps the two from disagreeing
+/// about the amount.
+fn page_screen_offset(
+    webview_bounds_left: i32,
+    webview_bounds_top: i32,
+    webview_size: Option<(i32, i32)>,
+    native_safe_area_top: i32,
+    page: &PageGeometry,
+) -> (i32, i32) {
+    let (webview_bounds_top, native_safe_area_top) = if content_inset_applied(
+        page.layout_width,
+        page.layout_height,
+        webview_size,
+        native_safe_area_top,
+    ) {
+        (webview_bounds_top, native_safe_area_top)
+    } else {
+        (webview_bounds_top - native_safe_area_top, 0)
+    };
+    webview_screen_offset(
+        webview_bounds_left,
+        webview_bounds_top,
+        page.css_safe_area_left,
+        page.css_safe_area_top,
+        native_safe_area_top,
+        page.vv_offset_left,
+        page.vv_offset_top,
+    )
+}
+
 /// Fetch the live DOM tree from an iOS WKWebView via WebKit Inspector.
 ///
 /// Connects to the simulator's inspector socket, evaluates the DOM traversal
@@ -1217,79 +1286,20 @@ pub(crate) async fn fetch_webview_dom(
         .and_then(|v| v.get("scale"))
         .and_then(|v| v.as_f64())
         .unwrap_or(1.0);
-    // iOS shifts the visual viewport (not the layout viewport) when the
-    // soft keyboard pops up over a focused input — `getBoundingClientRect`
-    // still returns layout-viewport coords, but the user sees the page at
-    // `(bcr.top - vv.offsetTop)`. Subtracting these aligns DOM bounds with
-    // what's actually on screen.
-    let vv_offset_top = wrapper
-        .get("meta")
-        .and_then(|m| m.get("visualViewport"))
-        .and_then(|v| v.get("offsetTop"))
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0) as i32;
-    let vv_offset_left = wrapper
-        .get("meta")
-        .and_then(|m| m.get("visualViewport"))
-        .and_then(|v| v.get("offsetLeft"))
-        .and_then(|v| v.as_f64())
-        .unwrap_or(0.0) as i32;
-
-    // CSS env(safe-area-inset-top) probe — non-zero when the page declared
-    // `viewport-fit=cover`, so the layout viewport extends behind the
-    // status bar / dynamic island. Caller already added the native
-    // safe-area to `webview_bounds_top` (correct for the no-cover case);
-    // when the page IS cover, we cancel that double-count by subtracting
-    // the same value back out.
-    let css_safe_area_top = wrapper
-        .get("meta")
-        .and_then(|m| m.get("cssSafeAreaInset"))
-        .and_then(|v| v.get("top"))
-        .and_then(|v| v.as_i64())
-        .unwrap_or(0) as i32;
-    let css_safe_area_left = wrapper
-        .get("meta")
-        .and_then(|m| m.get("cssSafeAreaInset"))
-        .and_then(|v| v.get("left"))
-        .and_then(|v| v.as_i64())
-        .unwrap_or(0) as i32;
-
-    let layout = wrapper.get("meta").and_then(|m| m.get("layoutViewport"));
-    let layout_dim = |k: &str| {
-        layout
-            .and_then(|l| l.get(k))
-            .and_then(|v| v.as_i64())
-            .unwrap_or(0) as i32
-    };
-    // `ios.rs` folded the native inset in on the assumption that the page
-    // starts below it. Un-fold it for a web view that does not inset its
-    // content, so the cover-page cancel below has nothing left to cancel.
-    let (webview_bounds_top, native_safe_area_top) = if content_inset_applied(
-        layout_dim("width"),
-        layout_dim("height"),
-        webview_size,
-        native_safe_area_top,
-    ) {
-        (webview_bounds_top, native_safe_area_top)
-    } else {
-        (webview_bounds_top - native_safe_area_top, 0)
-    };
-
+    let page = PageGeometry::from_meta(wrapper.get("meta"));
     if let Some(mut tree) = wrapper.get("tree").cloned() {
         if (vv_scale - 1.0).abs() > 0.01 {
             crate::cdp::scale_bounds_by_dpr(&mut tree, vv_scale);
         }
-        let (dx, dy) = webview_screen_offset(
+        let (dx, dy) = page_screen_offset(
             webview_bounds_left,
             webview_bounds_top,
-            css_safe_area_left,
-            css_safe_area_top,
+            webview_size,
             native_safe_area_top,
-            vv_offset_left,
-            vv_offset_top,
+            &page,
         );
         crate::cdp::offset_bounds(&mut tree, dx, dy);
-        DomRead::Dom(tree, css_safe_area_top)
+        DomRead::Dom(tree, page.css_safe_area_top)
     } else {
         DomRead::Lost
     }
@@ -1488,6 +1498,70 @@ mod tests {
         assert!(content_inset_applied(0, 0, Some((402, 874)), 62));
         assert!(content_inset_applied(402, 874, None, 62));
         assert!(content_inset_applied(402, 874, Some((402, 874)), 0));
+    }
+
+    // page_screen_offset: top-anchored / embedded web view x cover /
+    // non-cover page. iPhone 17 / iOS 26.5 numbers: a 62pt native top inset,
+    // which `ios.rs` has already folded into the web view's top. A web view
+    // embedded below a native header sits clear of the status bar, so iOS
+    // neither insets its content nor reports a CSS safe-area inset for it.
+
+    fn laid_out(css_top: i32, layout_height: i32) -> PageGeometry {
+        PageGeometry {
+            css_safe_area_top: css_top,
+            layout_width: 402,
+            layout_height,
+            ..PageGeometry::default()
+        }
+    }
+
+    #[test]
+    fn a_top_anchored_web_view_puts_a_plain_page_below_the_inset() {
+        // Frame at 0, 402x874; content inset, so the layout is 874 - 62 - 34.
+        let (_, dy) = page_screen_offset(0, 62, Some((402, 874)), 62, &laid_out(0, 778));
+        assert_eq!(dy, 62);
+    }
+
+    #[test]
+    fn a_top_anchored_web_view_puts_a_cover_page_at_the_screen_top() {
+        let (_, dy) = page_screen_offset(0, 62, Some((402, 874)), 62, &laid_out(62, 874));
+        assert_eq!(dy, 0);
+    }
+
+    #[test]
+    fn an_embedded_web_view_puts_a_plain_page_at_its_frame() {
+        // Frame at 174, 402x700, fully laid out: the folded-in 62 comes out.
+        let (_, dy) = page_screen_offset(0, 174 + 62, Some((402, 700)), 62, &laid_out(0, 700));
+        assert_eq!(dy, 174, "the native inset SHALL NOT be added (was 236)");
+    }
+
+    #[test]
+    fn an_embedded_web_view_puts_a_cover_page_at_its_frame() {
+        // viewport-fit=cover changes nothing below the status bar: env() is 0.
+        let (_, dy) = page_screen_offset(0, 174 + 62, Some((402, 700)), 62, &laid_out(0, 700));
+        assert_eq!(dy, 174);
+    }
+
+    #[test]
+    fn page_geometry_reads_the_traversal_meta() {
+        let meta = serde_json::json!({
+            "cssSafeAreaInset": { "top": 62, "left": 4 },
+            "visualViewport": { "scale": 1.0, "offsetLeft": 2.0, "offsetTop": 46.5 },
+            "layoutViewport": { "width": 402, "height": 778 },
+        });
+        let g = PageGeometry::from_meta(Some(&meta));
+        assert_eq!(
+            (
+                g.css_safe_area_left,
+                g.css_safe_area_top,
+                g.vv_offset_left,
+                g.vv_offset_top
+            ),
+            (4, 62, 2, 46)
+        );
+        assert_eq!((g.layout_width, g.layout_height), (402, 778));
+        let empty = PageGeometry::from_meta(None);
+        assert_eq!((empty.css_safe_area_top, empty.layout_height), (0, 0));
     }
 
     #[test]
