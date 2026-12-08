@@ -889,9 +889,6 @@ fn render_queue_wait_with_color(
 ) -> String {
     use std::fmt::Write;
     const INDENT: &str = "             ";
-    // Rows and the tally sit one level inside the section divider, so the
-    // per-(test, device) granularity reads as nested under "per test".
-    const ROW_INDENT: &str = "  ";
     const DIM: &str = "\x1b[2m";
     const RESET: &str = "\x1b[0m";
 

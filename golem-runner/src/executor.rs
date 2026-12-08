@@ -468,7 +468,7 @@ pub(crate) fn interpolate_for_run(
 /// 2. Execute all steps in the current block via [`execute_step_with_policy`].
 /// 3. After all steps complete:
 ///    a. If the block has `branch` arms, go where [`evaluate_branch`] says: the
-///       first arm that matches, else the else arm or `next`, else fail (F406).
+///    first arm that matches, else the else arm or `next`, else fail (F406).
 ///    b. If the block has `next`, jump to that named block.
 ///    c. Otherwise, fall through to the next block in document order.
 /// 4. When no more blocks remain, the flow ends successfully.
@@ -2184,6 +2184,7 @@ fn chrono_now() -> String {
 /// ever changing `success` (teardown is isolated from the verdict, per
 /// [`crate::teardown::TeardownResult`]). This is the seam the CLI run path
 /// uses; `--no-teardown` maps to `run_teardown = false`.
+#[allow(clippy::too_many_arguments)]
 pub async fn execute_flow_with_teardown<'a>(
     flow: &'a FlowFile,
     driver: &dyn PlatformDriver,

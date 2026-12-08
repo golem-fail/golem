@@ -1373,8 +1373,6 @@ mod tests {
         );
     }
 
-    // 10. keyword: no-color path left-pads label to 4 chars.
-    #[test]
     // suite_summary_body — the flow-run level of the end-of-suite block.
     // #64: three granularities render in adjacent lines, so this line has to
     // say which one it is.
@@ -1440,6 +1438,7 @@ mod tests {
         );
     }
 
+    // 10. keyword: no-color path left-pads label to 4 chars.
     #[test]
     fn keyword_no_color_left_pads_to_four() {
         assert_eq!(

@@ -134,14 +134,7 @@ fn outcome_shape(v: &serde_json::Value) -> serde_json::Value {
 #[test]
 fn daemon_and_in_process_runs_report_the_same_outcome() {
     let in_process = run_stub("", &[]);
-    let via_daemon = run_stub_opts(
-        "",
-        &[],
-        StubOpts {
-            daemon: true,
-            ..Default::default()
-        },
-    );
+    let via_daemon = run_stub_opts("", &[], StubOpts { daemon: true });
 
     assert_eq!(
         in_process.code, via_daemon.code,
@@ -160,14 +153,7 @@ fn daemon_and_in_process_agree_on_a_failing_run() {
     // Parity has to hold for the failure path too — that's where the two
     // paths could diverge on exit code or on which flow is blamed.
     let in_process = run_stub("fail_on_runs = [1]", &[]);
-    let via_daemon = run_stub_opts(
-        "fail_on_runs = [1]",
-        &[],
-        StubOpts {
-            daemon: true,
-            ..Default::default()
-        },
-    );
+    let via_daemon = run_stub_opts("fail_on_runs = [1]", &[], StubOpts { daemon: true });
 
     assert_eq!(in_process.code, 1, "the scripted failure SHALL exit 1");
     assert_eq!(via_daemon.code, 1, "…via the daemon too");

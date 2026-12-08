@@ -141,6 +141,7 @@ pub struct ParseFailure {
 /// installed) rather than tripping the coverage feasibility check against
 /// whatever the host happens to have booted. The `StubDriver` supplies the
 /// synthetic device downstream at slot-build time.
+#[allow(clippy::too_many_arguments)]
 pub async fn plan(
     flow_paths: &[PathBuf],
     project_apps: &[ProjectAppConfig],

@@ -709,6 +709,31 @@ impl CommandRunner for FakeCommandRunner {
     }
 }
 
+struct FakeStreamingChild {
+    /// `None` = never exits.
+    exit: Option<i32>,
+    killed: Arc<Mutex<bool>>,
+}
+
+#[async_trait]
+impl StreamingChild for FakeStreamingChild {
+    async fn wait(&mut self) -> std::io::Result<ExitOutcome> {
+        match self.exit {
+            Some(code) => Ok(ExitOutcome {
+                success: code == 0,
+                code: Some(code),
+            }),
+            // Never resolves, so the caller's own timeout is what ends the
+            // wait — the only way a fake can exercise a timeout-and-kill path.
+            None => std::future::pending().await,
+        }
+    }
+
+    async fn kill(&mut self) {
+        *self.killed.lock().expect("killed lock poisoned") = true;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1013,30 +1038,5 @@ mod tests {
             "outer"
         );
         drop(outer_guard);
-    }
-}
-
-struct FakeStreamingChild {
-    /// `None` = never exits.
-    exit: Option<i32>,
-    killed: Arc<Mutex<bool>>,
-}
-
-#[async_trait]
-impl StreamingChild for FakeStreamingChild {
-    async fn wait(&mut self) -> std::io::Result<ExitOutcome> {
-        match self.exit {
-            Some(code) => Ok(ExitOutcome {
-                success: code == 0,
-                code: Some(code),
-            }),
-            // Never resolves, so the caller's own timeout is what ends the
-            // wait — the only way a fake can exercise a timeout-and-kill path.
-            None => std::future::pending().await,
-        }
-    }
-
-    async fn kill(&mut self) {
-        *self.killed.lock().expect("killed lock poisoned") = true;
     }
 }
