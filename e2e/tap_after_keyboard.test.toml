@@ -43,12 +43,15 @@ name = "tap_with_keep_keyboard"
 steps = [
   # `keep_keyboard` skips both dismissals golem does on its own — the pre-tap
   # one and the resolver's occlusion recovery — for steps that act on the
-  # focused field (a keyboard accessory / toolbar control). "Reset fields" sits
-  # above the keyboard, so the tap must still land with the panel up; a
-  # regression that made keep_keyboard swallow the tap shows as the field
-  # keeping its value.
-  { action = "type", on_text = "Search", input = "kbkeep-one" },
-  { action = "assert_visible", on_text = "kbkeep-one" },
-  { action = "tap", on_text = "Reset fields", keep_keyboard = true },
-  { action = "assert_not_visible", on_text = "kbkeep-one" },
+  # focused field (a keyboard accessory / toolbar control). Every field here
+  # sits near the top of the page, where a phone keyboard can't cover it.
+  # The backspace edits whichever field has focus: a tap that keep_keyboard
+  # swallows leaves Password focused, so Email keeps its last character and
+  # the assert_not_visible fails.
+  { action = "type", on_text = "Enter email", input = "kbkeep-mail" },
+  { action = "type", on_text = "Password", input = "kbkeep-pass" },
+  { action = "tap", on_text = "kbkeep-mail", keep_keyboard = true },
+  { action = "backspace" },
+  { action = "assert_visible", on_text = "kbkeep-mai" },
+  { action = "assert_not_visible", on_text = "kbkeep-mail" },
 ]
