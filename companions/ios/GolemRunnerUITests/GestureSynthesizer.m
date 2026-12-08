@@ -8,6 +8,11 @@
 - (instancetype)initForTouchAtPoint:(CGPoint)point offset:(NSTimeInterval)offset;
 - (void)moveToPoint:(CGPoint)point atOffset:(NSTimeInterval)offset;
 - (void)liftUpAtOffset:(NSTimeInterval)offset;
+- (instancetype)initForTextInput;
+- (void)typeText:(NSString *)text
+        atOffset:(NSTimeInterval)offset
+     typingSpeed:(NSUInteger)typingSpeed
+    shouldRedact:(BOOL)shouldRedact;
 @end
 
 @interface XCSynthesizedEventRecord : NSObject
@@ -78,6 +83,26 @@
 
     } @catch (NSException *exception) {
         NSLog(@"[golem] Exception: %@ - %@", exception.name, exception.reason);
+        if (error) {
+            *error = [NSError errorWithDomain:@"GestureSynthesizer"
+                                         code:99
+                                     userInfo:@{NSLocalizedDescriptionKey:
+                [NSString stringWithFormat:@"Exception: %@ - %@", exception.name, exception.reason]}];
+        }
+        return NO;
+    }
+}
+
++ (BOOL)typeText:(NSString *)text error:(NSError *__autoreleasing *)error {
+    @try {
+        XCSynthesizedEventRecord *eventRecord =
+            [[XCSynthesizedEventRecord alloc] initWithName:@"golem-type"
+                                      interfaceOrientation:UIInterfaceOrientationPortrait];
+        XCPointerEventPath *path = [[XCPointerEventPath alloc] initForTextInput];
+        [path typeText:text atOffset:0 typingSpeed:60 shouldRedact:NO];
+        [eventRecord addPointerEventPath:path];
+        return [eventRecord synthesizeWithError:error];
+    } @catch (NSException *exception) {
         if (error) {
             *error = [NSError errorWithDomain:@"GestureSynthesizer"
                                          code:99

@@ -1372,14 +1372,43 @@ fn parse_launcher_component(output: &str, bundle_id: &str) -> Option<String> {
 }
 
 /// The package of the resumed activity in `dumpsys activity activities`.
+/// The app the user is in: the one whose task holds the resumed activity. A
+/// Custom Tab the app opens (a sign-in, say) runs in the app's own task, so it
+/// counts as the app, though its activity is the browser's. Without a task
+/// line, the resumed activity's own package.
 fn resumed_package(dumpsys: &str) -> Option<String> {
-    dumpsys
+    let resumed = dumpsys
         .lines()
         .map(str::trim)
-        .find(|l| l.starts_with("topResumedActivity=") || l.starts_with("ResumedActivity:"))
-        .and_then(|l| l.split_whitespace().find(|w| w.contains('/')))
+        .find(|l| l.starts_with("topResumedActivity=") || l.starts_with("ResumedActivity:"))?;
+    let activity_package = resumed
+        .split_whitespace()
+        .find(|w| w.contains('/'))
         .and_then(|w| w.split('/').next())
-        .map(str::to_string)
+        .map(str::to_string);
+    // `… u0 com.android.chrome/….CustomTabActivity t178}`: in task 178, whose
+    // line reads `* Task{… #178 … A=10214:com.example.app …}`.
+    let task_owner = resumed
+        .split_whitespace()
+        .find_map(|w| {
+            w.trim_end_matches('}')
+                .strip_prefix('t')?
+                .parse::<u32>()
+                .ok()
+        })
+        .and_then(|task| {
+            let id = format!("#{task}");
+            dumpsys
+                .lines()
+                .map(str::trim)
+                .filter(|l| l.starts_with("* Task{"))
+                .find(|l| l.split_whitespace().any(|w| w == id))?
+                .split_whitespace()
+                .find_map(|w| w.strip_prefix("A="))?
+                .split_once(':')
+                .map(|(_, package)| package.to_string())
+        });
+    task_owner.or(activity_package)
 }
 
 #[cfg(test)]
@@ -1405,6 +1434,22 @@ mod tests {
         *driver.cdp.lock().expect("cdp mutex") = CdpLifecycle::Ready(CdpState { port: 9222 });
         let _ = driver.clear_app_data("com.example").await;
         assert!(cdp_is_idle(&driver), "clear_app_data SHALL too");
+    }
+
+    #[test]
+    fn a_custom_tab_in_the_apps_task_is_the_app() {
+        let out = "  * Task{7c0f286 #178 type=standard A=10214:com.example.app U=0 visible=true sz=2}\n\
+                   \x20   topResumedActivity=ActivityRecord{1090 u0 com.android.chrome/org.chromium.chrome.browser.customtabs.CustomTabActivity t178}\n\
+                   \x20 * Task{4829fe8 #177 type=standard A=10217:com.example.other U=0 visible=false sz=1}\n";
+        assert_eq!(resumed_package(out).as_deref(), Some("com.example.app"));
+
+        let own_task = "  * Task{1 #180 type=standard A=10100:com.android.chrome U=0 visible=true sz=1}\n\
+                        \x20   topResumedActivity=ActivityRecord{2 u0 com.android.chrome/com.google.android.apps.chrome.Main t180}\n";
+        assert_eq!(
+            resumed_package(own_task).as_deref(),
+            Some("com.android.chrome"),
+            "the browser in its own task SHALL be the browser"
+        );
     }
 
     #[test]

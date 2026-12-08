@@ -42,17 +42,31 @@ pub fn detect_anr(el: &Element) -> bool {
 /// hint. The alerts go under one [`SYSTEM_ALERTS`] node, the root's last
 /// child, drawn on top.
 pub fn cover_with_alerts(root: &mut Element, alerts: Vec<Element>) {
+    if alerts.is_empty() {
+        return;
+    }
+    cover(root, SYSTEM_ALERTS, alerts);
+}
+
+/// Put a browser sheet (iOS: an `ASWebAuthenticationSession` sign-in or an
+/// `SFSafariViewController`, shown by another process) over the app's tree.
+/// The sheet is part of the app's journey, so steps target it like the app,
+/// and the app under it leaves the visible tree as [`cover_with_alerts`]
+/// does. The sheet goes under one [`BROWSER_SHEET`] node; an alert over the
+/// sheet covers it in turn.
+pub fn cover_with_sheet(root: &mut Element, sheet: Element) {
+    cover(root, BROWSER_SHEET, sheet.children);
+}
+
+fn cover(root: &mut Element, element_type: &str, children: Vec<Element>) {
     fn hide(e: &mut Element) {
         e.visible_bounds = Some(golem_element::Bounds::new(0, 0, 0, 0));
         e.hit_points.clear();
         e.children.iter_mut().for_each(hide);
     }
-    if alerts.is_empty() {
-        return;
-    }
     root.children.iter_mut().for_each(hide);
     root.children.push(Element {
-        element_type: SYSTEM_ALERTS.to_string(),
+        element_type: element_type.to_string(),
         text: None,
         accessibility_label: None,
         accessibility_id: None,
@@ -65,13 +79,17 @@ pub fn cover_with_alerts(root: &mut Element, alerts: Vec<Element>) {
         visible_bounds: None,
         hit_points: Vec::new(),
         drawing_order: None,
-        children: alerts,
+        children,
     });
 }
 
 /// The element type of the node [`cover_with_alerts`] holds the OS's alerts
 /// under, which tells them from an alert the app draws.
 pub const SYSTEM_ALERTS: &str = "system_alerts";
+
+/// The element type of the node [`cover_with_sheet`] holds a browser sheet
+/// under.
+pub const BROWSER_SHEET: &str = "browser_sheet";
 
 /// An alert the OS draws over the app (iOS SpringBoard). It is answered only
 /// through the system-alert endpoint: a tap through the app fires XCTest's
@@ -300,6 +318,61 @@ mod tests {
             find_app_alert(&root).is_none(),
             "and not as one the app draws"
         );
+    }
+
+    fn visible_texts(root: &Element) -> Vec<String> {
+        filter_viewport(root, &Viewport::from_root(root))
+            .children
+            .iter()
+            .filter_map(|e| e.text.clone())
+            .collect()
+    }
+
+    fn app_with_sheet() -> Element {
+        let mut root = parse(serde_json::json!({
+            "element_type": "window", "bounds": {"x": 0, "y": 0, "width": 400, "height": 800},
+            "children": [{"element_type": "button", "text": "Sign in",
+                          "bounds": {"x": 10, "y": 100, "width": 100, "height": 44}}]
+        }));
+        let sheet = parse(serde_json::json!({
+            "element_type": "window", "bounds": {"x": 0, "y": 0, "width": 400, "height": 800},
+            "children": [{"element_type": "button", "text": "Continue with email",
+                          "bounds": {"x": 20, "y": 300, "width": 200, "height": 44}}]
+        }));
+        cover_with_sheet(&mut root, sheet);
+        root
+    }
+
+    #[test]
+    fn a_browser_sheet_covers_the_app_and_is_targeted_like_it() {
+        let root = app_with_sheet();
+        assert_eq!(visible_texts(&root), ["Continue with email"]);
+        assert_eq!(
+            root.children[0].bounds,
+            Bounds::new(10, 100, 100, 44),
+            "the app SHALL stay in the full tree, as a hint"
+        );
+        assert!(
+            find_system_alert(&root).is_none() && find_alert(&root).is_none(),
+            "a sheet SHALL NOT read as an alert"
+        );
+    }
+
+    #[test]
+    fn an_alert_over_a_browser_sheet_covers_the_sheet() {
+        let mut root = app_with_sheet();
+        let alert = parse(serde_json::json!({
+            "element_type": "alert", "text": "“App” Wants to Use “example.com” to Sign In",
+            "bounds": {"x": 40, "y": 350, "width": 320, "height": 190},
+            "children": [{"element_type": "button", "text": "Continue",
+                          "bounds": {"x": 200, "y": 480, "width": 140, "height": 48}}]
+        }));
+        cover_with_alerts(&mut root, vec![alert]);
+        assert_eq!(
+            visible_texts(&root),
+            ["“App” Wants to Use “example.com” to Sign In", "Continue"]
+        );
+        assert!(find_system_alert(&root).is_some());
     }
 
     #[test]

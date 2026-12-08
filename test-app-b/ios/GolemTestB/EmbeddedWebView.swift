@@ -1,3 +1,4 @@
+import AuthenticationServices
 import SwiftUI
 import WebKit
 
@@ -112,6 +113,7 @@ struct EmbeddedWebViewScreen: View {
             .padding(.horizontal)
             .frame(height: 60)
             .background(Color(white: 0.9))
+            SignInRow()
             Spacer()
         }
     }
@@ -138,4 +140,49 @@ private struct KeptView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: WKWebView, context: Context) {}
+}
+
+/// Signs in through a browser sheet (`ASWebAuthenticationSession`) at the URL
+/// typed in, and shows the `code` the page hands back on `golemtestb://`.
+private struct SignInRow: View {
+    @State private var url = ""
+    @State private var result = "none"
+    @State private var session: ASWebAuthenticationSession?
+
+    var body: some View {
+        VStack(alignment: .leading) {
+            HStack {
+                TextField("Sign-in URL", text: $url)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .frame(minHeight: 44)
+                Button("Sign in") { start() }
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            Text("signin:\(result)")
+        }
+        .padding()
+    }
+
+    private func start() {
+        guard let url = URL(string: url) else { return }
+        let session = ASWebAuthenticationSession(url: url, callbackURLScheme: "golemtestb") { callback, _ in
+            let code = callback.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false) }?
+                .queryItems?.first { $0.name == "code" }?.value
+            result = code ?? "cancelled"
+        }
+        session.presentationContextProvider = SignInAnchor.shared
+        self.session = session
+        session.start()
+    }
+}
+
+private final class SignInAnchor: NSObject, ASWebAuthenticationPresentationContextProviding {
+    static let shared = SignInAnchor()
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow }
+            .first ?? ASPresentationAnchor()
+    }
 }

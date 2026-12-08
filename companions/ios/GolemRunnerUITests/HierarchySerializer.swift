@@ -15,6 +15,19 @@ enum HierarchySerializer {
         return snapshot.children.map { serializeNode($0) }
     }
 
+    /// The process that shows a browser sheet over an app: an
+    /// `ASWebAuthenticationSession` sign-in or an `SFSafariViewController`.
+    static let browserSheetBundle = "com.apple.SafariViewService"
+
+    /// The browser sheet's process while a sheet shows, else nil. Its
+    /// `state` costs nothing to read, so every /hierarchy can ask; it is
+    /// `.runningForeground` only while a sheet is up. Never activate it: as
+    /// an app of its own it comes up as a blank screen and the sheet goes.
+    static func browserSheet() -> XCUIApplication? {
+        let sheet = XCUIApplication(bundleIdentifier: browserSheetBundle)
+        return sheet.state == .runningForeground ? sheet : nil
+    }
+
     /// Serialize any system alerts presented by SpringBoard (deep-link
     /// "Open in <App>?" confirms, photo-library prompts, etc.). These
     /// are owned by `com.apple.springboard`, not the app under test, so

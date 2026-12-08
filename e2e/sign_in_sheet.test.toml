@@ -1,0 +1,45 @@
+[flow]
+name = "Sign-in sheet over the app"
+tags = ["cross-platform", "webview", "native", "browser-sheet"]
+
+# test-app-b's "Web" screen signs in through a browser sheet over the app:
+# ASWebAuthenticationSession on iOS, a Chrome Custom Tab on Android. The flow
+# drives the sheet's page as part of the app, with no step saying it left the
+# app: golem lays the sheet over the app's tree, so the app's own elements
+# leave the visible tree while it shows. The page's link back hands the app a
+# code on golemtestb://, which closes the sheet.
+[[flow.apps]]
+name = "app-b"
+bundle = "fail.golem.testb"
+install_script = { ios = "scripts/install-app-b-ios.sh", android = "scripts/install-app-b-android.sh" }
+[[flow.apps.devices]]
+os = ["ios:latest", "android:latest"]
+type = "phone"
+
+[[block]]
+name = "sign_in"
+steps = [
+  # Prints the URL; `save_to` captures stdout, so the port is never guessed.
+  { action = "run", script = "scripts/serve-loopback.sh", save_to = "portal" },
+  { action = "tap", on_text = "Web" },
+  { action = "type", on_text = "Sign-in URL", input = "${portal.stdout}signin.html" },
+  { action = "tap", on_text = "Sign in" },
+  # iOS asks before an app signs in through a website; Android doesn't.
+  { action = "accept_alert", if_fail = "ignore" },
+  # A fresh emulator's Chrome shows its first-run screen once, before the tab.
+  { action = "tap", on_text = "Stay signed out", if_fail = "ignore", timeout = 3000 },
+  { action = "assert_visible", on_text = "Not signed in" },
+  # The sheet covers the app: its controls are not on screen.
+  { action = "assert_not_visible", on_text = "Native Header" },
+  { action = "type", on_accessibility_label = "Email", input = "user@example.com" },
+  { action = "tap", on_text = "Continue" },
+  { action = "assert_visible", on_text = "Signed in as user@example.com" },
+  { action = "tap", on_text = "Back to the app" },
+  { action = "assert_visible", on_text = "signin:42" },
+  { action = "assert_visible", on_text = "Native Header" },
+]
+
+[[teardown]]
+steps = [
+  { action = "run", script = "scripts/stop-loopback.sh" },
+]
