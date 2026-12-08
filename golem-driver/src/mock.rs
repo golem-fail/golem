@@ -492,6 +492,15 @@ impl PlatformDriver for MockPlatformDriver {
         Ok(())
     }
 
+    async fn open_url_in(&self, url: &str, bundle_id: &str) -> anyhow::Result<()> {
+        self.record_call("open_url_in", vec![url.to_string(), bundle_id.to_string()]);
+        Ok(())
+    }
+
+    fn browser_bundle(&self) -> Option<&'static str> {
+        Some("com.example.browser")
+    }
+
     async fn push_notification(
         &self,
         title: &str,

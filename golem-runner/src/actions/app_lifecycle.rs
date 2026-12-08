@@ -77,14 +77,23 @@ fn parse_launch_permissions(step: &Step) -> Result<HashMap<String, String>> {
     Ok(map)
 }
 
+/// The name a flow gives the device's browser without declaring it.
+pub(crate) const BROWSER: &str = "browser";
+
 /// Resolve the app identifier from a step to a bundle ID.
 ///
 /// The step's `app` field can be either:
 /// - A friendly name defined in `[[flow.apps]]` (e.g. `"app"`) — resolved to the bundle ID.
+/// - `"browser"`, the device's browser (`browser`, from the driver), unless the
+///   flow gives it a bundle.
 /// - A bundle ID directly (e.g. `"fail.golem.test"`) — used as-is.
 ///
 /// If `apps` is empty or the name doesn't match, the value is treated as a bundle ID.
-pub(super) fn resolve_app_bundle<'a>(step: &'a Step, apps: &'a [AppConfig]) -> Result<&'a str> {
+pub(crate) fn resolve_app_bundle<'a>(
+    step: &'a Step,
+    apps: &'a [AppConfig],
+    browser: Option<&'static str>,
+) -> Result<&'a str> {
     // No `app`: the flow's first app, which a session puts first.
     let app_ref = match step
         .app
@@ -99,17 +108,36 @@ pub(super) fn resolve_app_bundle<'a>(step: &'a Step, apps: &'a [AppConfig]) -> R
             ))
         }
     };
-
-    // Try to resolve as a friendly name first.
-    if let Some(config) = apps.iter().find(|a| a.name == app_ref) {
-        return config.bundle.as_deref().ok_or_else(|| {
+    let builtin_browser = || {
+        browser.ok_or_else(|| {
             golem_events::coded(
                 golem_events::FailureCode::ParseMissingParam,
                 anyhow::anyhow!(
-                "app '{}' has no bundle id — add one to [[flow.apps]] or to [[apps]] in golem.toml",
-                config.name),
+                    "this device has no built-in browser; give one a bundle: \
+                     [[apps]] name = \"browser\" bundle = \"…\""
+                ),
             )
-        });
+        })
+    };
+
+    // Try to resolve as a friendly name first.
+    if let Some(config) = apps.iter().find(|a| a.name == app_ref) {
+        if let Some(bundle) = config.bundle.as_deref() {
+            return Ok(bundle);
+        }
+        if app_ref == BROWSER {
+            return builtin_browser();
+        }
+        return Err(golem_events::coded(
+            golem_events::FailureCode::ParseMissingParam,
+            anyhow::anyhow!(
+                "app '{}' has no bundle id — add one to [[flow.apps]] or to [[apps]] in golem.toml",
+                config.name
+            ),
+        ));
+    }
+    if app_ref == BROWSER {
+        return builtin_browser();
     }
 
     // Fall back to treating it as a direct bundle ID.
@@ -124,7 +152,7 @@ pub(crate) async fn handle_launch(
     apps: &[AppConfig],
     ctx: &ExecutionContext<'_>,
 ) -> Result<()> {
-    let bundle_id = resolve_app_bundle(step, apps)?;
+    let bundle_id = resolve_app_bundle(step, apps, driver.browser_bundle())?;
     let permissions = parse_launch_permissions(step)?;
     // A launch carrying `permissions` is always a hard restart: iOS TCC only
     // applies grants to a stopped process, so the app must be terminated
@@ -179,7 +207,7 @@ pub(crate) async fn handle_stop(
     apps: &[AppConfig],
     ctx: &ExecutionContext<'_>,
 ) -> Result<()> {
-    let bundle_id = resolve_app_bundle(step, apps)?;
+    let bundle_id = resolve_app_bundle(step, apps, driver.browser_bundle())?;
     // As in `handle_launch`: a companion death mid-stop keeps its transport
     // code so recovery fires, rather than masking it as a stop failure.
     match driver.stop_app(bundle_id).await {
@@ -204,7 +232,7 @@ pub(crate) async fn handle_clear_data(
     driver: &dyn PlatformDriver,
     apps: &[AppConfig],
 ) -> Result<()> {
-    let bundle_id = resolve_app_bundle(step, apps)?;
+    let bundle_id = resolve_app_bundle(step, apps, driver.browser_bundle())?;
     driver.clear_app_data(bundle_id).await
 }
 
@@ -544,7 +572,7 @@ mod tests {
         step.app = Some("app".to_string());
         let apps = vec![app_config("app", Some("com.example.real"))];
 
-        let resolved = resolve_app_bundle(&step, &apps).expect("friendly name SHALL resolve");
+        let resolved = resolve_app_bundle(&step, &apps, None).expect("friendly name SHALL resolve");
         assert_eq!(
             resolved, "com.example.real",
             "friendly name SHALL resolve to the configured bundle id"
@@ -559,7 +587,7 @@ mod tests {
         step.app = Some("myFriendlyApp".to_string());
         let apps = vec![app_config("myFriendlyApp", None)];
 
-        let err = resolve_app_bundle(&step, &apps).expect_err("missing bundle SHALL error");
+        let err = resolve_app_bundle(&step, &apps, None).expect_err("missing bundle SHALL error");
         let msg = format!("{err}");
         // A distinctive name proves the offending app id is interpolated,
         // not merely that the boilerplate "app '...'" text is present.
@@ -578,11 +606,39 @@ mod tests {
         let apps = vec![app_config("other", Some("com.example.other"))];
 
         let resolved =
-            resolve_app_bundle(&step, &apps).expect("unmatched value SHALL pass through");
+            resolve_app_bundle(&step, &apps, None).expect("unmatched value SHALL pass through");
         assert_eq!(
             resolved, "direct.bundle.id",
             "an unmatched app value SHALL be used verbatim as the bundle id"
         );
+    }
+
+    #[test]
+    fn browser_names_the_devices_browser_unless_the_flow_gives_it_a_bundle() {
+        let mut step = make_step("launch");
+        step.app = Some("browser".to_string());
+        let safari = Some("com.apple.mobilesafari");
+        assert_eq!(
+            resolve_app_bundle(&step, &[], safari).expect("SHALL resolve"),
+            "com.apple.mobilesafari"
+        );
+        assert_eq!(
+            resolve_app_bundle(&step, &[app_config("browser", None)], safari)
+                .expect("a declared browser with no bundle SHALL still resolve"),
+            "com.apple.mobilesafari"
+        );
+        assert_eq!(
+            resolve_app_bundle(
+                &step,
+                &[app_config("browser", Some("com.example.otherbrowser"))],
+                safari
+            )
+            .expect("SHALL resolve"),
+            "com.example.otherbrowser",
+            "the flow's own browser SHALL win"
+        );
+        let err = resolve_app_bundle(&step, &[], None).expect_err("no browser SHALL error");
+        assert!(err.to_string().contains("name = \"browser\""), "{err}");
     }
 
     // 4. The first matching apps entry SHALL win when names collide.
@@ -595,7 +651,8 @@ mod tests {
             app_config("app", Some("com.second")),
         ];
 
-        let resolved = resolve_app_bundle(&step, &apps).expect("duplicate names SHALL resolve");
+        let resolved =
+            resolve_app_bundle(&step, &apps, None).expect("duplicate names SHALL resolve");
         assert_eq!(
             resolved, "com.first",
             "the first matching apps entry SHALL win"
@@ -630,7 +687,7 @@ mod tests {
         ];
         let step = make_step("launch");
         assert_eq!(
-            resolve_app_bundle(&step, &apps).expect("SHALL default"),
+            resolve_app_bundle(&step, &apps, None).expect("SHALL default"),
             "fail.golem.testb"
         );
     }
@@ -640,7 +697,7 @@ mod tests {
     #[test]
     fn resolve_app_bundle_error_names_action() {
         let step = make_step("clear_data");
-        let err = resolve_app_bundle(&step, &[]).expect_err("missing app SHALL error");
+        let err = resolve_app_bundle(&step, &[], None).expect_err("missing app SHALL error");
         let msg = format!("{err}");
         assert!(
             msg.contains("No app specified") && msg.contains("clear_data"),

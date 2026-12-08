@@ -443,13 +443,25 @@ pub const UNKNOWN_APP: &str = "unknown app";
 
 /// The bundle id to act on: `bundle` as given, else the registry entry
 /// `app` names, else the registry's only app. Empty when nothing names an
-/// app and the registry holds none or several.
-pub fn resolve_bundle(query: &TargetQuery, apps: &[ProjectAppConfig]) -> Result<String> {
+/// app and the registry holds none or several. `browser` names the device's
+/// browser on `platform`, unless the registry gives it a bundle.
+pub fn resolve_bundle(
+    query: &TargetQuery,
+    apps: &[ProjectAppConfig],
+    platform: Platform,
+) -> Result<String> {
     if let Some(bundle) = &query.bundle {
         return Ok(bundle.clone());
     }
+    let browser = || match platform {
+        Platform::Ios => golem_driver::IOS_BROWSER.to_string(),
+        Platform::Android => golem_driver::ANDROID_BROWSER.to_string(),
+    };
     if let Some(name) = &query.app {
         let Some(app) = apps.iter().find(|a| &a.name == name) else {
+            if name == "browser" {
+                return Ok(browser());
+            }
             let names: Vec<&str> = apps.iter().map(|a| a.name.as_str()).collect();
             if names.is_empty() {
                 bail!("{UNKNOWN_APP} \"{name}\": golem.toml has no [[apps]]; set bundle instead");
@@ -461,6 +473,7 @@ pub fn resolve_bundle(query: &TargetQuery, apps: &[ProjectAppConfig]) -> Result<
         };
         return match &app.bundle {
             Some(bundle) => Ok(bundle.clone()),
+            None if name == "browser" => Ok(browser()),
             None => bail!("app \"{name}\" in golem.toml has no bundle; set bundle instead"),
         };
     }
@@ -564,7 +577,6 @@ pub async fn select_for_session(
     boot: bool,
     on_boot: &(dyn Fn(&DeviceInfo) + Send + Sync),
 ) -> Result<Selection> {
-    let bundle = resolve_bundle(query, apps)?;
     let devices = discover_devices(query.platform()).await;
     let in_use = |d: &DeviceInfo| resource_mgr.port_for(&d.udid).is_some();
     let device = match choose_for_session(&devices, query, &in_use)? {
@@ -581,6 +593,7 @@ pub async fn select_for_session(
             booted
         }
     };
+    let bundle = resolve_bundle(query, apps, device.platform)?;
     Ok(Selection { device, bundle })
 }
 
@@ -622,9 +635,9 @@ pub struct Selection {
 /// Pick the device and app `query` names. Touches no companion: a caller
 /// that leases the device does so between this and [`connect`].
 pub async fn select(query: &TargetQuery, apps: &[ProjectAppConfig]) -> Result<Selection> {
-    let bundle = resolve_bundle(query, apps)?;
     let devices = discover_devices(query.platform()).await;
     let device = select_device(&devices, query)?.clone();
+    let bundle = resolve_bundle(query, apps, device.platform)?;
     Ok(Selection { device, bundle })
 }
 
@@ -1165,40 +1178,65 @@ mod tests {
             ..TargetQuery::default()
         };
         assert_eq!(
-            resolve_bundle(&q(Some("com.x"), None), &apps).expect("bundle"),
+            resolve_bundle(&q(Some("com.x"), None), &apps, Platform::Ios).expect("bundle"),
             "com.x"
         );
         assert_eq!(
-            resolve_bundle(&q(None, Some("b")), &apps).expect("app"),
+            resolve_bundle(&q(None, Some("b")), &apps, Platform::Ios).expect("app"),
             "fail.golem.testb"
         );
         assert_eq!(
-            resolve_bundle(&q(None, None), &apps[..1]).expect("only app"),
+            resolve_bundle(&q(None, None), &apps[..1], Platform::Ios).expect("only app"),
             "fail.golem.test",
             "the registry's only app SHALL be the default"
         );
         assert_eq!(
-            resolve_bundle(&q(None, None), &apps).expect("no default"),
+            resolve_bundle(&q(None, None), &apps, Platform::Ios).expect("no default"),
             "",
             "several registered apps SHALL leave the bundle unset"
         );
         assert_eq!(
-            resolve_bundle(&q(None, Some("c")), &apps)
+            resolve_bundle(&q(None, Some("c")), &apps, Platform::Ios)
                 .expect_err("unknown")
                 .to_string(),
             "unknown app \"c\"; golem.toml [[apps]] has: app, b"
         );
         assert_eq!(
-            resolve_bundle(&q(None, Some("c")), &[])
+            resolve_bundle(&q(None, Some("c")), &[], Platform::Ios)
                 .expect_err("no registry")
                 .to_string(),
             "unknown app \"c\": golem.toml has no [[apps]]; set bundle instead"
         );
         assert_eq!(
-            resolve_bundle(&q(None, Some("x")), &[app("x", None)])
+            resolve_bundle(&q(None, Some("x")), &[app("x", None)], Platform::Ios)
                 .expect_err("no bundle")
                 .to_string(),
             "app \"x\" in golem.toml has no bundle; set bundle instead"
+        );
+    }
+
+    #[test]
+    fn browser_is_the_devices_browser_unless_the_registry_names_one() {
+        let q = TargetQuery {
+            app: Some("browser".into()),
+            ..TargetQuery::default()
+        };
+        assert_eq!(
+            resolve_bundle(&q, &[], Platform::Ios).expect("ios"),
+            golem_driver::IOS_BROWSER
+        );
+        assert_eq!(
+            resolve_bundle(&q, &[app("browser", None)], Platform::Android).expect("android"),
+            golem_driver::ANDROID_BROWSER
+        );
+        assert_eq!(
+            resolve_bundle(
+                &q,
+                &[app("browser", Some("com.example.otherbrowser"))],
+                Platform::Android
+            )
+            .expect("own"),
+            "com.example.otherbrowser"
         );
     }
 

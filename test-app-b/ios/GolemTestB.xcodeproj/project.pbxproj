@@ -127,6 +127,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = GolemTestB/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Test Native (Golem)";
 				INFOPLIST_KEY_NSCameraUsageDescription = "test-app-b asks for the camera for golem e2e coverage.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "test-app-b reads the photo library for golem e2e coverage.";
@@ -152,6 +153,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = GolemTestB/Info.plist;
 				INFOPLIST_KEY_CFBundleDisplayName = "Test Native (Golem)";
 				INFOPLIST_KEY_NSCameraUsageDescription = "test-app-b asks for the camera for golem e2e coverage.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "test-app-b reads the photo library for golem e2e coverage.";

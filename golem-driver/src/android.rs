@@ -23,6 +23,9 @@ pub struct AndroidDriver {
     physical: bool,
     /// CDP lifecycle: None → SetupInProgress → Ready | Failed
     cdp: std::sync::Mutex<CdpLifecycle>,
+    /// The app whose pages CDP reads: the one launched, or opened a URL in,
+    /// last. A flow can move from the app to the browser and back.
+    cdp_package: std::sync::Mutex<String>,
     webview_note: crate::common::WebviewNote,
     /// Active screenrecord state. `start_recording` spawns a detached
     /// `adb shell screenrecord` child and stashes the device-side path
@@ -339,6 +342,7 @@ impl AndroidDriver {
         Self {
             client: CompanionClient::new(port),
             device_serial,
+            cdp_package: std::sync::Mutex::new(package_name.clone()),
             package_name,
             physical,
             cdp: std::sync::Mutex::new(CdpLifecycle::Idle),
@@ -467,6 +471,24 @@ impl AndroidDriver {
         *self.cdp.lock().expect("cdp mutex poisoned") = CdpLifecycle::Idle;
     }
 
+    /// Point CDP at `package`'s pages, forgetting the connection to another
+    /// app's.
+    fn read_pages_of(&self, package: &str) {
+        let mut current = self.cdp_package.lock().expect("cdp package poisoned");
+        if *current != package {
+            *current = package.to_string();
+            drop(current);
+            self.reset_cdp();
+        }
+    }
+
+    fn cdp_package(&self) -> String {
+        self.cdp_package
+            .lock()
+            .expect("cdp package poisoned")
+            .clone()
+    }
+
     /// Run an `adb` subcommand targeting this device.
     async fn adb(&self, args: &[&str]) -> Result<String> {
         let mut argv: Vec<&str> = Vec::with_capacity(args.len() + 2);
@@ -537,6 +559,118 @@ impl AndroidDriver {
             })
             .unwrap_or(MAX_REC_AXIS);
         fit_recording_size(w, h, cap)
+    }
+}
+
+/// Give Chrome's page a WebView node to merge its DOM into. Chrome draws the
+/// page in its compositor, with no `android.webkit.WebView`, under the same
+/// container as its toolbar; replacing that container's children would drop
+/// the toolbar. The node covers the page area: below the toolbar while it
+/// shows (it slides away on scroll), above the bottom inset.
+fn add_browser_page_node(raw: &mut serde_json::Value) {
+    fn id_is(node: &serde_json::Value, name: &str) -> bool {
+        node.get("resourceId")
+            .and_then(|v| v.as_str())
+            .is_some_and(|id| id.ends_with(&format!(":id/{name}")))
+    }
+    fn rect(node: &serde_json::Value) -> Option<(i64, i64, i64, i64)> {
+        let b = node.get("bounds")?;
+        let n = |k: &str| b.get(k).and_then(|v| v.as_i64());
+        Some((n("left")?, n("top")?, n("right")?, n("bottom")?))
+    }
+    fn find<'a>(node: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
+        if let Some(arr) = node.as_array() {
+            return arr.iter().find_map(|n| find(n, name));
+        }
+        if id_is(node, name) {
+            return Some(node);
+        }
+        node.get("children").and_then(|c| find(c, name))
+    }
+    fn find_mut<'a>(
+        node: &'a mut serde_json::Value,
+        name: &str,
+    ) -> Option<&'a mut serde_json::Value> {
+        if node.is_array() {
+            return node
+                .as_array_mut()?
+                .iter_mut()
+                .find_map(|n| find_mut(n, name));
+        }
+        if id_is(node, name) {
+            return Some(node);
+        }
+        find_mut(node.get_mut("children")?, name)
+    }
+    let Some((left, top, right, bottom)) = find(raw, "compositor_view_holder").and_then(rect)
+    else {
+        return;
+    };
+    let page_top = find(raw, "control_container")
+        .and_then(rect)
+        .map(|(_, _, _, b)| b)
+        .filter(|b| (top..bottom).contains(b))
+        .unwrap_or(top);
+    let page_bottom = find(raw, "edge_to_edge_bottom_chin")
+        .and_then(rect)
+        .map(|(_, t, _, _)| t)
+        .filter(|t| (page_top..bottom).contains(t))
+        .unwrap_or(bottom);
+    let page = serde_json::json!({
+        "class": "android.webkit.WebView",
+        "bounds": {"left": left, "top": page_top, "right": right, "bottom": page_bottom},
+        "children": [],
+    });
+    if let Some(holder) = find_mut(raw, "compositor_view_holder") {
+        match holder.get_mut("children").and_then(|c| c.as_array_mut()) {
+            Some(children) => children.push(page),
+            None => holder["children"] = serde_json::json!([page]),
+        }
+    }
+}
+
+/// Chrome's first-run screens, each by an id only it shows and the id of the
+/// button that gets past it: ids, not labels, so any language works.
+const CHROME_FIRST_RUN: [(&str, &str); 3] = [
+    // "Make Chrome your own": stay signed out.
+    ("signin_fre_dismiss_button", "signin_fre_dismiss_button"),
+    // Terms of service, on older Chrome.
+    ("terms_accept", "terms_accept"),
+    // "Chrome notifications make things easier": no thanks.
+    ("notification_permission_rationale_title", "negative_button"),
+];
+
+/// The button that gets past the Chrome first-run screen on show, if one is.
+fn chrome_first_run_button(root: &Element) -> Option<&Element> {
+    fn by_id<'a>(e: &'a Element, id: &str) -> Option<&'a Element> {
+        if e.accessibility_id.as_deref() == Some(id) {
+            return Some(e);
+        }
+        e.children.iter().find_map(|c| by_id(c, id))
+    }
+    CHROME_FIRST_RUN
+        .iter()
+        .find_map(|(marker, button)| by_id(root, marker).and(by_id(root, button)))
+}
+
+/// Get past the screens Chrome shows the first time it opens, before the
+/// page. Done by tapping, not with Chrome's `--disable-fre` flag: that needs
+/// Chrome set as the device's one debug app, which outlives the run and
+/// would replace a debug app the user set, and it puts a banner over every
+/// page.
+async fn dismiss_browser_first_run(driver: &AndroidDriver) {
+    for _ in 0..CHROME_FIRST_RUN.len() {
+        let Ok((root, _)) = driver.get_hierarchy().await else {
+            return;
+        };
+        let Some(button) = chrome_first_run_button(&root) else {
+            return;
+        };
+        let (x, y) = button.tap_point();
+        if driver.tap(x, y).await.is_err() {
+            return;
+        }
+        let _ = driver.await_first_frame().await;
     }
 }
 
@@ -640,6 +774,9 @@ impl PlatformDriver for AndroidDriver {
         // Extract tree from wrapper (companion sends {"tree": {...}, "keyboard_height": N})
         let mut raw = wrapper.get("tree").cloned().unwrap_or(wrapper);
 
+        if crate::cdp::is_chrome(&self.cdp_package()) {
+            add_browser_page_node(&mut raw);
+        }
         // One page is merged into one WebView: with several on screen,
         // nothing says which page is which, so none gets its DOM.
         let webviews = count_webviews_on_screen(&raw);
@@ -656,7 +793,7 @@ impl PlatformDriver for AndroidDriver {
                         // First WebView sighting — kick off background setup
                         let (tx, rx) = tokio::sync::oneshot::channel();
                         let serial = self.device_serial.clone();
-                        let pkg = self.package_name.clone();
+                        let pkg = self.cdp_package();
                         golem_common::diag::spawn(async move {
                             let result = setup_cdp(&serial, &pkg).await;
                             let _ = tx.send(result);
@@ -689,7 +826,7 @@ impl PlatformDriver for AndroidDriver {
                         // Retry — the app may have been relaunched with a new WebView
                         let (tx, rx) = tokio::sync::oneshot::channel();
                         let serial = self.device_serial.clone();
-                        let pkg = self.package_name.clone();
+                        let pkg = self.cdp_package();
                         golem_common::diag::spawn(async move {
                             let result = setup_cdp(&serial, &pkg).await;
                             let _ = tx.send(result);
@@ -707,7 +844,7 @@ impl PlatformDriver for AndroidDriver {
                     // rather than deferring to background — the caller is already
                     // waiting for hierarchy data.
                     if let Some(new_state) =
-                        setup_cdp(&self.device_serial, &self.package_name).await
+                        setup_cdp(&self.device_serial, &self.cdp_package()).await
                     {
                         try_enrich(
                             &mut raw,
@@ -869,6 +1006,7 @@ impl PlatformDriver for AndroidDriver {
     }
 
     async fn launch_app(&self, bundle_id: &str) -> Result<Option<String>> {
+        self.read_pages_of(bundle_id);
         // Collapse the notification / Quick Settings shade if it was
         // left pulled down — swipe-style HID gestures landing near
         // the top edge can accidentally drag it open, and the app
@@ -952,6 +1090,9 @@ impl PlatformDriver for AndroidDriver {
         // Surfaces a "webview DOM not ready" warning when the gate proceeds
         // at its deadline with the page still unhydrated; otherwise `None`.
         let warning = self.await_first_frame().await?;
+        if crate::cdp::is_chrome(bundle_id) {
+            dismiss_browser_first_run(self).await;
+        }
         Ok(warning)
     }
 
@@ -1061,6 +1202,34 @@ impl PlatformDriver for AndroidDriver {
                 "window.__golemSetLocation && window.__golemSetLocation({lat}, {lon})"
             ))
             .await;
+        Ok(())
+    }
+
+    fn browser_bundle(&self) -> Option<&'static str> {
+        Some(crate::ANDROID_BROWSER)
+    }
+
+    async fn open_url_in(&self, url: &str, bundle_id: &str) -> Result<()> {
+        self.read_pages_of(bundle_id);
+        let out = self
+            .adb(&[
+                "shell",
+                "am",
+                "start",
+                "-W",
+                "-a",
+                "android.intent.action.VIEW",
+                "-d",
+                url,
+                "-p",
+                bundle_id,
+            ])
+            .await?;
+        if !out.contains("Status: ok") {
+            bail!("opening {url} in {bundle_id} failed: {}", out.trim());
+        }
+        let _ = self.await_first_frame().await;
+        dismiss_browser_first_run(self).await;
         Ok(())
     }
 
@@ -1434,6 +1603,89 @@ mod tests {
         *driver.cdp.lock().expect("cdp mutex") = CdpLifecycle::Ready(CdpState { port: 9222 });
         let _ = driver.clear_app_data("com.example").await;
         assert!(cdp_is_idle(&driver), "clear_app_data SHALL too");
+    }
+
+    #[test]
+    fn chromes_first_run_screens_are_found_by_id() {
+        let el = |id: &str, children: Vec<Element>| {
+            let mut e: Element = serde_json::from_value(serde_json::json!({
+                "element_type": "Button", "accessibility_id": id,
+                "bounds": {"x": 0, "y": 0, "width": 10, "height": 10}}))
+            .expect("element");
+            e.children = children;
+            e
+        };
+        let fre = el("fre_pager", vec![el("signin_fre_dismiss_button", vec![])]);
+        assert_eq!(
+            chrome_first_run_button(&fre).and_then(|e| e.accessibility_id.as_deref()),
+            Some("signin_fre_dismiss_button")
+        );
+        let rationale = el(
+            "root",
+            vec![
+                el("notification_permission_rationale_title", vec![]),
+                el("negative_button", vec![]),
+            ],
+        );
+        assert_eq!(
+            chrome_first_run_button(&rationale).and_then(|e| e.accessibility_id.as_deref()),
+            Some("negative_button")
+        );
+        let other_dialog = el("root", vec![el("negative_button", vec![])]);
+        assert!(
+            chrome_first_run_button(&other_dialog).is_none(),
+            "another dialog's negative button SHALL be left alone"
+        );
+    }
+
+    #[test]
+    fn chromes_page_gets_a_web_view_below_its_toolbar() {
+        let node = |id: &str, b: [i64; 4], children: serde_json::Value| {
+            serde_json::json!({"class": "android.widget.FrameLayout",
+                "resourceId": format!("com.android.chrome:id/{id}"), "children": children,
+                "bounds": {"left": b[0], "top": b[1], "right": b[2], "bottom": b[3]}})
+        };
+        let mut raw = node(
+            "action_bar_root",
+            [0, 0, 1080, 2400],
+            serde_json::json!([node(
+                "compositor_view_holder",
+                [0, 74, 1080, 2400],
+                serde_json::json!([
+                    node(
+                        "control_container",
+                        [0, 74, 1080, 224],
+                        serde_json::json!([])
+                    ),
+                    node(
+                        "edge_to_edge_bottom_chin",
+                        [0, 2337, 1080, 2400],
+                        serde_json::json!([])
+                    ),
+                ])
+            ),]),
+        );
+        add_browser_page_node(&mut raw);
+        assert_eq!(count_webviews_on_screen(&raw), 1);
+        assert_eq!(find_webview_bounds(&raw), Some((0, 224)));
+        assert_eq!(
+            raw["children"][0]["children"].as_array().map(Vec::len),
+            Some(3),
+            "the toolbar SHALL stay beside the page"
+        );
+
+        // Scrolled: the toolbar has slid up off the page.
+        let mut scrolled = node(
+            "compositor_view_holder",
+            [0, 74, 1080, 2400],
+            serde_json::json!([node(
+                "control_container",
+                [0, -76, 1080, 74],
+                serde_json::json!([])
+            ),]),
+        );
+        add_browser_page_node(&mut scrolled);
+        assert_eq!(find_webview_bounds(&scrolled), Some((0, 74)));
     }
 
     #[test]

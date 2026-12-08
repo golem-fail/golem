@@ -252,6 +252,8 @@ impl IosDriver {
     ) -> (bool, i32) {
         let mut css_safe_area_top = 0;
         let mut dom_merged = false;
+        let name_pages =
+            target.bundle_id != crate::IOS_BROWSER && target.bundle_id != BROWSER_SHEET_BUNDLE;
         // One page is merged into one WebView: with several on screen,
         // nothing says which page is which, so none gets its DOM.
         let webviews = count_webviews_on_screen(raw);
@@ -348,6 +350,7 @@ impl IosDriver {
                     wv_size,
                     safe_area_top,
                     &self.webview_note,
+                    name_pages,
                 )
                 .await
                 {
@@ -367,6 +370,7 @@ impl IosDriver {
                             wv_size,
                             safe_area_top,
                             &self.webview_note,
+                            name_pages,
                         )
                         .await
                         {
@@ -693,6 +697,55 @@ fn build_enriched_hierarchy(
     serde_json::to_string(&response).context("failed to serialize hierarchy")
 }
 
+/// Take Safari's own dialogs ("Open in …?", "cannot open the page") out of
+/// its web view, as alerts. Safari draws them inside the web view, whose
+/// children the page's DOM replaces, which would drop them.
+fn lift_browser_dialogs(raw: &mut serde_json::Value) -> Vec<serde_json::Value> {
+    fn lift(val: &mut serde_json::Value, in_web_view: bool, out: &mut Vec<serde_json::Value>) {
+        let in_web_view =
+            in_web_view || val.get("element_type").and_then(|v| v.as_str()) == Some("web_view");
+        let children = if val.is_array() {
+            val.as_array_mut()
+        } else {
+            val.get_mut("children").and_then(|c| c.as_array_mut())
+        };
+        let Some(children) = children else {
+            return;
+        };
+        let mut kept = Vec::with_capacity(children.len());
+        for mut child in children.drain(..) {
+            if in_web_view && child.get("id").and_then(|v| v.as_str()) == Some("SFDialogView") {
+                child["element_type"] = "alert".into();
+                out.push(child);
+            } else {
+                lift(&mut child, in_web_view, out);
+                kept.push(child);
+            }
+        }
+        *children = kept;
+    }
+    let mut out = Vec::new();
+    lift(raw, false, &mut out);
+    out
+}
+
+/// Put `nodes` last under the first window, so they draw over the rest.
+fn put_on_top(raw: &mut serde_json::Value, nodes: Vec<serde_json::Value>) {
+    if nodes.is_empty() {
+        return;
+    }
+    let window = match raw.as_array_mut() {
+        Some(arr) => arr.first_mut(),
+        None => Some(raw),
+    };
+    if let Some(children) = window
+        .and_then(|w| w.get_mut("children"))
+        .and_then(|c| c.as_array_mut())
+    {
+        children.extend(nodes);
+    }
+}
+
 /// How far below its web view's top a browser sheet lays out its page: the
 /// sheet's own top bar (Cancel, the address), not the status bar, sits over
 /// the page's top.
@@ -713,7 +766,7 @@ fn sheet_page_inset(raw: &serde_json::Value) -> Option<i32> {
 }
 
 /// The process that shows a browser sheet over an app.
-const BROWSER_SHEET_BUNDLE: &str = "com.apple.SafariViewService";
+pub(crate) const BROWSER_SHEET_BUNDLE: &str = "com.apple.SafariViewService";
 
 /// What to do with WebKit Inspector on this hierarchy call.
 enum WebKitAction {
@@ -755,15 +808,23 @@ async fn setup_webkit(target: WebKitTarget) -> Option<WebKitState> {
 }
 
 /// The run warning for a choice that leaves the WebView without its DOM.
-fn selection_note(selection: &crate::webkit::PageSelection) -> Option<String> {
+/// `name_pages` is false for a browser: its other pages are the user's own
+/// tabs, which run output must not name.
+fn selection_note(selection: &crate::webkit::PageSelection, name_pages: bool) -> Option<String> {
     match selection.choice {
         crate::webkit::PageChoice::Ambiguous(n) => Some(ambiguous_pages_note(n)),
-        crate::webkit::PageChoice::None if !selection.held.is_empty() => Some(format!(
-            "the WebView page {} is open in another inspector (Safari's Web Inspector, or \
-             another golem), so it answers only that one: golem reads the WebView through \
-             accessibility, without its DOM, until it is closed",
-            selection.held.join(", ")
-        )),
+        crate::webkit::PageChoice::None if !selection.held.is_empty() => {
+            let pages = if name_pages {
+                format!("the WebView page {}", selection.held.join(", "))
+            } else {
+                format!("{} WebView page(s)", selection.held.len())
+            };
+            Some(format!(
+                "{pages} is open in another inspector (Safari's Web Inspector, or \
+                 another golem), so it answers only that one: golem reads the WebView through \
+                 accessibility, without its DOM, until it is closed"
+            ))
+        }
         _ => None,
     }
 }
@@ -774,6 +835,7 @@ fn selection_note(selection: &crate::webkit::PageSelection) -> Option<String> {
 /// Returns the WebKitState back (for reuse) plus, when a DOM was merged, the
 /// CSS safe-area-top the page reported (diagnostic, 0 for non-cover pages);
 /// None if the inspector connection was lost.
+#[allow(clippy::too_many_arguments)]
 async fn try_enrich(
     raw: &mut serde_json::Value,
     mut state: WebKitState,
@@ -782,6 +844,7 @@ async fn try_enrich(
     wv_size: Option<(i32, i32)>,
     safe_area_top: i32,
     note: &crate::common::WebviewNote,
+    name_pages: bool,
 ) -> Option<(WebKitState, Option<i32>)> {
     use crate::webkit::DomRead;
     if state.inspector.has_page() {
@@ -805,7 +868,7 @@ async fn try_enrich(
     }
     let pages = state.inspector.refresh_listing().await.ok()?;
     let selection = state.inspector.select_page(&pages).await.ok()?;
-    note.set(selection_note(&selection));
+    note.set(selection_note(&selection, name_pages));
     if !state.inspector.has_page() {
         return Some((state, None));
     }
@@ -844,6 +907,7 @@ impl PlatformDriver for IosDriver {
         // viewport, which starts below the safe area. Add safe_area_top so DOM
         // coordinates match the native accessibility tree (screen coordinates).
         let safe_area_top = safe_area_top_from_wrapper(&wrapper);
+        let dialogs = lift_browser_dialogs(&mut raw);
         let sheet = wrapper.get("browser_sheet").cloned();
         self.sheet_up
             .store(sheet.is_some(), std::sync::atomic::Ordering::Relaxed);
@@ -857,6 +921,7 @@ impl PlatformDriver for IosDriver {
             }
         };
 
+        put_on_top(&mut raw, dialogs);
         // Reconstruct wrapper with enriched tree for parse_hierarchy
         let original: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
         let enriched_str = build_enriched_hierarchy(&original, &raw, css_safe_area_top)?;
@@ -1280,6 +1345,20 @@ impl PlatformDriver for IosDriver {
 
     async fn open_url(&self, url: &str) -> Result<()> {
         self.simctl(&["openurl", &self.device_id, url]).await?;
+        Ok(())
+    }
+
+    fn browser_bundle(&self) -> Option<&'static str> {
+        Some(crate::IOS_BROWSER)
+    }
+
+    async fn open_url_in(&self, url: &str, bundle_id: &str) -> Result<()> {
+        let body = serde_json::json!({ "url": url, "bundle_id": bundle_id }).to_string();
+        self.client.post_json("/open-url", &body).await?;
+        // As after a launch: the pages to read are now this app's.
+        *self.webkit.lock().expect("webkit mutex poisoned") = WebKitLifecycle::Idle;
+        *self.webkit_bundle.lock().unwrap_or_else(|e| e.into_inner()) = bundle_id.to_string();
+        let _ = self.await_first_frame().await;
         Ok(())
     }
 
@@ -2355,5 +2434,62 @@ mod tests {
             None,
             "SHALL fall back to the safe area"
         );
+    }
+
+    #[test]
+    fn safaris_dialog_is_lifted_out_of_the_web_view_as_an_alert() {
+        let node = |ty: &str, id: &str, children: serde_json::Value| {
+            serde_json::json!({"element_type": ty, "id": id, "children": children,
+                "bounds": {"x": 0, "y": 0, "width": 402, "height": 874}})
+        };
+        let mut raw = serde_json::json!([node(
+            "window",
+            "",
+            serde_json::json!([node(
+                "web_view",
+                "WebView",
+                serde_json::json!([
+                    node("other", "page", serde_json::json!([])),
+                    node(
+                        "other",
+                        "SFDialogView",
+                        serde_json::json!([node("button", "", serde_json::json!([]))])
+                    ),
+                ])
+            ),])
+        )]);
+        let dialogs = lift_browser_dialogs(&mut raw);
+        assert_eq!(dialogs.len(), 1);
+        assert_eq!(dialogs[0]["element_type"], "alert");
+        assert_eq!(
+            raw[0]["children"][0]["children"].as_array().map(Vec::len),
+            Some(1),
+            "the dialog SHALL leave the web view"
+        );
+        put_on_top(&mut raw, dialogs);
+        assert_eq!(raw[0]["children"][1]["id"], "SFDialogView");
+
+        let mut app = serde_json::json!([node(
+            "window",
+            "",
+            serde_json::json!([node("other", "SFDialogView", serde_json::json!([])),])
+        )]);
+        assert!(
+            lift_browser_dialogs(&mut app).is_empty(),
+            "a view outside a web view SHALL stay where it is"
+        );
+    }
+
+    #[test]
+    fn a_browsers_held_pages_are_counted_not_named() {
+        let selection = crate::webkit::PageSelection {
+            choice: crate::webkit::PageChoice::None,
+            held: vec!["https://example.com/inbox".into()],
+        };
+        let app = selection_note(&selection, true).expect("note");
+        assert!(app.contains("https://example.com/inbox"), "{app}");
+        let browser = selection_note(&selection, false).expect("note");
+        assert!(!browser.contains("example.com"), "{browser}");
+        assert!(browser.starts_with("1 WebView page(s)"), "{browser}");
     }
 }

@@ -11,8 +11,13 @@ use regex::Regex;
 
 use crate::context::ExecutionContext;
 
-/// Open a deep link or URL on the device.
-pub(crate) async fn handle_open_link(step: &Step, driver: &dyn PlatformDriver) -> Result<()> {
+/// Open a deep link or URL on the device: in the app the step names, or, with
+/// no `app`, in whichever app the OS picks for it.
+pub(crate) async fn handle_open_link(
+    step: &Step,
+    driver: &dyn PlatformDriver,
+    apps: &[golem_parser::AppConfig],
+) -> Result<()> {
     let url = step
         .params
         .get("url")
@@ -23,6 +28,11 @@ pub(crate) async fn handle_open_link(step: &Step, driver: &dyn PlatformDriver) -
                 anyhow::anyhow!("open_link action requires 'url' param"),
             )
         })?;
+    if step.app.is_some() {
+        let bundle =
+            crate::actions::app_lifecycle::resolve_app_bundle(step, apps, driver.browser_bundle())?;
+        return driver.open_url_in(url, bundle).await;
+    }
     driver.open_url(url).await
 }
 
@@ -890,7 +900,7 @@ mod tests {
             toml::Value::String("myapp://profile/123".to_string()),
         );
 
-        handle_open_link(&step, &driver)
+        handle_open_link(&step, &driver, &[])
             .await
             .expect("open_link should succeed");
 
@@ -898,6 +908,31 @@ mod tests {
         let ol_calls: Vec<_> = calls.iter().filter(|c| c.0 == "open_url").collect();
         assert_eq!(ol_calls.len(), 1);
         assert_eq!(ol_calls[0].1, vec!["myapp://profile/123"]);
+    }
+
+    #[tokio::test]
+    async fn open_link_with_an_app_opens_the_url_in_that_app() {
+        let driver = MockPlatformDriver::new(make_element("View", Bounds::new(0, 0, 375, 812)));
+        let mut step = make_step("open_link");
+        step.params.insert(
+            "url".to_string(),
+            toml::Value::String("https://example.com/".to_string()),
+        );
+        step.app = Some("browser".into());
+        handle_open_link(&step, &driver, &[])
+            .await
+            .expect("open_link SHALL succeed");
+        let calls = driver.get_calls();
+        let opened: Vec<_> = calls
+            .iter()
+            .filter(|c| c.0.starts_with("open_url"))
+            .collect();
+        assert_eq!(opened.len(), 1);
+        assert_eq!(opened[0].0, "open_url_in");
+        assert_eq!(
+            opened[0].1,
+            vec!["https://example.com/", "com.example.browser"]
+        );
     }
 
     // ── push_notification calls driver.push_notification ──────────────
@@ -1306,7 +1341,7 @@ mod tests {
         let step = make_step("open_link");
         // No url param
 
-        let result = handle_open_link(&step, &driver).await;
+        let result = handle_open_link(&step, &driver, &[]).await;
         assert!(result.is_err());
         let err_msg = format!("{}", result.expect_err("should be error"));
         assert!(

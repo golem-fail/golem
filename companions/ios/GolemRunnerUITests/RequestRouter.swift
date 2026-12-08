@@ -83,6 +83,8 @@ final class RequestRouter {
             return handlePress(body: body)
         case ("POST", "/launch"):
             return handleLaunch(body: body, query: query)
+        case ("POST", "/open-url"):
+            return handleOpenURL(body: body)
         case ("POST", "/stop"):
             return handleStop(body: body, query: query)
         default:
@@ -282,7 +284,7 @@ final class RequestRouter {
         return .json([
             "status": ready ? "ok" : "warming_up",
             "platform": "ios",
-            "version": "0.19.4",
+            "version": "0.19.8",
             "device_name": device.name,
             "device_model": device.model,
             "os_version": device.systemVersion,
@@ -777,6 +779,27 @@ final class RequestRouter {
         }) else {
             return gatewayTimeout("press")
         }
+        return .json(["status": "ok"])
+    }
+
+    /// Open a URL in the app `bundle_id`, not whichever app iOS picks for
+    /// it (an app that claims the link, say), and read that app from now on.
+    private func handleOpenURL(body: Data?) -> HTTPResponse {
+        guard let params = parseBody(body),
+              let urlString = params["url"] as? String,
+              let url = URL(string: urlString),
+              let bundleId = params["bundle_id"] as? String, !bundleId.isEmpty else {
+            return .error("Missing url or bundle_id", status: 400)
+        }
+        guard #available(iOS 16.4, *) else {
+            return .error("opening a URL in a given app needs iOS 16.4 or later", status: 400)
+        }
+        guard runOnMainVoid(timeout: Self.kTimeoutLaunch, {
+            XCUIApplication(bundleIdentifier: bundleId).open(url)
+        }) else {
+            return gatewayTimeout("open-url")
+        }
+        lastLaunchedBundle = bundleId
         return .json(["status": "ok"])
     }
 

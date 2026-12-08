@@ -1614,7 +1614,7 @@ Items (help("act", item)):
 - http: HTTP requests
 ```
 
-<details><summary><code>help("act", "open_link")</code> · open_link — Open URL or deep link · 757 chars</summary>
+<details><summary><code>help("act", "open_link")</code> · open_link — Open URL or deep link · 1311 chars</summary>
 
 Source: [src/actions-reference/80-external/10-open_link.md](src/actions-reference/80-external/10-open_link.md)
 
@@ -1626,7 +1626,15 @@ Open a URL or deep link on the device.
 ```toml
 { action = "open_link", url = "https://example.com" }
 { action = "open_link", url = "myapp://profile/123" }
+{ action = "open_link", url = "https://example.com/offer", app = "browser" }
 ```
+
+Without `app`, the OS picks the app for the URL: the default browser, or an app that claims the link. With `app`, the URL opens in that app, and the steps after it read that app. `browser` is the device's browser (see The device's browser (help("flow", "browser"))).
+
+| Field | Description |
+|-------|-------------|
+| `url` | The URL or deep link. |
+| `app` | Optional. The app to open it in: a name from `[[flow.apps]]`, `browser`, or a bundle id. Needs iOS 16.4 or later. |
 
 On iOS, the first time a custom URL scheme is opened from outside the app, the system asks
 "Open in <App>?". It remembers once Open is tapped, so whether the prompt shows depends on the
@@ -2830,7 +2838,7 @@ and `contains` are geometric, so a coarse tree does not change them.
 
 ### flow
 
-<details><summary><code>help("flow")</code> · Test Structure · 1404 chars · + 15 items, 14 sub-items</summary>
+<details><summary><code>help("flow")</code> · Test Structure · 1493 chars · + 16 items, 14 sub-items</summary>
 
 Source: [src/test-structure/00-intro.md](src/test-structure/00-intro.md)
 
@@ -2853,6 +2861,7 @@ Items (help("flow", item)):
 - fake-data: ${fake:…} in short; help("fake") has the rest
 - multi-app: Several apps in one flow; switch with launch app = "…"
 - browser-sheets: A sign-in or browser sheet over the app is driven as part of the app
+- browser: `browser` is Safari or Chrome, driven like any app; open_link app = "browser"
 - devices: [[flow.apps.devices]]: os, type, hardware and name constraints — coverage, hardware, pinning, auto-boot
 - project-config: golem.toml: project defaults that every flow inherits
 ```
@@ -3585,6 +3594,37 @@ steps = [
 - On Android, Chrome reports a page's form field by its `id`, not its label or placeholder. `on_accessibility_label = "<id>"` selects it on both platforms when the field has no `aria-label`.
 - The accessibility audit skips the sheet: its controls are the OS's, and its page may be the sign-in provider's.
 - A fresh emulator's Chrome shows a first-run screen the first time it opens. A flow on CI can tap past it: `{ action = "tap", on_text = "Stay signed out", if_fail = "ignore", timeout = 3000 }`.
+````
+
+</details>
+
+<details><summary><code>help("flow", "browser")</code> · The device's browser · 1332 chars</summary>
+
+Source: [src/test-structure/116-browser.md](src/test-structure/116-browser.md)
+
+````text
+## The device's browser
+
+A flow can leave the app for the device's browser and come back: a web page that links into the app, or a page the app sends the user to. `browser` names the browser on every platform, Safari on iOS and Chrome on Android, with no `[[apps]]` entry:
+
+```toml
+steps = [
+  { action = "open_link", url = "https://example.com/offer", app = "browser" },
+  { action = "tap", on_text = "Open in the app" },
+  # Safari asks before it opens another app; Chrome doesn't.
+  { action = "accept_alert", if_fail = "ignore" },
+  # Read the app again: it is already in front, so this doesn't restart it.
+  { action = "launch", app = "app" },
+  { action = "assert_visible", on_text = "Offer applied" },
+]
+```
+
+- golem reads the page on screen, the active tab, as it reads an in-app WebView: the same selectors, the same visibility rules. Switching tabs through the browser's own UI is not supported.
+- golem never installs, resets or clears the browser: its tabs, cookies and logins carry over between flows.
+- `[[apps]]` or `[[flow.apps]]` can give `browser` a bundle, to use another browser.
+- On Android, golem gets past Chrome's first-run screens the first time it opens Chrome.
+
+A sign-in or browser sheet the app shows over itself is not the browser app. See Sign-in and browser sheets (help("flow", "browser-sheets")).
 ````
 
 </details>

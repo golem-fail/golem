@@ -36,6 +36,11 @@ pub mod webkit;
 pub use common::CompanionHealth;
 pub use mock::MockPlatformDriver;
 
+/// The device's browser on iOS, which a flow names `browser`.
+pub const IOS_BROWSER: &str = "com.apple.mobilesafari";
+/// The device's browser on Android, which a flow names `browser`.
+pub const ANDROID_BROWSER: &str = "com.android.chrome";
+
 /// What `accept_system_alert` / `dismiss_system_alert` did with an OS-owned
 /// alert.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,6 +180,18 @@ pub trait PlatformDriver: Send + Sync {
 
     /// Open a URL/deep link
     async fn open_url(&self, url: &str) -> anyhow::Result<()>;
+
+    /// Open `url` in the app `bundle_id`, not whichever app the OS picks for
+    /// it, and read that app from now on.
+    async fn open_url_in(&self, _url: &str, _bundle_id: &str) -> anyhow::Result<()> {
+        anyhow::bail!("opening a URL in a given app is not supported here")
+    }
+
+    /// The device's browser, which a flow names `browser`: Safari on iOS,
+    /// Chrome on Android.
+    fn browser_bundle(&self) -> Option<&'static str> {
+        None
+    }
 
     /// Send a push notification
     async fn push_notification(

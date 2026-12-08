@@ -47,6 +47,7 @@ struct GolemTestBApp: App {
         WindowGroup {
             ContentView()
                 .environmentObject(AppDelegate.store)
+                .onOpenURL { SignInResult.shared.take($0) }
         }
     }
 }
