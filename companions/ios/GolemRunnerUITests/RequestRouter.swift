@@ -233,6 +233,20 @@ final class RequestRouter {
         return XCUIApplication()
     }
 
+    /// Type `text` where the user's keystrokes would go: a browser sheet's
+    /// focused field while one shows, else the app, brought to the front
+    /// first. A sheet belongs to another process, and XCUI's `typeText` on
+    /// it (or on any of its elements) hangs, so its keystrokes are
+    /// synthesized at the device instead.
+    private static func typeText(_ text: String, into application: XCUIApplication) throws {
+        if HierarchySerializer.browserSheet() != nil {
+            try GestureSynthesizer.typeText(text)
+            return
+        }
+        application.activate()
+        application.typeText(text)
+    }
+
     // MARK: - Route handlers
 
     /// 200 once the main thread runs a no-op; 504 while an earlier call
@@ -268,7 +282,7 @@ final class RequestRouter {
         return .json([
             "status": ready ? "ok" : "warming_up",
             "platform": "ios",
-            "version": "0.19.0",
+            "version": "0.19.4",
             "device_name": device.name,
             "device_model": device.model,
             "os_version": device.systemVersion,
@@ -316,7 +330,7 @@ final class RequestRouter {
         }) else {
             return gatewayTimeout("hierarchy (app init)")
         }
-        guard let result = runOnMain(timeout: Self.kTimeoutFast, { () -> ([[String: Any]], Int, Int, Int, [[String: Any]]) in
+        guard let result = runOnMain(timeout: Self.kTimeoutFast, { () -> ([[String: Any]], Int, Int, Int, [[String: Any]], [[String: Any]]?) in
             // Only foreground the app when it isn't already frontmost. golem
             // reads /hierarchy repeatedly (warm-up + every assert), so an
             // unconditional activate() here fired dozens of FrontBoard
@@ -337,6 +351,10 @@ final class RequestRouter {
             // poll cost about 4 s per /hierarchy on iOS 26.
             let systemAlerts = HierarchySerializer.serializeSpringBoardAlerts(
                 candidateBundles: ["com.apple.springboard"])
+            // A browser sheet covers the app, and the app's own snapshot
+            // can't see into it: it is another process's view.
+            let browserSheet = HierarchySerializer.browserSheet()
+                .map { HierarchySerializer.serialize(app: $0) }
             // Detect keyboard area: from the top of the toolbar (above keys)
             // to the bottom of the screen. Includes toolbar, predictions, and keys.
             let kbHeight: Int
@@ -370,11 +388,11 @@ final class RequestRouter {
             // Bottom safe area: 34pt on home indicator devices (status bar > 20pt), 0 otherwise
             let safeBottom = safeTop > 20 ? 34 : 0
 
-            return (tree, kbHeight, safeTop, safeBottom, systemAlerts)
+            return (tree, kbHeight, safeTop, safeBottom, systemAlerts, browserSheet)
         }) else {
             return gatewayTimeout("hierarchy")
         }
-        let (hierarchy, keyboardHeight, safeAreaTop, safeAreaBottom, systemAlerts) = result
+        let (hierarchy, keyboardHeight, safeAreaTop, safeAreaBottom, systemAlerts, browserSheet) = result
         // Wrap hierarchy with metadata
         var response: [String: Any] = [
             "tree": hierarchy,
@@ -385,6 +403,9 @@ final class RequestRouter {
         ]
         if !systemAlerts.isEmpty {
             response["system_alerts"] = systemAlerts
+        }
+        if let sheet = browserSheet {
+            response["browser_sheet"] = sheet
         }
         return .json(response)
     }
@@ -586,11 +607,18 @@ final class RequestRouter {
             return .error("Missing 'text' field", status: 400)
         }
         let application = app(query: query)
+        var typeError: Error?
         guard runOnMainVoid(timeout: Self.kTimeoutType, {
-            application.activate()
-            application.typeText(text)
+            do {
+                try Self.typeText(text, into: application)
+            } catch {
+                typeError = error
+            }
         }) else {
             return gatewayTimeout("type")
+        }
+        if let typeError {
+            return .error("type failed: \(typeError.localizedDescription)", status: 500)
         }
         return .json(["status": "ok"])
     }
@@ -602,11 +630,18 @@ final class RequestRouter {
         }
         let application = app(query: query)
         let deleteString = String(repeating: XCUIKeyboardKey.delete.rawValue, count: count)
+        var typeError: Error?
         guard runOnMainVoid(timeout: Self.kTimeoutType, {
-            application.activate()
-            application.typeText(deleteString)
+            do {
+                try Self.typeText(deleteString, into: application)
+            } catch {
+                typeError = error
+            }
         }) else {
             return gatewayTimeout("backspace")
+        }
+        if let typeError {
+            return .error("backspace failed: \(typeError.localizedDescription)", status: 500)
         }
         return .json(["status": "ok"])
     }

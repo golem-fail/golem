@@ -11,12 +11,21 @@
         android:icon="@mipmap/ic_launcher"
         android:label="Test Native (Golem)"
         android:theme="@style/Theme.GolemTestB">
+        <!-- singleTask: the sign-in callback comes back to this activity,
+             closing the Custom Tab above it, instead of a second copy. -->
         <activity
             android:name=".MainActivity"
-            android:exported="true">
+            android:exported="true"
+            android:launchMode="singleTask">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="golemtestb" android:host="signed-in" />
             </intent-filter>
         </activity>
     </application>

@@ -139,6 +139,13 @@ pub struct IosDriver {
     /// This driver's inspector connection id, the same on every reconnect.
     webkit_connection: String,
     webview_note: crate::common::WebviewNote,
+    /// The inspector for a browser sheet's pages (sign-in, Safari view),
+    /// which belong to `SafariViewService`, not the app. Its own connection,
+    /// so the app's stays on the app's page while a sheet comes and goes.
+    sheet_webkit: std::sync::Mutex<WebKitLifecycle>,
+    sheet_connection: String,
+    /// The last hierarchy read had a browser sheet over the app.
+    sheet_up: std::sync::atomic::AtomicBool,
     /// Active `simctl io recordVideo` child + output path. Mirrors
     /// `AndroidDriver.recording` — `start_recording` spawns detached,
     /// `stop_recording` signals + waits for flush.
@@ -188,6 +195,9 @@ impl IosDriver {
             webkit_bundle,
             webkit_connection: uuid::Uuid::new_v4().to_string().to_uppercase(),
             webview_note: crate::common::WebviewNote::default(),
+            sheet_webkit: std::sync::Mutex::new(WebKitLifecycle::Idle),
+            sheet_connection: uuid::Uuid::new_v4().to_string().to_uppercase(),
+            sheet_up: std::sync::atomic::AtomicBool::new(false),
             recording: tokio::sync::Mutex::new(None),
             last_rec_end: std::sync::Mutex::new(None),
         }
@@ -213,12 +223,169 @@ impl IosDriver {
         }
     }
 
+    /// The inspector target for a browser sheet's pages.
+    fn sheet_target(&self) -> WebKitTarget {
+        WebKitTarget {
+            udid: self.device_id.clone(),
+            bundle_id: BROWSER_SHEET_BUNDLE.to_string(),
+            connection_id: self.sheet_connection.clone(),
+        }
+    }
+
     fn hierarchy_path(&self) -> String {
         if self.pins_reads {
             format!("/hierarchy?bundle_id={}", self.bundle_id)
         } else {
             "/hierarchy".to_string()
         }
+    }
+
+    /// Merge the one on-screen WebView's page into `raw`, through the
+    /// inspector `lifecycle` reading `target`'s pages. Returns whether a DOM
+    /// was merged, and the page's CSS safe-area inset (0 without one).
+    async fn merge_page(
+        &self,
+        lifecycle: &std::sync::Mutex<WebKitLifecycle>,
+        target: &WebKitTarget,
+        raw: &mut serde_json::Value,
+        safe_area_top: i32,
+    ) -> (bool, i32) {
+        let mut css_safe_area_top = 0;
+        let mut dom_merged = false;
+        // One page is merged into one WebView: with several on screen,
+        // nothing says which page is which, so none gets its DOM.
+        let webviews = count_webviews_on_screen(raw);
+        if webviews > 1 {
+            self.webview_note.set(Some(several_webviews_note(webviews)));
+        }
+        let webview = (webviews == 1).then(|| find_webview_bounds(raw)).flatten();
+        if let Some((wv_x, wv_y)) = webview {
+            let wv_y = wv_y + safe_area_top;
+            let wv_size = find_webview_size(raw);
+            // Check WebKit state (short lock, no async while held)
+            let webkit_action = {
+                let mut wk = lifecycle.lock().expect("webkit mutex poisoned");
+                match &mut *wk {
+                    WebKitLifecycle::Idle => {
+                        // First WebView sighting — kick off background setup
+                        let (tx, rx) = tokio::sync::oneshot::channel();
+                        let target = target.clone();
+                        golem_common::diag::spawn(async move {
+                            let result = setup_webkit(target).await;
+                            let _ = tx.send(result);
+                        });
+                        *wk = WebKitLifecycle::SetupInProgress(rx);
+                        WebKitAction::Skip
+                    }
+                    WebKitLifecycle::SetupInProgress(_) => {
+                        // Take ownership of the receiver so we can await it
+                        // outside the mutex. We restore it (or transition)
+                        // after the bounded wait below.
+                        let placeholder = WebKitLifecycle::Failed;
+                        let old = std::mem::replace(&mut *wk, placeholder);
+                        if let WebKitLifecycle::SetupInProgress(rx) = old {
+                            WebKitAction::AwaitSetup(rx)
+                        } else {
+                            WebKitAction::Skip
+                        }
+                    }
+                    WebKitLifecycle::Ready(_) => {
+                        // Take ownership of the state for async work
+                        let old = std::mem::replace(&mut *wk, WebKitLifecycle::Failed);
+                        if let WebKitLifecycle::Ready(state) = old {
+                            WebKitAction::Enrich(state)
+                        } else {
+                            WebKitAction::Skip
+                        }
+                    }
+                    WebKitLifecycle::Failed => {
+                        // Retry — the app may have been relaunched
+                        let (tx, rx) = tokio::sync::oneshot::channel();
+                        let target = target.clone();
+                        golem_common::diag::spawn(async move {
+                            let result = setup_webkit(target).await;
+                            let _ = tx.send(result);
+                        });
+                        *wk = WebKitLifecycle::SetupInProgress(rx);
+                        WebKitAction::Skip
+                    }
+                }
+            }; // mutex dropped here
+
+            // If setup is mid-flight, give it a bounded window to land so
+            // the first hierarchy fetch after launch can actually enrich.
+            // Without this, every fetch during setup returned Skip and the
+            // caller's retry budget (typically 10s / ~4 fetches) often
+            // expired before the inspector handshake completed on cold boot.
+            let webkit_action = if let WebKitAction::AwaitSetup(mut rx) = webkit_action {
+                match tokio::time::timeout(IOS_WEBKIT_SETUP_AWAIT_TIMEOUT, &mut rx).await {
+                    Ok(Ok(Some(state))) => WebKitAction::Enrich(state),
+                    Ok(Ok(None)) | Ok(Err(_)) => {
+                        let mut wk = lifecycle.lock().expect("webkit mutex poisoned");
+                        *wk = WebKitLifecycle::Failed;
+                        WebKitAction::Skip
+                    }
+                    Err(_) => {
+                        // Timed out — restore the in-flight receiver so a
+                        // later fetch can continue waiting on the same
+                        // background task instead of starting a new one.
+                        let mut wk = lifecycle.lock().expect("webkit mutex poisoned");
+                        *wk = WebKitLifecycle::SetupInProgress(rx);
+                        WebKitAction::Skip
+                    }
+                }
+            } else {
+                webkit_action
+            };
+
+            // Now do async WebKit work outside the lock
+            if let WebKitAction::Enrich(state) = webkit_action {
+                if let Some((state, css)) = try_enrich(
+                    raw,
+                    state,
+                    wv_x,
+                    wv_y,
+                    wv_size,
+                    safe_area_top,
+                    &self.webview_note,
+                )
+                .await
+                {
+                    dom_merged = css.is_some();
+                    css_safe_area_top = css.unwrap_or(0);
+                    // Put state back
+                    let mut wk = lifecycle.lock().expect("webkit mutex poisoned");
+                    *wk = WebKitLifecycle::Ready(state);
+                } else {
+                    // Inspector failed — reconnect immediately
+                    if let Some(new_state) = setup_webkit(target.clone()).await {
+                        if let Some((new_state, css)) = try_enrich(
+                            raw,
+                            new_state,
+                            wv_x,
+                            wv_y,
+                            wv_size,
+                            safe_area_top,
+                            &self.webview_note,
+                        )
+                        .await
+                        {
+                            dom_merged = css.is_some();
+                            css_safe_area_top = css.unwrap_or(0);
+                            let mut wk = lifecycle.lock().expect("webkit mutex poisoned");
+                            *wk = WebKitLifecycle::Ready(new_state);
+                        } else {
+                            let mut wk = lifecycle.lock().expect("webkit mutex poisoned");
+                            *wk = WebKitLifecycle::Failed;
+                        }
+                    } else {
+                        let mut wk = lifecycle.lock().expect("webkit mutex poisoned");
+                        *wk = WebKitLifecycle::Failed;
+                    }
+                }
+            }
+        }
+        (dom_merged, css_safe_area_top)
     }
 
     /// Return the base URL for the companion server.
@@ -257,8 +424,17 @@ impl IosDriver {
     /// page — e.g. `set_location` calling `__golemSetLocation` so the
     /// test app's UI reflects the new GPS coordinate.
     async fn eval_in_webview(&self, expression: &str) -> Option<String> {
+        self.eval_in(&self.webkit, expression).await
+    }
+
+    /// Evaluate JavaScript in the page `lifecycle`'s inspector has open.
+    async fn eval_in(
+        &self,
+        lifecycle: &std::sync::Mutex<WebKitLifecycle>,
+        expression: &str,
+    ) -> Option<String> {
         let mut state = {
-            let mut wk = self.webkit.lock().expect("webkit mutex poisoned");
+            let mut wk = lifecycle.lock().expect("webkit mutex poisoned");
             match std::mem::replace(&mut *wk, WebKitLifecycle::Failed) {
                 WebKitLifecycle::Ready(s) if s.inspector.has_page() => s,
                 other => {
@@ -268,7 +444,7 @@ impl IosDriver {
             }
         };
         let result = state.inspector.evaluate_js(expression).await;
-        let mut wk = self.webkit.lock().expect("webkit mutex poisoned");
+        let mut wk = lifecycle.lock().expect("webkit mutex poisoned");
         match result {
             Ok(s) => {
                 *wk = WebKitLifecycle::Ready(state);
@@ -517,6 +693,28 @@ fn build_enriched_hierarchy(
     serde_json::to_string(&response).context("failed to serialize hierarchy")
 }
 
+/// How far below its web view's top a browser sheet lays out its page: the
+/// sheet's own top bar (Cancel, the address), not the status bar, sits over
+/// the page's top.
+fn sheet_page_inset(raw: &serde_json::Value) -> Option<i32> {
+    fn bar_bottom(val: &serde_json::Value) -> Option<i64> {
+        if let Some(arr) = val.as_array() {
+            return arr.iter().find_map(bar_bottom);
+        }
+        if val.get("id").and_then(|v| v.as_str()) == Some("TopBrowserBar") {
+            let b = val.get("bounds")?;
+            return Some(b.get("y")?.as_i64()? + b.get("height")?.as_i64()?);
+        }
+        val.get("children").and_then(bar_bottom)
+    }
+    let (_, web_view_top) = find_webview_bounds(raw)?;
+    let inset = i32::try_from(bar_bottom(raw)?).ok()? - web_view_top;
+    (inset > 0).then_some(inset)
+}
+
+/// The process that shows a browser sheet over an app.
+const BROWSER_SHEET_BUNDLE: &str = "com.apple.SafariViewService";
+
 /// What to do with WebKit Inspector on this hierarchy call.
 enum WebKitAction {
     Skip,
@@ -646,143 +844,18 @@ impl PlatformDriver for IosDriver {
         // viewport, which starts below the safe area. Add safe_area_top so DOM
         // coordinates match the native accessibility tree (screen coordinates).
         let safe_area_top = safe_area_top_from_wrapper(&wrapper);
-        // Diagnostic captured from webview enrichment below (0 when there's no
-        // webview or the page isn't cover); surfaced on HierarchyMeta.
-        let mut css_safe_area_top = 0;
-        let mut dom_merged = false;
-        // One page is merged into one WebView: with several on screen,
-        // nothing says which page is which, so none gets its DOM.
-        let webviews = count_webviews_on_screen(&raw);
-        if webviews > 1 {
-            self.webview_note.set(Some(several_webviews_note(webviews)));
-        }
-        let webview = (webviews == 1).then(|| find_webview_bounds(&raw)).flatten();
-        if let Some((wv_x, wv_y)) = webview {
-            let wv_y = wv_y + safe_area_top;
-            let wv_size = find_webview_size(&raw);
-            // Check WebKit state (short lock, no async while held)
-            let webkit_action = {
-                let mut wk = self.webkit.lock().expect("webkit mutex poisoned");
-                match &mut *wk {
-                    WebKitLifecycle::Idle => {
-                        // First WebView sighting — kick off background setup
-                        let (tx, rx) = tokio::sync::oneshot::channel();
-                        let target = self.webkit_target();
-                        golem_common::diag::spawn(async move {
-                            let result = setup_webkit(target).await;
-                            let _ = tx.send(result);
-                        });
-                        *wk = WebKitLifecycle::SetupInProgress(rx);
-                        WebKitAction::Skip
-                    }
-                    WebKitLifecycle::SetupInProgress(_) => {
-                        // Take ownership of the receiver so we can await it
-                        // outside the mutex. We restore it (or transition)
-                        // after the bounded wait below.
-                        let placeholder = WebKitLifecycle::Failed;
-                        let old = std::mem::replace(&mut *wk, placeholder);
-                        if let WebKitLifecycle::SetupInProgress(rx) = old {
-                            WebKitAction::AwaitSetup(rx)
-                        } else {
-                            WebKitAction::Skip
-                        }
-                    }
-                    WebKitLifecycle::Ready(_) => {
-                        // Take ownership of the state for async work
-                        let old = std::mem::replace(&mut *wk, WebKitLifecycle::Failed);
-                        if let WebKitLifecycle::Ready(state) = old {
-                            WebKitAction::Enrich(state)
-                        } else {
-                            WebKitAction::Skip
-                        }
-                    }
-                    WebKitLifecycle::Failed => {
-                        // Retry — the app may have been relaunched
-                        let (tx, rx) = tokio::sync::oneshot::channel();
-                        let target = self.webkit_target();
-                        golem_common::diag::spawn(async move {
-                            let result = setup_webkit(target).await;
-                            let _ = tx.send(result);
-                        });
-                        *wk = WebKitLifecycle::SetupInProgress(rx);
-                        WebKitAction::Skip
-                    }
-                }
-            }; // mutex dropped here
-
-            // If setup is mid-flight, give it a bounded window to land so
-            // the first hierarchy fetch after launch can actually enrich.
-            // Without this, every fetch during setup returned Skip and the
-            // caller's retry budget (typically 10s / ~4 fetches) often
-            // expired before the inspector handshake completed on cold boot.
-            let webkit_action = if let WebKitAction::AwaitSetup(mut rx) = webkit_action {
-                match tokio::time::timeout(IOS_WEBKIT_SETUP_AWAIT_TIMEOUT, &mut rx).await {
-                    Ok(Ok(Some(state))) => WebKitAction::Enrich(state),
-                    Ok(Ok(None)) | Ok(Err(_)) => {
-                        let mut wk = self.webkit.lock().expect("webkit mutex poisoned");
-                        *wk = WebKitLifecycle::Failed;
-                        WebKitAction::Skip
-                    }
-                    Err(_) => {
-                        // Timed out — restore the in-flight receiver so a
-                        // later fetch can continue waiting on the same
-                        // background task instead of starting a new one.
-                        let mut wk = self.webkit.lock().expect("webkit mutex poisoned");
-                        *wk = WebKitLifecycle::SetupInProgress(rx);
-                        WebKitAction::Skip
-                    }
-                }
-            } else {
-                webkit_action
-            };
-
-            // Now do async WebKit work outside the lock
-            if let WebKitAction::Enrich(state) = webkit_action {
-                if let Some((state, css)) = try_enrich(
-                    &mut raw,
-                    state,
-                    wv_x,
-                    wv_y,
-                    wv_size,
-                    safe_area_top,
-                    &self.webview_note,
-                )
-                .await
-                {
-                    dom_merged = css.is_some();
-                    css_safe_area_top = css.unwrap_or(0);
-                    // Put state back
-                    let mut wk = self.webkit.lock().expect("webkit mutex poisoned");
-                    *wk = WebKitLifecycle::Ready(state);
-                } else {
-                    // Inspector failed — reconnect immediately
-                    if let Some(new_state) = setup_webkit(self.webkit_target()).await {
-                        if let Some((new_state, css)) = try_enrich(
-                            &mut raw,
-                            new_state,
-                            wv_x,
-                            wv_y,
-                            wv_size,
-                            safe_area_top,
-                            &self.webview_note,
-                        )
-                        .await
-                        {
-                            dom_merged = css.is_some();
-                            css_safe_area_top = css.unwrap_or(0);
-                            let mut wk = self.webkit.lock().expect("webkit mutex poisoned");
-                            *wk = WebKitLifecycle::Ready(new_state);
-                        } else {
-                            let mut wk = self.webkit.lock().expect("webkit mutex poisoned");
-                            *wk = WebKitLifecycle::Failed;
-                        }
-                    } else {
-                        let mut wk = self.webkit.lock().expect("webkit mutex poisoned");
-                        *wk = WebKitLifecycle::Failed;
-                    }
-                }
+        let sheet = wrapper.get("browser_sheet").cloned();
+        self.sheet_up
+            .store(sheet.is_some(), std::sync::atomic::Ordering::Relaxed);
+        // Under a browser sheet the app's page is covered, and merging it
+        // would hold the inspector on a page the user can't reach.
+        let (dom_merged, css_safe_area_top) = match sheet {
+            Some(_) => (false, 0),
+            None => {
+                self.merge_page(&self.webkit, &self.webkit_target(), &mut raw, safe_area_top)
+                    .await
             }
-        }
+        };
 
         // Reconstruct wrapper with enriched tree for parse_hierarchy
         let original: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
@@ -791,6 +864,20 @@ impl PlatformDriver for IosDriver {
         clip_to_webviews(&mut root, None);
         if !dom_merged {
             clear_webview_focus(&mut root, false);
+        }
+        if let Some(mut sheet) = sheet {
+            let target = self.sheet_target();
+            let inset = sheet_page_inset(&sheet).unwrap_or(safe_area_top);
+            let (merged, css) = self
+                .merge_page(&self.sheet_webkit, &target, &mut sheet, inset)
+                .await;
+            let (mut sheet_root, _) =
+                parse_hierarchy(&build_enriched_hierarchy(&original, &sheet, css)?)?;
+            clip_to_webviews(&mut sheet_root, None);
+            if !merged {
+                clear_webview_focus(&mut sheet_root, false);
+            }
+            crate::common::cover_with_sheet(&mut root, sheet_root);
         }
         crate::common::cover_with_alerts(&mut root, system_alerts(&wrapper)?);
         Ok((root, meta))
@@ -884,8 +971,16 @@ impl PlatformDriver for IosDriver {
         // WebView lands on whatever HTML is at that point, which may be
         // the status bar inset (no effect) or another focusable element
         // (refocuses instead of blurring).
+        // The keyboard belongs to the page the user typed into: a browser
+        // sheet's while one is up, not the app's page under it.
+        let page = if self.sheet_up.load(std::sync::atomic::Ordering::Relaxed) {
+            &self.sheet_webkit
+        } else {
+            &self.webkit
+        };
         if self
-            .eval_in_webview(
+            .eval_in(
+                page,
                 "(()=>{const a=document.activeElement;if(a&&a.blur)a.blur();return ''})()",
             )
             .await
@@ -2228,5 +2323,37 @@ mod tests {
         assert!(!is_safe_container_path(
             "/Users/x/Library/Developer/CoreSimulator/Devices/ABC/data/Containers/Bundle/Application/DEF"
         ));
+    }
+
+    #[test]
+    fn a_browser_sheets_page_starts_below_its_own_top_bar() {
+        let node = |ty: &str, id: &str, y: i64, h: i64, children: serde_json::Value| {
+            serde_json::json!({"element_type": ty, "id": id, "children": children,
+                "bounds": {"x": 0, "y": y, "width": 402, "height": h}})
+        };
+        let sheet = serde_json::json!([node(
+            "window",
+            "",
+            0,
+            874,
+            serde_json::json!([
+                node("other", "TopBrowserBar", 72, 70, serde_json::json!([])),
+                node("web_view", "", 72, 802, serde_json::json!([])),
+            ])
+        )]);
+        assert_eq!(sheet_page_inset(&sheet), Some(70));
+
+        let no_bar = serde_json::json!([node(
+            "window",
+            "",
+            0,
+            874,
+            serde_json::json!([node("web_view", "", 72, 802, serde_json::json!([])),])
+        )]);
+        assert_eq!(
+            sheet_page_inset(&no_bar),
+            None,
+            "SHALL fall back to the safe area"
+        );
     }
 }

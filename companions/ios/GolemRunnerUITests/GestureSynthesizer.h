@@ -11,6 +11,10 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)synthesizeFingers:(NSArray<NSDictionary *> *)fingers
                     error:(NSError *_Nullable *_Nullable)error;
 
+/// Types `text` into whatever holds keyboard focus on the device, in any
+/// process: keystrokes are synthesized at the device, not sent to one app.
++ (BOOL)typeText:(NSString *)text error:(NSError *_Nullable *_Nullable)error;
+
 @end
 
 NS_ASSUME_NONNULL_END

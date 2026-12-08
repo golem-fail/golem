@@ -187,6 +187,12 @@ fn is_os_alert(node: &Element) -> bool {
     node.element_type.eq_ignore_ascii_case("alert")
 }
 
+/// A browser sheet over the app (a sign-in or Safari view): the browser's
+/// controls and a page the app may not own, such as a sign-in provider's.
+fn is_browser_sheet(node: &Element) -> bool {
+    node.element_type == golem_driver::common::BROWSER_SHEET
+}
+
 fn walk(
     node: &Element,
     viewport: &Viewport,
@@ -194,7 +200,7 @@ fn walk(
     disabled_ancestor: bool,
     out: &mut Vec<A11yIssue>,
 ) {
-    if is_os_alert(node) {
+    if is_os_alert(node) || is_browser_sheet(node) {
         return;
     }
     let disabled = disabled_ancestor || is_disabled_control(node);
@@ -856,7 +862,7 @@ fn visible_text_elements<'a>(
     disabled_ancestor: bool,
     out: &mut Vec<&'a Element>,
 ) {
-    if is_os_alert(node) {
+    if is_os_alert(node) || is_browser_sheet(node) {
         return;
     }
     let disabled = disabled_ancestor || is_disabled_control(node);
@@ -1316,6 +1322,23 @@ mod tests {
         visible_text_elements(&root, &vp(), false, &mut texts);
         let found: Vec<_> = texts.iter().filter_map(|e| e.text.as_deref()).collect();
         assert_eq!(found, ["App text"]);
+    }
+
+    // A browser sheet over the app (sign-in, Safari view): Apple's controls
+    // and a page the app may not own.
+    #[test]
+    fn a_browser_sheet_gives_no_findings() {
+        let mut sheet = root_with(vec![
+            with_text(el("Button", 0, 100, 20, 20), "x"),
+            with_text(el("text", 0, 200, 100, 40), "Sign in"),
+        ]);
+        sheet.element_type = "window".into();
+        let mut root = root_with(vec![]);
+        golem_driver::common::cover_with_sheet(&mut root, sheet);
+        assert!(audit_hierarchy(&root, &vp(), &relaxed()).is_empty());
+        let mut texts = Vec::new();
+        visible_text_elements(&root, &vp(), false, &mut texts);
+        assert!(texts.is_empty(), "contrast SHALL read no text in it");
     }
 
     // ── touch target ────────────────────────────────────────────────

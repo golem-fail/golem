@@ -94,6 +94,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        intent.data?.takeIf { it.scheme == "golemtestb" }?.let {
+            SignIn.result = it.getQueryParameter("code") ?: "none"
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         unregisterReceiver(receiver)

@@ -2830,7 +2830,7 @@ and `contains` are geometric, so a coarse tree does not change them.
 
 ### flow
 
-<details><summary><code>help("flow")</code> · Test Structure · 1317 chars · + 14 items, 14 sub-items</summary>
+<details><summary><code>help("flow")</code> · Test Structure · 1404 chars · + 15 items, 14 sub-items</summary>
 
 Source: [src/test-structure/00-intro.md](src/test-structure/00-intro.md)
 
@@ -2852,6 +2852,7 @@ Items (help("flow", item)):
 - secrets: secret in a fixture or on a save_to step: golem masks the value in all output
 - fake-data: ${fake:…} in short; help("fake") has the rest
 - multi-app: Several apps in one flow; switch with launch app = "…"
+- browser-sheets: A sign-in or browser sheet over the app is driven as part of the app
 - devices: [[flow.apps.devices]]: os, type, hardware and name constraints — coverage, hardware, pinning, auto-boot
 - project-config: golem.toml: project defaults that every flow inherits
 ```
@@ -3555,6 +3556,35 @@ steps = [
 ```
 
 `launch` brings an app to foreground without restarting it. Use `restart = true` for a cold start.
+````
+
+</details>
+
+<details><summary><code>help("flow", "browser-sheets")</code> · Sign-in and browser sheets · 1371 chars</summary>
+
+Source: [src/test-structure/115-browser-sheets.md](src/test-structure/115-browser-sheets.md)
+
+````text
+## Sign-in and browser sheets
+
+An app often signs in, or shows a web page, in a browser sheet over itself: `ASWebAuthenticationSession` or `SFSafariViewController` on iOS, a Custom Tab on Android. A flow drives the sheet as part of the app, with the same steps and selectors and no `launch` to switch to it:
+
+```toml
+steps = [
+  { action = "tap", on_text = "Sign in" },
+  # iOS asks first: “App” Wants to Use “example.com” to Sign In
+  { action = "accept_alert", if_fail = "ignore" },
+  { action = "type", on_accessibility_label = "email", input = "${email}" },
+  { action = "tap", on_text = "Continue" },
+  { action = "assert_visible", on_text = "Welcome" },   # back in the app
+]
+```
+
+- While the sheet shows, it covers the app: the app's elements leave the visible tree, as they do under an alert.
+- On iOS, golem reads the sheet's page as it reads an in-app WebView.
+- On Android, Chrome reports a page's form field by its `id`, not its label or placeholder. `on_accessibility_label = "<id>"` selects it on both platforms when the field has no `aria-label`.
+- The accessibility audit skips the sheet: its controls are the OS's, and its page may be the sign-in provider's.
+- A fresh emulator's Chrome shows a first-run screen the first time it opens. A flow on CI can tap past it: `{ action = "tap", on_text = "Stay signed out", if_fail = "ignore", timeout = 3000 }`.
 ````
 
 </details>

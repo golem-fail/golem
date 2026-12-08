@@ -1,0 +1,29 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sign in</title>
+<!-- Opened in a browser sheet over the test app (sign_in_sheet.test.toml):
+     ASWebAuthenticationSession on iOS, a Custom Tab on Android. -->
+<style>
+body { font-family: -apple-system, Roboto, sans-serif; margin: 0; padding: 16px; }
+input, button { font-size: 18px; min-height: 44px; margin: 8px 0; }
+</style>
+</head>
+<body>
+<h1>Sign in</h1>
+<!-- id and aria-label both "Email": Chrome reports a web field's id, not its
+     label, so one `on_accessibility_label` reaches it on both platforms. -->
+<input type="email" id="Email" aria-label="Email" placeholder="you@example.com" autocapitalize="off">
+<button type="button" onclick="next()">Continue</button>
+<p id="result">Not signed in</p>
+<a href="golemtestb://signed-in?code=42">Back to the app</a>
+<script>
+function next() {
+  document.getElementById('result').textContent =
+    'Signed in as ' + document.getElementById('Email').value;
+}
+</script>
+</body>
+</html>

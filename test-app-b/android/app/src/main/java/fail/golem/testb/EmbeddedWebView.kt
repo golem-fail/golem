@@ -2,11 +2,15 @@ package fail.golem.testb
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
 import android.view.ViewGroup
 import android.webkit.WebView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -100,7 +104,36 @@ fun EmbeddedWebViewScreen(onClose: () -> Unit) {
             Text("bar:$barTapped")
             Button(onClick = { other = !other }) { Text(if (other) "Main Page" else "Other Page") }
         }
+        var signInUrl by remember { mutableStateOf("") }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = signInUrl,
+                onValueChange = { signInUrl = it },
+                label = { Text("Sign-in URL") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            Button(onClick = { openSignIn(context, signInUrl) }) { Text("Sign in") }
+        }
+        Text("signin:${SignIn.result}", modifier = Modifier.padding(horizontal = 8.dp))
     }
+}
+
+/// The code the sign-in page hands back on `golemtestb://signed-in`.
+object SignIn {
+    var result by mutableStateOf("none")
+}
+
+/// Signs in through a Custom Tab at `url`. The extra makes it a Custom Tab
+/// without the androidx.browser library.
+private fun openSignIn(context: Context, url: String) {
+    // The emulator reaches the host's loopback at 10.0.2.2.
+    val uri = Uri.parse(url.replace("://127.0.0.1", "://10.0.2.2"))
+    val extras = Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) }
+    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri).putExtras(extras)) }
 }
 
 /// `url` names the page: golem skips a page at `about:blank` as not loaded.
