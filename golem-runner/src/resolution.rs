@@ -600,6 +600,13 @@ pub(crate) async fn timeout_miss(
     ))
 }
 
+/// A state filter's name, the value a selector asks for, and how to drop it.
+type StateFilter = (
+    &'static str,
+    Option<bool>,
+    fn(&mut golem_element::selector::Selector),
+);
+
 /// "\nhint: …" lines for a selector whose only miss is a state filter
 /// (`enabled`, `checked`, `clickable`): the element is on screen, in the
 /// other state.
@@ -609,11 +616,7 @@ fn state_hints(
     viewport: &Viewport,
 ) -> String {
     let visible = filter_viewport(root, viewport);
-    let filters: [(
-        &str,
-        Option<bool>,
-        fn(&mut golem_element::selector::Selector),
-    ); 3] = [
+    let filters: [StateFilter; 3] = [
         ("enabled", selector.enabled, |s| s.enabled = None),
         ("checked", selector.checked, |s| s.checked = None),
         ("clickable", selector.clickable, |s| s.clickable = None),

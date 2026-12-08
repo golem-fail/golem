@@ -1,5 +1,3 @@
-#![cfg(test)]
-
 use golem_element::{Bounds, Element};
 use golem_parser::Step;
 use golem_vars::{Scope, ScopeLevel, VariableStore};

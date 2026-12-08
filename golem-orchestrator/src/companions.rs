@@ -76,10 +76,13 @@ fn extraction_tag(ios: &[u8], test_apk: &[u8], main_apk: &[u8]) -> String {
 }
 
 /// Check if embedded companions are available.
+// Empty in a build without that companion, so not a constant to clippy's eyes.
+#[allow(clippy::const_is_empty)]
 pub fn has_ios_companion() -> bool {
     !IOS_COMPANION.is_empty()
 }
 
+#[allow(clippy::const_is_empty)]
 pub fn has_android_companion() -> bool {
     android_available(!ANDROID_TEST_APK.is_empty(), !ANDROID_MAIN_APK.is_empty())
 }
@@ -184,6 +187,7 @@ fn home_dir() -> Result<PathBuf> {
 }
 
 #[cfg(test)]
+#[allow(clippy::const_is_empty)]
 mod tests {
     use super::*;
     use tempfile::tempdir;

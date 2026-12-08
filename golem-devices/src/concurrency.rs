@@ -183,6 +183,8 @@ pub fn get_available_disk_mb() -> Result<u64> {
     // per POSIX means it fully populated `stat`, so treating it as
     // initialized is sound.
     let stat = unsafe { stat.assume_init() };
+    // `f_bavail` is u32 on macOS and u64 on Linux, where the cast is a no-op.
+    #[allow(clippy::unnecessary_cast)]
     let available_bytes = stat.f_bavail as u64 * stat.f_frsize;
     Ok(available_bytes / (1024 * 1024))
 }
