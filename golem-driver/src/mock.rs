@@ -91,6 +91,8 @@ pub struct MockPlatformDriver {
     /// What `wait_until_free` answers.
     frees_up: Mutex<Option<bool>>,
     foreground: Mutex<Option<String>>,
+    /// What `anr_packages_since` returns. Empty by default.
+    anr_packages: Mutex<Vec<String>>,
 }
 
 /// Map a caller-supplied method name to the canonical trait method name
@@ -127,7 +129,14 @@ impl MockPlatformDriver {
             hierarchy_delay: Mutex::new(std::time::Duration::ZERO),
             tap_delay: Mutex::new(std::time::Duration::ZERO),
             companion_killing_permissions: Mutex::new(Vec::new()),
+            anr_packages: Mutex::new(Vec::new()),
         }
+    }
+
+    /// Set the packages `anr_packages_since` reports as not responding.
+    pub fn set_anr_packages(&self, packages: &[&str]) {
+        *self.anr_packages.lock().expect("lock poisoned") =
+            packages.iter().map(|p| p.to_string()).collect();
     }
 
     /// Set what `companion_alive` returns.
@@ -324,6 +333,13 @@ impl MockPlatformDriver {
 
 #[async_trait]
 impl PlatformDriver for MockPlatformDriver {
+    async fn anr_packages_since(
+        &self,
+        _since: std::time::SystemTime,
+    ) -> anyhow::Result<Vec<String>> {
+        Ok(self.anr_packages.lock().expect("lock poisoned").clone())
+    }
+
     async fn get_hierarchy(&self) -> anyhow::Result<(Element, common::HierarchyMeta)> {
         self.record_call("get_hierarchy", vec![]);
         let delay = *self.hierarchy_delay.lock().expect("lock poisoned");

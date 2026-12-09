@@ -353,6 +353,13 @@ impl PlatformDriver for WitnessDriver<'_> {
         self.inner.app_running(bundle_id).await
     }
 
+    async fn anr_packages_since(
+        &self,
+        since: std::time::SystemTime,
+    ) -> anyhow::Result<Vec<String>> {
+        self.inner.anr_packages_since(since).await
+    }
+
     async fn foreground_app(&self) -> anyhow::Result<Option<String>> {
         self.inner.foreground_app().await
     }

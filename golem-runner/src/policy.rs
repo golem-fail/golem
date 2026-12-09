@@ -314,6 +314,7 @@ async fn run_with_policy(
     let max_retries = step.retry.unwrap_or(0);
     let retry_delay_ms = step.retry_delay.unwrap_or(DEFAULT_RETRY_DELAY_MS);
     let if_fail = step.if_fail.as_deref().unwrap_or("error");
+    let step_started = std::time::SystemTime::now();
 
     // Sub the outer step deadline back into the companion HTTP client so
     // a wedged companion fails fast at the connection layer (clean
@@ -478,6 +479,18 @@ async fn run_with_policy(
                 root,
             ));
         }
+        last_error = Some(
+            crate::anr::with_anr_hint(
+                last_error
+                    .take()
+                    .unwrap_or_else(|| anyhow::anyhow!("step failed with no error details")),
+                driver,
+                tree.as_ref().map(|(_, root)| root),
+                step_started,
+                crate::executor::step_bundle(step, apps),
+            )
+            .await,
+        );
         // Stash the coherent (tree, shot) pair the failure capture just took so
         // the executor's failure handler can run the a11y audit on the failing
         // screen without re-capturing. Keyed to this step, like the trace pair.
@@ -867,6 +880,41 @@ mod tests {
         assert!(
             err.to_string().contains("after it found its element"),
             "{err}"
+        );
+    }
+
+    // A step that fails while Android reports its app not responding SHALL
+    // say so, keeping the failure's own code.
+    #[tokio::test(start_paused = true)]
+    async fn a_step_that_fails_during_an_anr_names_it() {
+        let root = crate::actions::test_helpers::make_element(
+            "View",
+            golem_element::Bounds::new(0, 0, 375, 812),
+        );
+        let driver = golem_driver::MockPlatformDriver::new(root);
+        driver.set_anr_packages(&["com.example.app"]);
+        let mut vars = VariableStore::new();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ctx = crate::context::test_ctx(tmp.path());
+        let apps: Vec<golem_parser::AppConfig> =
+            vec![toml::from_str("name = \"app\"\nbundle = \"com.example.app\"\n").expect("app")];
+        let step: Step =
+            toml::from_str("action = \"assert_visible\"\non_text = \"Counter\"\ntimeout = 500\n")
+                .expect("step");
+        let err = execute_step_with_policy(&step, &driver, &mut vars, 5000, &ctx, &apps)
+            .await
+            .expect_err("SHALL fail");
+        let code = golem_events::extract_code(&err);
+        assert!(
+            format!("{err:#}").contains(
+                "hint: Android reported that com.example.app wasn't responding (ANR) during this step"
+            ),
+            "{err:#}"
+        );
+        assert_eq!(
+            code,
+            Some(FailureCode::FlowElementNotFound),
+            "the failure SHALL keep its own code; {err:#}"
         );
     }
 
