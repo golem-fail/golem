@@ -5,6 +5,10 @@ set -euo pipefail
 #
 #   scripts/release-notes.sh <new-tag> [prev-tag]
 #
+# RELEASE_NOTES_REF, when set, is the commit the notes are read from, and
+# <new-tag> only names the release: a preview of a release not yet tagged
+# (.github/workflows/release-notes-preview.yml).
+#
 # Sources (see docs/distribution_plan.md → "Automated release notes"):
 #   • Breaking / Features / Fixes — authored, per-line, in a marked block in each
 #     merged PR's body:
@@ -30,9 +34,10 @@ set -euo pipefail
 # --notes-file`.
 
 NEW="${1:?usage: release-notes.sh <new-tag> [prev-tag]}"
+REF="${RELEASE_NOTES_REF:-$NEW}"
 # Previous release tag by ancestry, excluding SemVer prereleases (v*-rc etc.) so
 # a lingering prerelease tag can't skew the range.
-PREV="${2:-$(git describe --tags --abbrev=0 --exclude='*-*' "${NEW}^" 2>/dev/null || true)}"
+PREV="${2:-$(git describe --tags --abbrev=0 --exclude='*-*' "${REF}^" 2>/dev/null || true)}"
 
 SLUG="$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null || echo "golem-fail/golem")"
 
@@ -212,13 +217,13 @@ pub_dep_classes() {
 }
 
 # Emit "rt <key>" / "dev <key>" for each dependency key declared in the Cargo.toml
-# manifests passed as args (read from the $NEW tag). Section decides the class:
+# manifests passed as args (read at $REF). Section decides the class:
 #   [dependencies] / [workspace.dependencies] / [*.dependencies]            → rt
 #   [dev-dependencies] / [build-dependencies] / [*.dev-dependencies]        → dev
 cargo_manifest_keys() {
   local f
   for f in "$@"; do
-    git show "${NEW}:${f}" 2>/dev/null || true
+    git show "${REF}:${f}" 2>/dev/null || true
   done | awk '
     /^\[/ {
       sec=$0; gsub(/[][]/,"",sec); cls="";
@@ -239,7 +244,7 @@ cargo_manifest_keys() {
 # npm dep keys from test-app/package.json (dependencies + devDependencies) — all
 # classed dev (the test-app is a test fixture, never shipped).
 npm_manifest_keys() {
-  git show "${NEW}:test-app/package.json" 2>/dev/null \
+  git show "${REF}:test-app/package.json" 2>/dev/null \
     | jq -r '((.dependencies//{}) + (.devDependencies//{})) | keys[]' 2>/dev/null || true
 }
 
@@ -315,9 +320,9 @@ is_skippable_subject() {
 }
 
 if [[ -n "$PREV" ]]; then
-  RANGE="${PREV}..${NEW}"
+  RANGE="${PREV}..${REF}"
 else
-  RANGE="$NEW"  # first release: whole history
+  RANGE="$REF"  # first release: whole history
 fi
 
 while IFS=$'\x1f' read -r sha full_sha subject; do
@@ -392,7 +397,7 @@ done < <(git log --no-merges --format='%h%x1f%H%x1f%s' "$RANGE" 2>/dev/null || t
 
 # ── section 2: dependency updates (lockfile diff, direct-only) ──────────────
 
-# Discover manifests + lockfiles at the NEW tag (git-tracked only → never
+# Discover manifests + lockfiles at REF (git-tracked only → never
 # node_modules; auto-picks up new test-app*/capacitor apps as they're added).
 # Direct deps are classed by manifest section; the workspace's OWN crates (path
 # members) are "internal" and dropped (their bump is just the release). Runtime
@@ -425,10 +430,10 @@ if [[ -n "$PREV" ]]; then
       while read -r c key; do [[ -n "$key" ]] && set_class rt cargo "$key" "$c"; done \
         < <(cargo_manifest_keys "$m")
     fi
-    n="$(git show "${NEW}:${m}" 2>/dev/null \
+    n="$(git show "${REF}:${m}" 2>/dev/null \
          | awk '/^\[package\]/{p=1} p&&/^name = "/{sub(/^name = "/,"");sub(/"$/,"");print;p=0}')"
     [[ -n "$n" ]] && INTERNAL["$n"]=1
-  done < <(git ls-tree -r --name-only "$NEW" 2>/dev/null \
+  done < <(git ls-tree -r --name-only "$REF" 2>/dev/null \
              | grep -E '(^|/)Cargo\.toml$' | grep -v '/node_modules/' || true)
 
   # package.json manifests: test-app* → dev, npm wrapper / root → rt.
@@ -436,24 +441,24 @@ if [[ -n "$PREV" ]]; then
     [[ -z "$m" ]] && continue
     cls="$(loc_class "$m")"
     while IFS= read -r key; do [[ -n "$key" ]] && set_class "$cls" npm "$key" "$cls"; done \
-      < <(git show "${NEW}:${m}" 2>/dev/null \
+      < <(git show "${REF}:${m}" 2>/dev/null \
           | jq -r '((.dependencies//{}) + (.devDependencies//{})) | keys[]' 2>/dev/null || true)
-  done < <(git ls-tree -r --name-only "$NEW" 2>/dev/null \
+  done < <(git ls-tree -r --name-only "$REF" 2>/dev/null \
              | grep -E '(^|/)package\.json$' | grep -v '/node_modules/' || true)
 
-  mapfile -t CARGO_LOCKS < <(git ls-tree -r --name-only "$NEW" 2>/dev/null \
+  mapfile -t CARGO_LOCKS < <(git ls-tree -r --name-only "$REF" 2>/dev/null \
              | grep -E '(^|/)Cargo\.lock$' | grep -v '/node_modules/' || true)
-  mapfile -t NPM_LOCKS < <(git ls-tree -r --name-only "$NEW" 2>/dev/null \
+  mapfile -t NPM_LOCKS < <(git ls-tree -r --name-only "$REF" 2>/dev/null \
              | grep -E '(^|/)package-lock\.json$' | grep -v '/node_modules/' || true)
-  mapfile -t GRADLE_FILES < <(git ls-tree -r --name-only "$NEW" 2>/dev/null \
+  mapfile -t GRADLE_FILES < <(git ls-tree -r --name-only "$REF" 2>/dev/null \
              | grep -E '(^|/)build\.gradle(\.kts)?$' | grep -v '/node_modules/' || true)
-  mapfile -t SPM_FILES < <(git ls-tree -r --name-only "$NEW" 2>/dev/null \
+  mapfile -t SPM_FILES < <(git ls-tree -r --name-only "$REF" 2>/dev/null \
              | grep -E '(^|/)Package\.resolved$' | grep -v '/node_modules/' || true)
-  mapfile -t CATALOG_FILES < <(git ls-tree -r --name-only "$NEW" 2>/dev/null \
+  mapfile -t CATALOG_FILES < <(git ls-tree -r --name-only "$REF" 2>/dev/null \
              | grep -E '(^|/)libs\.versions\.toml$' | grep -v '/node_modules/' || true)
-  mapfile -t PODS_LOCKS < <(git ls-tree -r --name-only "$NEW" 2>/dev/null \
+  mapfile -t PODS_LOCKS < <(git ls-tree -r --name-only "$REF" 2>/dev/null \
              | grep -E '(^|/)Podfile\.lock$' | grep -v '/node_modules/' || true)
-  mapfile -t PUB_LOCKS < <(git ls-tree -r --name-only "$NEW" 2>/dev/null \
+  mapfile -t PUB_LOCKS < <(git ls-tree -r --name-only "$REF" 2>/dev/null \
              | grep -E '(^|/)pubspec\.lock$' | grep -v '/node_modules/' || true)
 
   # CocoaPods: the lockfile is its own manifest — DEPENDENCIES lists what the
@@ -462,7 +467,7 @@ if [[ -n "$PREV" ]]; then
     [[ -z "$f" ]] && continue
     cls="$(loc_class "$f")"
     while IFS= read -r key; do [[ -n "$key" ]] && set_class "$cls" pods "$key" "$cls"; done \
-      < <(git show "${NEW}:${f}" 2>/dev/null | pods_direct_keys || true)
+      < <(git show "${REF}:${f}" 2>/dev/null | pods_direct_keys || true)
   done
 
   # pub: the lockfile records each package's own class (`direct main` /
@@ -475,7 +480,7 @@ if [[ -n "$PREV" ]]; then
       [[ -z "$key" ]] && continue
       [[ "$forced" == "dev" ]] && c="dev"
       set_class "$forced" pub "$key" "$c"
-    done < <(git show "${NEW}:${f}" 2>/dev/null | pub_dep_classes || true)
+    done < <(git show "${REF}:${f}" 2>/dev/null | pub_dep_classes || true)
   done
 fi
 
@@ -491,19 +496,19 @@ diff_lockfile() {  # <ecosystem> <path> [direct-class]
   local eco="$1" path="$2" direct_force="${3:-}" oldmap newmap
   case "$eco" in
     cargo)  oldmap="$(git show "${PREV}:${path}" 2>/dev/null | cargo_lock_map  || true)"
-            newmap="$(git show "${NEW}:${path}"  2>/dev/null | cargo_lock_map  || true)" ;;
+            newmap="$(git show "${REF}:${path}"  2>/dev/null | cargo_lock_map  || true)" ;;
     npm)    oldmap="$(git show "${PREV}:${path}" 2>/dev/null | npm_lock_map    || true)"
-            newmap="$(git show "${NEW}:${path}"  2>/dev/null | npm_lock_map    || true)" ;;
+            newmap="$(git show "${REF}:${path}"  2>/dev/null | npm_lock_map    || true)" ;;
     gradle) oldmap="$(git show "${PREV}:${path}" 2>/dev/null | gradle_dep_map  || true)"
-            newmap="$(git show "${NEW}:${path}"  2>/dev/null | gradle_dep_map  || true)" ;;
+            newmap="$(git show "${REF}:${path}"  2>/dev/null | gradle_dep_map  || true)" ;;
     spm)    oldmap="$(git show "${PREV}:${path}" 2>/dev/null | spm_dep_map     || true)"
-            newmap="$(git show "${NEW}:${path}"  2>/dev/null | spm_dep_map     || true)" ;;
+            newmap="$(git show "${REF}:${path}"  2>/dev/null | spm_dep_map     || true)" ;;
     catalog) oldmap="$(git show "${PREV}:${path}" 2>/dev/null | gradle_catalog_map || true)"
-            newmap="$(git show "${NEW}:${path}"  2>/dev/null | gradle_catalog_map || true)" ;;
+            newmap="$(git show "${REF}:${path}"  2>/dev/null | gradle_catalog_map || true)" ;;
     pods)   oldmap="$(git show "${PREV}:${path}" 2>/dev/null | pods_lock_map   || true)"
-            newmap="$(git show "${NEW}:${path}"  2>/dev/null | pods_lock_map   || true)" ;;
+            newmap="$(git show "${REF}:${path}"  2>/dev/null | pods_lock_map   || true)" ;;
     pub)    oldmap="$(git show "${PREV}:${path}" 2>/dev/null | pub_lock_map    || true)"
-            newmap="$(git show "${NEW}:${path}"  2>/dev/null | pub_lock_map    || true)" ;;
+            newmap="$(git show "${REF}:${path}"  2>/dev/null | pub_lock_map    || true)" ;;
   esac
   [[ -z "$oldmap$newmap" ]] && return 0
 

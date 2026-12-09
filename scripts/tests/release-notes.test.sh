@@ -238,6 +238,12 @@ else
   fail "the whole multi-version entry sits on a single line — it wrapped"
 fi
 
+# A preview reads a commit with no tag yet, under the tag it will get.
+OUT="$(RELEASE_NOTES_REF="$(git rev-parse v0.0.2)" "$SCRIPT" v0.0.3 v0.0.1)"
+echo "release-notes.sh — preview of an untagged commit"
+assert_has  "preview reads the given commit" 'com.squareup.okhttp3:okhttp` 4.12.0 → 4.12.**1**'
+assert_has  "preview links the release by its tag" 'compare/v0.0.1...v0.0.3'
+
 if [[ "$FAILED" -ne 0 ]]; then
   echo
   echo "--- generated notes ---"
