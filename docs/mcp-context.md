@@ -819,7 +819,7 @@ Same selectors and options as `tap`.
 
 </details>
 
-<details><summary><code>help("act", "type")</code> · type — Type text into an element · 499 chars</summary>
+<details><summary><code>help("act", "type")</code> · type — Type text into an element · 727 chars</summary>
 
 Source: [src/actions-reference/10-interaction/30-type.md](src/actions-reference/10-interaction/30-type.md)
 
@@ -828,6 +828,10 @@ Source: [src/actions-reference/10-interaction/30-type.md](src/actions-reference/
 
 With a selector, taps the element to focus it, then types the `input`
 string. No selector = type into the focused field.
+
+If the tap leaves another field focused, for example because the keyboard
+covers most of the target, golem dismisses the keyboard and taps again. If
+another field still has focus, the step fails with `EF421` and types nothing.
 
 ```toml
 { action = "type", on_text = "Email", input = "user@example.com" }
@@ -3255,7 +3259,7 @@ Source: [src/test-structure/30-step/20-options.md](src/test-structure/30-step/20
 
 </details>
 
-<details><summary><code>help("flow", "timeout-multipliers")</code> · Timeout Multipliers · 1374 chars</summary>
+<details><summary><code>help("flow", "timeout-multipliers")</code> · Timeout Multipliers · 1471 chars</summary>
 
 Source: [src/test-structure/30-step/30-timeout-multipliers.md](src/test-structure/30-step/30-timeout-multipliers.md)
 
@@ -3277,7 +3281,7 @@ Each action has a built-in multiplier applied to the base timeout (`step_timeout
 
 The `auto_scroll = true` option sets 8x on any action (12x with `within`).
 
-Actions that take time by themselves (`long_press`, `swipe` through 3+ points, `gesture`, `rotate`, `type`, `backspace`, `clear_text`) get at least that time plus 2s: `max(multiplied, duration + 2s)`. For `type` and `backspace` the time is 500ms per character.
+Actions that take time by themselves (`long_press`, `swipe` through 3+ points, `gesture`, `rotate`, `type`, `backspace`, `clear_text`) get at least that time plus 2s: `max(multiplied, duration + 2s)`. For `type` and `backspace` the time is 500ms per character, and a `type` with a selector adds 6s for a second tap if the first leaves another field focused.
 ```
 
 </details>
@@ -4806,7 +4810,7 @@ Items (help("codes", item)):
 - registry: Every code with its meaning and fix
 ```
 
-<details><summary><code>help("codes", "registry")</code> · Registry · 6230 chars</summary>
+<details><summary><code>help("codes", "registry")</code> · Registry · 6419 chars</summary>
 
 Source: [src/error-codes/10-registry.md](src/error-codes/10-registry.md)
 
@@ -4818,17 +4822,17 @@ Source: [src/error-codes/10-registry.md](src/error-codes/10-registry.md)
 | `F400` | A `fail` step ran. | Check the branch or condition that reached the `fail` step. |
 | `F404` | No visible element matched the selector before the timeout. | Fix the selector, add `auto_scroll = true`, or wait for the screen first. |
 | `F405` | The element exists, but scrolling did not bring it into view. | Set `within` to the scroll container that holds the element. |
+| `F406` | No branch arm matched the screen, and the block has no else. | Add an arm for the screen the flow saw, or an else: an arm with no condition, last, or `next`. |
 | `F408` | The step ran past its timeout. | Raise the step's `timeout`; if many steps time out, check the host and device. |
 | `F409` | `assert_not_visible`: the element is still on screen. | Wait for the screen change first, or report the app bug. |
 | `F412` | The alert or text did not match the expected value. | Fix the expected value, or report the app bug. |
 | `F417` | An alert is shown, but golem could not press its button. | Name a button that the alert has. |
+| `F421` | `type` tapped its field, but another field kept focus. | Check what covers the field, such as the keyboard or a toolbar; bring it clear with `hide_keyboard` or a scroll first. |
 | `F423` | An alert covers the app, so none of the app's elements is visible. | Answer the alert first with `accept_alert` or `dismiss_alert`, or check it with `assert_alert`. |
-| `F406` | No branch arm matched the screen, and the block has no else. | Add an arm for the screen the flow saw, or an else: an arm with no condition, last, or `next`. |
 | `F424` | A `bash`, `run` or HTTP step failed, or `await_email` found no match. | Read the output or response; fix the script, endpoint or email filter. |
 | `F504` | The flow ran past `max_runtime`. | Raise `max_runtime`, or find the slow or looping blocks. |
 | `F508` | The flow ran more than `max_steps` steps, usually in a loop. | Fix the `next` or branch loop, or raise `max_steps`. |
 | `F509` | A block ran more times than its `max_iterations`. | Fix the loop that re-enters the block, or raise its `max_iterations`. |
-| `X000` | golem did not classify this error. | Read the message, and report it to the golem maintainers. |
 | `S001` | The user's `golem mcp` policy denies this action. | Tell the user; the user changes the policy with `golem mcp-config`. |
 | `S002` | This action needs the user's permission. | Ask the user; if the user agrees, call act again with the same step. |
 | `P400` | The `action` is not a known action. | Fix the spelling; see the actions reference. |
@@ -4859,12 +4863,13 @@ Source: [src/error-codes/10-registry.md](src/error-codes/10-registry.md)
 | `D507` | The companion connection closed during a request. | Check whether the step had its effect, then try again. |
 | `D520` | A device driver operation failed. | Read the message; for `press`, use a button that the device has. |
 | `H404` | A tool or file that golem needs is missing. | Install what the message names; `golem doctor` checks the host. |
-| `H429` | golem has no free ports. | Run fewer devices at once, or free ports. |
-| `H502` | The connection to the golem daemon failed. | Restart the daemon, and check `GOLEM_SOCKET`. |
 | `H424` | `browse_*` steps found no Chrome or Chromium. | Install Chrome, or set `$CHROME` to the browser binary. |
+| `H429` | golem has no free ports. | Run fewer devices at once, or free ports. |
 | `H501` | This golem build has no browser support. | Use a default build (without `--no-default-features`). |
+| `H502` | The connection to the golem daemon failed. | Restart the daemon, and check `GOLEM_SOCKET`. |
 | `H503` | `--dev`: no Expo or Metro dev server answers. | Start the dev server (`npx expo start`), or set `--dev-port`. |
 | `H505` | The browser lacks a feature that the flow needs (WebMCP). | Upgrade the browser; `golem doctor` checks it. |
+| `X000` | golem did not classify this error. | Read the message, and report it to the golem maintainers. |
 ```
 
 </details>

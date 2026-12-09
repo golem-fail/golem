@@ -95,6 +95,9 @@ pub enum FailureCode {
     FlowAssertionMismatch,
     /// F417: alert/dialog present but interaction failed (no/wrong buttons).
     FlowAlertInteraction,
+    /// F421: `type` tapped its field, but focus stayed on another field, so
+    /// the text would have gone there.
+    FlowFocusMissed,
     /// F423: the selector matched nothing visible because an alert covers
     /// the app.
     FlowElementCovered,
@@ -248,6 +251,7 @@ impl FailureCode {
             | FlowAssertionMismatch
             | FlowAlertInteraction
             | FlowElementCovered
+            | FlowFocusMissed
             | FlowNoBranchMatched
             | FlowExternalFailed
             | FlowMaxRuntime
@@ -318,6 +322,7 @@ impl FailureCode {
             FlowAssertionMismatch => 412,
             FlowAlertInteraction => 417,
             FlowElementCovered => 423,
+            FlowFocusMissed => 421,
             FlowNoBranchMatched => 406,
             FlowExternalFailed => 424,
             FlowMaxRuntime => 504,
@@ -364,21 +369,21 @@ impl FailureCode {
     }
 
     /// Every code, in registry order.
-    pub const ALL: [FailureCode; 50] = [
+    pub const ALL: [FailureCode; 51] = [
         Self::FlowExplicitFail,
         Self::FlowElementNotFound,
         Self::FlowElementOffscreen,
+        Self::FlowNoBranchMatched,
         Self::FlowStepTimeout,
         Self::FlowUnexpectedlyPresent,
         Self::FlowAssertionMismatch,
         Self::FlowAlertInteraction,
+        Self::FlowFocusMissed,
         Self::FlowElementCovered,
-        Self::FlowNoBranchMatched,
         Self::FlowExternalFailed,
         Self::FlowMaxRuntime,
         Self::FlowMaxSteps,
         Self::FlowMaxIterations,
-        Self::Uncoded,
         Self::PolicyDenied,
         Self::PolicyAsk,
         Self::ParseUnknownAction,
@@ -409,12 +414,13 @@ impl FailureCode {
         Self::DeviceCompanionDropped,
         Self::DeviceDriverOpFailed,
         Self::HostToolchainMissing,
-        Self::HostPortsExhausted,
-        Self::HostOrchestratorIpc,
         Self::HostBrowserMissing,
+        Self::HostPortsExhausted,
         Self::HostBrowserUnsupported,
+        Self::HostOrchestratorIpc,
         Self::HostDevServerUnavailable,
         Self::HostBrowserFeatureMissing,
+        Self::Uncoded,
     ];
 
     /// What happened, for the person who reads the failure.
@@ -431,6 +437,7 @@ impl FailureCode {
             FlowElementCovered => {
                 "An alert covers the app, so none of the app's elements is visible."
             }
+            FlowFocusMissed => "`type` tapped its field, but another field kept focus.",
             FlowNoBranchMatched => "No branch arm matched the screen, and the block has no else.",
             FlowExternalFailed => {
                 "A `bash`, `run` or HTTP step failed, or `await_email` found no match."
@@ -509,6 +516,9 @@ impl FailureCode {
             FlowAlertInteraction => "Name a button that the alert has.",
             FlowElementCovered => {
                 "Answer the alert first with `accept_alert` or `dismiss_alert`, or check it with `assert_alert`."
+            }
+            FlowFocusMissed => {
+                "Check what covers the field, such as the keyboard or a toolbar; bring it clear with `hide_keyboard` or a scroll first."
             }
             FlowNoBranchMatched => "Add an arm for the screen the flow saw, or an else: an arm with no condition, last, or `next`.",
             FlowExternalFailed => {
@@ -875,6 +885,21 @@ mod tests {
             "WA503",
             "warning severity SHALL only swap the leading letter"
         );
+    }
+
+    #[test]
+    fn all_lists_codes_by_domain_then_number_with_unclassified_last() {
+        let (last, rest) = FailureCode::ALL.split_last().expect("codes");
+        assert_eq!(*last, FailureCode::Uncoded);
+        for pair in rest.windows(2) {
+            let (a, b) = (pair[0], pair[1]);
+            assert!(
+                a.domain() != b.domain() || a.number() < b.number(),
+                "{a:?} ({}) SHALL come after {b:?} ({})",
+                a.number(),
+                b.number()
+            );
+        }
     }
 
     // 7. Spot-check the remaining numeric codes not exercised by render tests.

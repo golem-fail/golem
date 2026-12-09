@@ -39,6 +39,21 @@ steps = [
 ]
 
 [[block]]
+name = "type_into_field_under_keyboard"
+steps = [
+  # #576: with the keyboard up from Email, only a sliver of Search shows above
+  # it on a phone, and the tap to focus Search can miss. The text must go into
+  # Search, not stay in Email, which still has focus.
+  { action = "type", on_text = "Enter email", input = "kbtype-mail" },
+  { action = "type", on_text = "Search", input = "kbtype-find" },
+  { action = "assert_visible", on_text = "kbtype-find" },
+  { action = "assert_visible", on_text = "kbtype-mail" },
+  { action = "assert_not_visible", on_text = "kbtype-mailkbtype-find" },
+  { action = "tap", on_text = "Reset fields" },
+  { action = "assert_not_visible", on_text = "kbtype-mail" },
+]
+
+[[block]]
 name = "tap_with_keep_keyboard"
 steps = [
   # `keep_keyboard` skips both dismissals golem does on its own — the pre-tap

@@ -52,6 +52,26 @@ pub async fn resolve_element(
     driver: &dyn PlatformDriver,
     ctx: Option<&crate::context::ExecutionContext<'_>>,
 ) -> Result<(Element, (i32, i32))> {
+    resolve_element_with_keyboard(step, driver, ctx)
+        .await
+        .map(|r| (r.element, r.coords))
+}
+
+/// A resolved element, its tap point, and where the soft keyboard began
+/// in the tree it was found in.
+pub(crate) struct Resolved {
+    pub element: Element,
+    pub coords: (i32, i32),
+    /// The keyboard's top edge, when the keyboard was up.
+    pub keyboard_top: Option<i32>,
+}
+
+/// [`resolve_element`], also reporting the keyboard it saw.
+pub(crate) async fn resolve_element_with_keyboard(
+    step: &Step,
+    driver: &dyn PlatformDriver,
+    ctx: Option<&crate::context::ExecutionContext<'_>>,
+) -> Result<Resolved> {
     let found = resolve(step, driver, ctx).await;
     if let (Ok(_), Some(ctx)) = (&found, ctx) {
         ctx.resolved
@@ -64,7 +84,7 @@ async fn resolve(
     step: &Step,
     driver: &dyn PlatformDriver,
     ctx: Option<&crate::context::ExecutionContext<'_>>,
-) -> Result<(Element, (i32, i32))> {
+) -> Result<Resolved> {
     let emitter = ctx.and_then(|c| c.emitter);
     let selector = build_selector(step);
     let timeout_ms = step.timeout.unwrap_or(DEFAULT_POLL_TIMEOUT_MS);
@@ -140,7 +160,11 @@ async fn resolve(
                 drawing_order: None,
                 children: vec![],
             };
-            return Ok((dummy, (x, y)));
+            return Ok(Resolved {
+                element: dummy,
+                coords: (x, y),
+                keyboard_top: (meta.keyboard_height > 0).then_some(vp.height),
+            });
         }
     }
 
@@ -225,7 +249,11 @@ async fn resolve(
                     });
                 }
             }
-            return Ok((first.element.clone(), coords));
+            return Ok(Resolved {
+                element: first.element.clone(),
+                coords,
+                keyboard_top: (meta.keyboard_height > 0).then_some(viewport.height),
+            });
         }
 
         // Auto-recovery: target absent from the keyboard-aware viewport
@@ -410,7 +438,12 @@ async fn resolve(
                         meta.safe_area_bottom.max(meta.keyboard_height),
                     )
                     .unwrap_or((found.tap_x, found.tap_y));
-                    return Ok((found.element.clone(), coords));
+                    // The scroll may have moved the keyboard too.
+                    return Ok(Resolved {
+                        element: found.element.clone(),
+                        coords,
+                        keyboard_top: None,
+                    });
                 }
                 Err(e) => return Err(e),
             }

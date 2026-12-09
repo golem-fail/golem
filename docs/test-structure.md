@@ -349,7 +349,7 @@ Each action has a built-in multiplier applied to the base timeout (`step_timeout
 
 The `auto_scroll = true` option sets 8x on any action (12x with `within`).
 
-Actions that take time by themselves (`long_press`, `swipe` through 3+ points, `gesture`, `rotate`, `type`, `backspace`, `clear_text`) get at least that time plus 2s: `max(multiplied, duration + 2s)`. For `type` and `backspace` the time is 500ms per character.
+Actions that take time by themselves (`long_press`, `swipe` through 3+ points, `gesture`, `rotate`, `type`, `backspace`, `clear_text`) get at least that time plus 2s: `max(multiplied, duration + 2s)`. For `type` and `backspace` the time is 500ms per character, and a `type` with a selector adds 6s for a second tap if the first leaves another field focused.
 
 ## Subflow
 
