@@ -1105,8 +1105,11 @@ async fn handle_submit(
         .as_str()
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(".golem/results"));
+    let rerun_ctx: golem_report::rerun::RerunContext =
+        serde_json::from_value(cfg["rerun"].clone()).unwrap_or_default();
     let resp = match result {
-        Ok(report) => {
+        Ok(mut report) => {
+            golem_report::rerun::fill_rerun_commands(&mut report, &rerun_ctx);
             if !no_results_for_write {
                 if let Err(e) = golem_report::output::write_results_to_dir(
                     &report,

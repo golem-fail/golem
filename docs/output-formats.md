@@ -59,6 +59,21 @@ Steps in a block that never ran at all — excluded by a `where` clause, jumped
 over by `--start`, or in an unreached branch target — do not appear in the
 report as skipped steps. They emit no events, so there is nothing to annotate.
 
+### Rerun failed flows
+
+When a flow fails, the run ends with one `golem run` command for each failed
+flow. The command names the flow file, the device the flow ran on, its seed,
+and the run's own `--var`, `--profile`, `--start`, `--a11y`,
+`--a11y-min-confidence` and `--dev` flags, so it repeats that flow:
+
+```text
+             ── rerun failed ──
+               golem run e2e/login.test.toml --os ios:26 --device 'iPhone 17' --seed 1849302817
+```
+
+`--var` values are repeated as typed, so a token passed that way shows here
+and in `results.json`. A run with no failures prints no block.
+
 ## `json`
 
 Structured JSON with suite summary, per-flow results, step details, substeps, and performance snapshots. Printed to stdout (also written to `{output-dir}/results.json`).
@@ -66,6 +81,8 @@ Structured JSON with suite summary, per-flow results, step details, substeps, an
 A skipped step carries `skip_reason` beside its unchanged `"outcome": "skipped"`; the key is omitted when there is no reason to give.
 
 A flow carries `branches`, one entry per decision of a block with branches, in run order: `{"block", "iteration", "by": "arm"|"else"|"next", "index", "condition", "goto", "waited_ms"}`. `index` (0-based) and `condition` come with `"arm"` only; `waited_ms` counts from the first check. Omitted when no block branched.
+
+A failed flow carries `rerun`: the same command the human output prints for it. Omitted when the flow passed.
 
 The suite summary carries `install_blocked` alongside `total` / `passed` / `failed` / `skipped`: the subset of `failed` whose app never installed. One broken install fails every flow that references it, so CI can tell a batch of blocked flows from a batch of real regressions.
 

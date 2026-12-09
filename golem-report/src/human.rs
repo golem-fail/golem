@@ -494,6 +494,8 @@ mod tests {
     fn flow_shows_steps_in_order() {
         let report = FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "login_flow".to_string(),
             success: true,
@@ -542,6 +544,8 @@ mod tests {
     fn flow_failed_shows_seed_and_screenshot() {
         let report = FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "login_flow".to_string(),
             success: false,
@@ -582,6 +586,8 @@ mod tests {
     ) -> FlowReport {
         FlowReport {
             first_failure_code,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "checkout".to_string(),
             success: false,
@@ -689,6 +695,8 @@ mod tests {
     fn flow_summary_counts() {
         let report = FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "login_flow".to_string(),
             success: false,
@@ -731,6 +739,8 @@ mod tests {
             flows: vec![
                 FlowReport {
                     first_failure_code: None,
+                    flow_path: None,
+                    rerun_command: None,
                     a11y_audits: vec![],
                     flow_name: "login_flow".to_string(),
                     success: true,
@@ -755,6 +765,8 @@ mod tests {
                 },
                 FlowReport {
                     first_failure_code: None,
+                    flow_path: None,
+                    rerun_command: None,
                     a11y_audits: vec![],
                     flow_name: "signup_flow".to_string(),
                     success: false,
@@ -797,6 +809,8 @@ mod tests {
         let suite = SuiteReport {
             flows: vec![FlowReport {
                 first_failure_code: None,
+                flow_path: None,
+                rerun_command: None,
                 a11y_audits: vec![],
                 flow_name: "quick_flow".to_string(),
                 success: true,
@@ -843,6 +857,8 @@ mod tests {
     fn empty_flow_formats_correctly() {
         let report = FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "empty_flow".to_string(),
             success: true,
@@ -894,6 +910,8 @@ mod tests {
     fn perf_section_renders_when_snapshots_present() {
         let report = FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "perf_flow".to_string(),
             success: true,
@@ -963,6 +981,8 @@ mod tests {
     fn flow_skipped_shows_status_and_reason() {
         let report = FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "covered_flow".to_string(),
             success: true,
@@ -1004,6 +1024,8 @@ mod tests {
     fn flow_shows_covered_axes_and_recordings() {
         let report = FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "matrix_flow".to_string(),
             success: true,
@@ -1045,6 +1067,8 @@ mod tests {
     fn flow_counts_skipped_steps() {
         let report = FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "partial_flow".to_string(),
             success: true,
@@ -1173,6 +1197,8 @@ mod tests {
         let suite = SuiteReport {
             flows: vec![FlowReport {
                 first_failure_code: None,
+                flow_path: None,
+                rerun_command: None,
                 a11y_audits: vec![],
                 flow_name: "skipped_flow".to_string(),
                 success: true,
@@ -1211,6 +1237,8 @@ mod tests {
     fn failed_flow(name: &str, code: Option<golem_events::FailureCode>) -> FlowReport {
         FlowReport {
             first_failure_code: code,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: name.to_string(),
             success: false,
@@ -1278,6 +1306,8 @@ mod tests {
         let suite = SuiteReport {
             flows: vec![FlowReport {
                 first_failure_code: None,
+                flow_path: None,
+                rerun_command: None,
                 a11y_audits: vec![],
                 flow_name: "all_skip_steps".to_string(),
                 success: true,
@@ -1318,6 +1348,8 @@ mod tests {
         let suite = SuiteReport {
             flows: vec![FlowReport {
                 first_failure_code: None,
+                flow_path: None,
+                rerun_command: None,
                 a11y_audits: vec![],
                 flow_name: "all_skip_steps".to_string(),
                 success: true,
@@ -1393,6 +1425,8 @@ mod tests {
     fn perf_section_omitted_when_empty() {
         let report = FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "no_perf_flow".to_string(),
             success: true,

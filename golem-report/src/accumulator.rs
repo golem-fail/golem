@@ -64,6 +64,8 @@ struct AccumulatedFlow {
     /// Set directly for flows that never ran a step (FlowCouldNotRun);
     /// otherwise derived from the first failed step in `into_suite_report`.
     first_failure_code: Option<golem_events::FailureCode>,
+    flow_path: Option<String>,
+    seed: Option<u64>,
 }
 
 /// Accumulates events into a hierarchical SuiteReport.
@@ -110,6 +112,7 @@ impl ReportAccumulator {
                 flow_name,
                 os_major,
                 repeat,
+                path,
             } => {
                 let idx = self.flows.len();
                 self.flows.push(AccumulatedFlow {
@@ -127,6 +130,8 @@ impl ReportAccumulator {
                     branches: Vec::new(),
                     repeat: *repeat,
                     first_failure_code: None,
+                    flow_path: path.clone(),
+                    seed: None,
                 });
                 self.current_flow_by_device.insert(dev_key, idx);
             }
@@ -134,11 +139,13 @@ impl ReportAccumulator {
                 success,
                 duration_ms,
                 os_major,
+                seed,
                 ..
             } => {
                 if let Some(&idx) = self.current_flow_by_device.get(&dev_key) {
                     if let Some(flow) = self.flows.get_mut(idx) {
                         flow.success = *success;
+                        flow.seed = Some(*seed);
                         flow.duration_ms = *duration_ms;
                         flow.finished_at = Some(event.wall_time);
                         if flow.os_major.is_none() {
@@ -168,6 +175,8 @@ impl ReportAccumulator {
                     branches: Vec::new(),
                     repeat: None,
                     first_failure_code: None,
+                    flow_path: None,
+                    seed: None,
                 });
             }
             EventKind::FlowCouldNotRun {
@@ -188,6 +197,8 @@ impl ReportAccumulator {
                     success: false,
                     skipped_reason: Some(reason.clone()),
                     first_failure_code: Some(*code),
+                    flow_path: None,
+                    seed: None,
                     started_at: Some(event.wall_time),
                     finished_at: Some(event.wall_time),
                     recordings: Vec::new(),
@@ -221,6 +232,8 @@ impl ReportAccumulator {
                     success: false,
                     skipped_reason: None,
                     first_failure_code: Some(golem_events::FailureCode::ParseFlowFile),
+                    flow_path: Some(path.clone()),
+                    seed: None,
                     started_at: Some(event.wall_time),
                     finished_at: Some(event.wall_time),
                     recordings: Vec::new(),
@@ -469,7 +482,7 @@ impl ReportAccumulator {
                     step_results,
                     warnings: flow.warnings,
                     duration_ms: flow.duration_ms,
-                    seed: None,
+                    seed: flow.seed,
                     screenshot_path: None,
                     device_name: Some(flow.device_id.0),
                     os_major: flow.os_major,
@@ -484,6 +497,8 @@ impl ReportAccumulator {
                         explicit_code,
                         first_failure_code,
                     ),
+                    flow_path: flow.flow_path,
+                    rerun_command: None,
                     // a11y audits travel the direct executor→FlowReport path
                     // (suite.rs), not the event stream — same as perf_snapshots.
                     a11y_audits: Vec::new(),
@@ -542,6 +557,7 @@ mod tests {
                 flow_name: "login".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         ));
 
@@ -686,6 +702,7 @@ mod tests {
                 flow_name: "f1".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         ));
         acc.process(&make_event(
@@ -766,6 +783,7 @@ mod tests {
                 flow_name: "f1".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         ));
         acc.process(&make_event(
@@ -828,6 +846,7 @@ mod tests {
                 flow_name: "f".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         ));
         acc.process(&make_event(
@@ -909,6 +928,7 @@ mod tests {
                 flow_name: "f".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         ));
         acc.process(&make_event(
@@ -951,6 +971,7 @@ mod tests {
                 flow_name: "checkout".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         ));
         acc.process(&make_event(
@@ -1066,6 +1087,7 @@ mod tests {
                 flow_name: "login_ios".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         ));
         acc.process(&make_event(
@@ -1075,6 +1097,7 @@ mod tests {
                 flow_name: "login_android".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         ));
 
@@ -1199,6 +1222,7 @@ mod tests {
                 flow_name: "f".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         ));
         acc.process(&make_event(
@@ -1250,6 +1274,7 @@ mod tests {
                 flow_name: "f".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         ));
 
@@ -1348,6 +1373,7 @@ mod tests {
                 flow_name: "f".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         ));
         acc.process(&make_event(
@@ -1411,6 +1437,7 @@ mod tests {
                 flow_name: "f".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         ));
         acc.process(&make_event(
@@ -1465,6 +1492,7 @@ mod tests {
                 flow_name: "f".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         ));
         acc.process(&make_event(
@@ -1510,6 +1538,7 @@ mod tests {
                 flow_name: "f".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         ));
         acc.process(&make_event(
@@ -1558,6 +1587,7 @@ mod tests {
             flow_name: "f".into(),
             os_major: 0,
             repeat: None,
+            path: None,
         }];
         events.extend(step(0));
         events.push(EventKind::BranchTaken {
@@ -1597,6 +1627,7 @@ mod tests {
                 flow_name: "f".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         ));
         acc.process(&make_event(
@@ -1729,6 +1760,7 @@ mod tests {
                 flow_name: "f".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         ));
         // First failure
@@ -1807,6 +1839,7 @@ mod tests {
                 flow_name: "f".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         ));
         // Warning first
@@ -1889,6 +1922,7 @@ mod tests {
                 flow_name: "f".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         ));
         acc.process(&make_event(
@@ -1934,6 +1968,7 @@ mod tests {
                 flow_name: "f".into(),
                 os_major: 0,
                 repeat: Some(golem_events::RepeatContext { index: 2, total: 5 }),
+                path: None,
             },
         ));
 
@@ -1955,6 +1990,7 @@ mod tests {
                 flow_name: "f".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         );
         let started_iso = iso8601_utc(first.wall_time);
@@ -1996,6 +2032,7 @@ mod tests {
                 flow_name: "f".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         ));
         // No StepStarted; this substep has nowhere to land.
@@ -2027,6 +2064,7 @@ mod tests {
                 flow_name: "f".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         ));
         acc.process(&make_event(
@@ -2100,6 +2138,7 @@ mod tests {
                 flow_name: "drained".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         ))
         .expect("send SHALL succeed");

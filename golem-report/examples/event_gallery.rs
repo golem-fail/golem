@@ -457,6 +457,7 @@ fn gallery() -> Vec<(DeviceId, EventKind)> {
             flow_name: "tap.test".into(),
             os_major: 26,
             repeat: None,
+            path: None,
         },
     ));
     ev.push((

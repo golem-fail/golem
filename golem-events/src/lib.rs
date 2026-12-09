@@ -386,6 +386,9 @@ pub enum EventKind {
         /// partition by (device_id, repeat_index) without bloating
         /// every event.
         repeat: Option<RepeatContext>,
+        /// The flow file the run read, so a failure can say how to rerun it.
+        #[serde(default)]
+        path: Option<String>,
     },
     FlowFinished {
         flow_name: String,

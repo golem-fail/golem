@@ -613,6 +613,8 @@ mod tests {
     fn sample_flow(success: bool, seed: Option<u64>) -> FlowReport {
         FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "login_flow".to_string(),
             success,
@@ -747,6 +749,8 @@ mod tests {
     fn flow_result_line_pass_with_counts() {
         let report = FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "simple".to_string(),
             success: true,
@@ -791,6 +795,8 @@ mod tests {
             flows: vec![
                 FlowReport {
                     first_failure_code: None,
+                    flow_path: None,
+                    rerun_command: None,
                     a11y_audits: vec![],
                     flow_name: "login_flow".to_string(),
                     success: true,
@@ -815,6 +821,8 @@ mod tests {
                 },
                 FlowReport {
                     first_failure_code: None,
+                    flow_path: None,
+                    rerun_command: None,
                     a11y_audits: vec![],
                     flow_name: "signup_flow".to_string(),
                     success: false,
@@ -897,6 +905,8 @@ mod tests {
             flows: vec![
                 FlowReport {
                     first_failure_code: None,
+                    flow_path: None,
+                    rerun_command: None,
                     a11y_audits: vec![],
                     flow_name: "flow_a".to_string(),
                     success: true,
@@ -918,6 +928,8 @@ mod tests {
                 },
                 FlowReport {
                     first_failure_code: None,
+                    flow_path: None,
+                    rerun_command: None,
                     a11y_audits: vec![],
                     flow_name: "flow_b".to_string(),
                     success: true,
@@ -939,6 +951,8 @@ mod tests {
                 },
                 FlowReport {
                     first_failure_code: None,
+                    flow_path: None,
+                    rerun_command: None,
                     a11y_audits: vec![],
                     flow_name: "flow_c".to_string(),
                     success: false,
@@ -1171,6 +1185,8 @@ mod tests {
     fn toon_includes_perf_lines() {
         let report = FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "perf_flow".to_string(),
             success: true,
@@ -1215,6 +1231,8 @@ mod tests {
     fn toon_omits_perf_when_empty() {
         let report = FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "no_perf_flow".to_string(),
             success: true,
