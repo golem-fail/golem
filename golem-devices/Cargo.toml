@@ -17,6 +17,7 @@ libc = "0.2"
 [dev-dependencies]
 # `test-util` enables `start_paused` so boot/poll timeouts advance instantly in tests.
 tokio = { workspace = true, features = ["test-util"] }
+tempfile = "3"
 
 [lints]
 workspace = true
