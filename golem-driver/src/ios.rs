@@ -168,6 +168,9 @@ enum WebKitLifecycle {
     SetupInProgress(tokio::sync::oneshot::Receiver<Option<WebKitState>>),
     /// Inspector is connected and ready.
     Ready(WebKitState),
+    /// Connected, but the app it read was launched again or replaced:
+    /// the next WebView sighting retargets this connection.
+    Parked(WebKitState),
     /// Setup failed — will retry on next WebView sighting.
     Failed,
 }
@@ -230,6 +233,18 @@ impl IosDriver {
             bundle_id: BROWSER_SHEET_BUNDLE.to_string(),
             connection_id: self.sheet_connection.clone(),
         }
+    }
+
+    /// Keep the app inspector's connection for the next app it reads, after
+    /// the one it read was launched, replaced or stopped.
+    fn park_webkit(&self) {
+        let mut wk = self.webkit.lock().expect("webkit mutex poisoned");
+        *wk = match std::mem::replace(&mut *wk, WebKitLifecycle::Idle) {
+            WebKitLifecycle::Ready(state) | WebKitLifecycle::Parked(state) => {
+                WebKitLifecycle::Parked(state)
+            }
+            _ => WebKitLifecycle::Idle,
+        };
     }
 
     fn hierarchy_path(&self) -> String {
@@ -299,6 +314,18 @@ impl IosDriver {
                         } else {
                             WebKitAction::Skip
                         }
+                    }
+                    WebKitLifecycle::Parked(_) => {
+                        let (tx, rx) = tokio::sync::oneshot::channel();
+                        if let WebKitLifecycle::Parked(state) =
+                            std::mem::replace(&mut *wk, WebKitLifecycle::Failed)
+                        {
+                            let target = target.clone();
+                            golem_common::diag::spawn(async move {
+                                let _ = tx.send(retarget_webkit(state, target).await);
+                            });
+                        }
+                        WebKitAction::AwaitSetup(rx)
                     }
                     WebKitLifecycle::Failed => {
                         // Retry — the app may have been relaunched
@@ -807,6 +834,18 @@ async fn setup_webkit(target: WebKitTarget) -> Option<WebKitState> {
     }
 }
 
+/// Point `state`'s connection at `target`'s app. None when it can't, which
+/// drops the connection; the next WebView sighting opens a new one.
+async fn retarget_webkit(mut state: WebKitState, target: WebKitTarget) -> Option<WebKitState> {
+    match state.inspector.retarget(&target.bundle_id).await {
+        Ok(_) => Some(state),
+        Err(e) => {
+            golem_common::diag::debug(format!("[webkit] retarget failed: {e}"));
+            None
+        }
+    }
+}
+
 /// The run warning for a choice that leaves the WebView without its DOM.
 /// `name_pages` is false for a browser: its other pages are the user's own
 /// tabs, which run output must not name.
@@ -1074,12 +1113,7 @@ impl PlatformDriver for IosDriver {
                     .and_then(|v| v.as_str())
                     .map(|s| s.to_string())
             });
-        // Reset WebKit Inspector — the target app may have changed, or
-        // the inspector session may be stale after an app switch.
-        {
-            let mut wk = self.webkit.lock().expect("webkit mutex poisoned");
-            *wk = WebKitLifecycle::Idle;
-        }
+        self.park_webkit();
         *self.webkit_bundle.lock().unwrap_or_else(|e| e.into_inner()) = bundle_id.to_string();
         // Settle gate: companion's /launch returns when the OS has spawned
         // the app, not when the UI is interactive. Wait for the first
@@ -1109,9 +1143,7 @@ impl PlatformDriver for IosDriver {
         // resources. A `launch` that races that teardown sometimes
         // gets a half-initialised WebView. Small grace is cheap.
         tokio::time::sleep(IOS_POST_STOP_GRACE).await;
-        // App process is gone — the old inspector connection is dead.
-        let mut wk = self.webkit.lock().expect("webkit mutex poisoned");
-        *wk = WebKitLifecycle::Idle;
+        self.park_webkit();
         Ok(())
     }
 
@@ -1356,7 +1388,7 @@ impl PlatformDriver for IosDriver {
         let body = serde_json::json!({ "url": url, "bundle_id": bundle_id }).to_string();
         self.client.post_json("/open-url", &body).await?;
         // As after a launch: the pages to read are now this app's.
-        *self.webkit.lock().expect("webkit mutex poisoned") = WebKitLifecycle::Idle;
+        self.park_webkit();
         *self.webkit_bundle.lock().unwrap_or_else(|e| e.into_inner()) = bundle_id.to_string();
         let _ = crate::await_opened_page(self).await;
         Ok(())
