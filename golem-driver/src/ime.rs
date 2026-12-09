@@ -1,8 +1,10 @@
-//! Host-side lifecycle for golem's Unicode input IME (Android only).
+//! Host-side lifecycle for golem's input IME (Android only).
 //!
-//! `adb shell input text` is ASCII-only, so to type Unicode we activate
-//! a headless IME bundled in the companion's main app (see
-//! `GolemImeService`) and commit text by broadcasting to it. This module
+//! Every `type` runs under a headless IME bundled in the companion's main
+//! app (see `GolemImeService`). It passes `adb shell input text` key events
+//! to the field untouched, where the user's keyboard would autocorrect
+//! them, and commits the text `input text` can't type (non-ASCII), sent to
+//! it by broadcast. This module
 //! owns that lifecycle: lazy set-once activation, the durable
 //! original-IME record used to restore the device's keyboard, and the
 //! restore paths.
@@ -120,7 +122,7 @@ pub fn base64_encode(input: &[u8]) -> String {
     out
 }
 
-/// Ensure golem's Unicode IME is the active input method on this device.
+/// Ensure golem's IME is the active input method on this device.
 ///
 /// Set-once per driver via `flag`. On first call: record the current
 /// default IME (unless it's already golem's — never poison the record),

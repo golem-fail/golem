@@ -107,12 +107,13 @@ it can wedge. The companion is built around that constraint:
   instrumentation auto-restarts, the host's recovery sees the unresponsive signal, and the
   companion re-registers with a fresh handle.
 
-**Custom IME for text input.** `adb shell input text` is ASCII-only, so golem ships
-`GolemImeService` — a headless input method — to commit arbitrary Unicode. The host enables and
-selects it for the session, then sends text via an ordered broadcast (base64-UTF-8 payload); the
-service writes it through the standard `InputConnection.commitText`, which works for native
-`EditText`s *and* WebView inputs. The IME never shows a keyboard view. ASCII text still takes the
-fast `/type` (`input text`) path; only non-ASCII routes through the IME.
+**Custom IME for text input.** golem ships `GolemImeService`, a headless input method, and
+types every `type` step under it. The host enables and selects it before the step taps the field.
+ASCII text takes the `/type` (`input text`) path: its key events reach the field untouched, where
+the user's keyboard (Gboard) would autocorrect them. `input text` is ASCII-only, so other text
+goes to the IME by ordered broadcast (base64-UTF-8 payload), and the service writes it through the
+standard `InputConnection.commitText`, which works for native `EditText`s *and* WebView inputs.
+The IME never shows a keyboard view.
 
 `method.xml` declares a single generic subtype so `ime enable` / `ime set` can target it on all
 API levels, and `AndroidManifest.xml` declares the service with the

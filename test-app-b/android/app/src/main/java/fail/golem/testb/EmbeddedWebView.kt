@@ -122,6 +122,16 @@ fun EmbeddedWebViewScreen(onClose: () -> Unit) {
             Button(onClick = { openSignIn(context, signInUrl) }) { Text("Sign in") }
         }
         Text("signin:${SignIn.result}", modifier = Modifier.padding(horizontal = 8.dp))
+        // The keyboard's default autocorrect, which `type` must not let apply
+        // (autocorrect.test.toml).
+        var note by remember { mutableStateOf("") }
+        OutlinedTextField(
+            value = note,
+            onValueChange = { note = it },
+            label = { Text("Note") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().padding(8.dp),
+        )
     }
 }
 

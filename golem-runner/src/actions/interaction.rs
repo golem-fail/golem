@@ -257,9 +257,9 @@ pub(crate) async fn handle_type(
         )
     })?;
 
-    // Prepare the input method BEFORE focusing the field — Android may
-    // need to switch to its Unicode IME, which must be active when the
-    // field's input connection binds (i.e. before the tap below).
+    // Prepare the input method BEFORE focusing the field — Android switches
+    // to golem's IME, which must be active when the field's input
+    // connection binds (i.e. before the tap below).
     driver.prepare_type(value).await?;
 
     // With a selector, tap to focus that field first; then verify focus
