@@ -206,7 +206,6 @@ pub async fn run_cli(cli: Cli) -> anyhow::Result<i32> {
             }
 
             let config = SuiteConfig {
-                no_clean: args.no_clean,
                 no_teardown: args.no_teardown,
                 browser_headed: args.browser_headed,
                 keep_devices: args.keep_devices,
@@ -720,7 +719,6 @@ fn build_config_json(
         "verbose": config.verbose,
         "debug": config.debug,
         "no_perf": config.no_perf,
-        "no_clean": config.no_clean,
         "no_teardown": config.no_teardown,
         "browser_headed": config.browser_headed,
         "keep_devices": config.keep_devices,
@@ -1572,7 +1570,6 @@ mod tests {
             verbose: true,
             debug: false,
             no_perf: true,
-            no_clean: false,
             no_teardown: true,
             keep_devices: false,
             no_results: true,

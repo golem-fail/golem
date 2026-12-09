@@ -58,7 +58,6 @@ golem run [FILES...] [OPTIONS]
 | `--no-record` | Force-disable recording everywhere — beats `--record`, flow options, and per-block opts. |
 | `--trace` | Forensic capture: forces recording on (beats `--no-record`) + writes screenshot + accessibility-tree at every step boundary to `results/.../trace/`. ~200ms/step overhead — investigation only. |
 | `--repeat <N>` | Repeat the whole suite N times (1..=100). `results.json` holds every run, each flow with its `run` number; a run's screenshots, recordings and traces go to `{output-dir}/run_{i}/`. The orchestrator fans every FlowRun out N times, so identical-device pools parallelise for free. A flake summary is printed at the end. |
-| `--no-clean` | No effect: golem never clears app data between flows. A flow's `app_lifecycle = "reset"` (the default) stops and relaunches its app, keeping its data; a `clear_data` step empties it. |
 | `--no-teardown` | Skip teardown blocks |
 | `--keep-devices` | Keep devices running after completion (not yet wired) |
 | `--no-perf` | Disable performance capture |

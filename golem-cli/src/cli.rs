@@ -525,12 +525,6 @@ pub struct RunArgs {
     #[arg(long)]
     pub trace: bool,
 
-    /// No effect: golem never clears app data between flows. A flow's
-    /// `app_lifecycle = "reset"` (the default) stops and relaunches its app,
-    /// keeping its data; a `clear_data` step empties it
-    #[arg(long)]
-    pub no_clean: bool,
-
     /// Skip teardown blocks
     #[arg(long)]
     pub no_teardown: bool,
@@ -763,7 +757,6 @@ mod tests {
         };
         assert!(run.no_teardown);
         assert!(run.keep_devices);
-        assert!(!run.no_clean);
         assert!(!run.record);
     }
 
