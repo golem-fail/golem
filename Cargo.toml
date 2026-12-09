@@ -19,7 +19,7 @@ exclude = ["test-app/src-tauri"]
 resolver = "2"
 
 [workspace.package]
-version = "0.19.10"
+version = "0.20.0"
 license = "AGPL-3.0-only OR FSL-1.1-ALv2"
 publish = false
 

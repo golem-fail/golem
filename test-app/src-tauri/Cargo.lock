@@ -1229,7 +1229,7 @@ dependencies = [
 
 [[package]]
 name = "golem-test-app"
-version = "0.19.10"
+version = "0.20.0"
 dependencies = [
  "serde",
  "serde_json",
