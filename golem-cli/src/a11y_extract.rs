@@ -177,7 +177,7 @@ fn render(audit: &Audit) -> String {
 /// unique by convention). Falls back to a named placeholder.
 fn replay_command(audit: &Audit) -> String {
     let flow_arg = find_flow_file(&audit.flow)
-        .map(|p| p.display().to_string())
+        .map(|p| golem_report::rerun::shell_quote(&p.display().to_string()))
         .unwrap_or_else(|| format!("<flow file for \"{}\">", audit.flow));
 
     let mut cmd = format!("golem run {flow_arg}");

@@ -90,6 +90,7 @@ mod tests {
                 flow_name: "login".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         );
 
@@ -113,6 +114,7 @@ mod tests {
                 flow_name: "a".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         );
         sender.emit(
@@ -150,6 +152,7 @@ mod tests {
                 flow_name: "f1".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         );
         sender.emit(
@@ -201,6 +204,7 @@ mod tests {
                 flow_name: "test".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         );
         sender.emit(
@@ -209,6 +213,7 @@ mod tests {
                 flow_name: "test".into(),
                 os_major: 0,
                 repeat: None,
+                path: None,
             },
         );
 

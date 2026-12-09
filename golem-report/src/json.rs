@@ -73,6 +73,9 @@ struct JsonFlow {
     recordings: Vec<JsonRecording>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     branches: Vec<JsonBranch>,
+    /// For a failed flow, the `golem run` command that repeats it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rerun: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -324,6 +327,7 @@ fn flow_to_json(report: &FlowReport) -> JsonFlow {
                 waited_ms: b.waited_ms,
             })
             .collect(),
+        rerun: report.rerun_command.clone(),
     }
 }
 
@@ -495,6 +499,8 @@ mod tests {
     fn sample_flow() -> FlowReport {
         FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "login_flow".to_string(),
             success: false,
@@ -530,6 +536,8 @@ mod tests {
             flows: vec![
                 FlowReport {
                     first_failure_code: None,
+                    flow_path: None,
+                    rerun_command: None,
                     a11y_audits: vec![],
                     flow_name: "login_flow".to_string(),
                     success: true,
@@ -554,6 +562,8 @@ mod tests {
                 },
                 FlowReport {
                     first_failure_code: None,
+                    flow_path: None,
+                    rerun_command: None,
                     a11y_audits: vec![],
                     flow_name: "signup_flow".to_string(),
                     success: true,
@@ -575,6 +585,8 @@ mod tests {
                 },
                 FlowReport {
                     first_failure_code: None,
+                    flow_path: None,
+                    rerun_command: None,
                     a11y_audits: vec![],
                     flow_name: "checkout_flow".to_string(),
                     success: true,
@@ -596,6 +608,8 @@ mod tests {
                 },
                 FlowReport {
                     first_failure_code: None,
+                    flow_path: None,
+                    rerun_command: None,
                     a11y_audits: vec![],
                     flow_name: "broken_flow".to_string(),
                     success: false,
@@ -709,6 +723,8 @@ mod tests {
         };
         let report = FlowReport {
             first_failure_code: Some(golem_events::FailureCode::FlowStepTimeout),
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "timeout_flow".to_string(),
             success: false,
@@ -744,6 +760,8 @@ mod tests {
     fn warning_step_includes_warning() {
         let report = FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "warn_flow".to_string(),
             success: true,
@@ -845,6 +863,8 @@ mod tests {
     fn none_fields_omitted() {
         let report = FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "minimal_flow".to_string(),
             success: true,
@@ -938,6 +958,8 @@ mod tests {
     fn skipped_step_outcome() {
         let report = FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "skip_flow".to_string(),
             success: true,
@@ -1000,6 +1022,8 @@ mod tests {
     fn json_includes_perf_snapshots() {
         let report = FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "perf_flow".to_string(),
             success: true,
@@ -1044,6 +1068,8 @@ mod tests {
         };
         let report = FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "warn_flow".to_string(),
             success: true,
@@ -1078,6 +1104,8 @@ mod tests {
     fn success_and_skipped_steps_omit_optional_fields() {
         let report = FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "mixed_flow".to_string(),
             success: true,
@@ -1483,6 +1511,8 @@ mod tests {
         // toward the suite's skipped tally via the all-steps branch.
         suite.flows.push(FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "all_skipped_flow".to_string(),
             success: true,
@@ -1520,6 +1550,8 @@ mod tests {
         let mut suite = sample_suite();
         suite.flows.push(FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "spared_flow".to_string(),
             success: true,
@@ -1563,6 +1595,8 @@ mod tests {
         // a flake entry SHALL surface.
         let mk = |success: bool, idx: u32| FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "flaky".to_string(),
             success,
@@ -1665,6 +1699,8 @@ mod tests {
     fn json_omits_perf_when_empty() {
         let report = FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "no_perf_flow".to_string(),
             success: true,

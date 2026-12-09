@@ -157,6 +157,8 @@ mod tests {
             flows: vec![
                 FlowReport {
                     first_failure_code: None,
+                    flow_path: None,
+                    rerun_command: None,
                     a11y_audits: vec![],
                     flow_name: "login_flow".to_string(),
                     success: true,
@@ -181,6 +183,8 @@ mod tests {
                 },
                 FlowReport {
                     first_failure_code: None,
+                    flow_path: None,
+                    rerun_command: None,
                     a11y_audits: vec![],
                     flow_name: "signup_flow".to_string(),
                     success: false,

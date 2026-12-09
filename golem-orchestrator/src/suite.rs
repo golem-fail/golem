@@ -820,6 +820,8 @@ impl SuiteRunner {
                 started_at: None,
                 finished_at: None,
                 first_failure_code: Some(golem_events::FailureCode::ParseFlowFile),
+                flow_path: Some(pf.path.display().to_string()),
+                rerun_command: None,
                 a11y_audits: vec![],
             });
         }
@@ -1051,6 +1053,8 @@ impl SuiteRunner {
                             started_at: None,
                             finished_at: None,
                             first_failure_code: Some(golem_events::FailureCode::Uncoded),
+                            flow_path: None,
+                            rerun_command: None,
                             a11y_audits: vec![],
                         },
                         None,
@@ -1328,6 +1332,8 @@ fn coverage_skip_report(
         started_at: None,
         finished_at: None,
         first_failure_code: None,
+        flow_path: None,
+        rerun_command: None,
         a11y_audits: vec![],
         recordings: Vec::new(),
         branches: Vec::new(),
@@ -1603,6 +1609,8 @@ async fn execute_flow_run(
             branches: Vec::new(),
             repeat: None,
             first_failure_code: Some(golem_events::FailureCode::DeviceNotFound),
+            flow_path: Some(path.display().to_string()),
+            rerun_command: None,
             a11y_audits: vec![],
             started_at: None,
             finished_at: None,
@@ -1651,6 +1659,7 @@ async fn execute_flow_run(
         let flow_c = flow.clone();
         let flow_name_c = flow_name.clone();
         let flow_dir_c = flow_dir.clone();
+        let flow_path_c = path.display().to_string();
         let barrier_c = barrier.clone();
         let tx_c = event_tx.clone();
         let install_cache_c = install_cache.clone();
@@ -1679,6 +1688,7 @@ async fn execute_flow_run(
                     flow: flow_c,
                     flow_name: flow_name_c,
                     flow_dir: flow_dir_c,
+                    flow_path: flow_path_c,
                 },
                 DeviceTarget {
                     device,
@@ -1744,6 +1754,8 @@ async fn execute_flow_run(
                     started_at: None,
                     finished_at: None,
                     first_failure_code: Some(golem_events::FailureCode::Uncoded),
+                    flow_path: Some(path.display().to_string()),
+                    rerun_command: None,
                     a11y_audits: vec![],
                 });
             }
@@ -3612,6 +3624,7 @@ struct FlowDeviceRun {
     flow: FlowFile,
     flow_name: String,
     flow_dir: PathBuf,
+    flow_path: String,
 }
 
 /// Where to run it.
@@ -3688,6 +3701,7 @@ async fn run_flow_on_device(
         flow,
         flow_name,
         flow_dir,
+        flow_path,
     } = run;
     let DeviceTarget {
         device,
@@ -3937,6 +3951,8 @@ async fn run_flow_on_device(
                     started_at: None,
                     finished_at: None,
                     first_failure_code: Some(golem_events::FailureCode::ParseMissingParam),
+                    flow_path: Some(flow_path.clone()),
+                    rerun_command: None,
                     a11y_audits: vec![],
                 };
             }
@@ -3973,6 +3989,8 @@ async fn run_flow_on_device(
                     started_at: None,
                     finished_at: None,
                     first_failure_code: Some(golem_events::FailureCode::AppInstallFailed),
+                    flow_path: Some(flow_path.clone()),
+                    rerun_command: None,
                     a11y_audits: vec![],
                 };
             }
@@ -4006,6 +4024,8 @@ async fn run_flow_on_device(
                     started_at: None,
                     finished_at: None,
                     first_failure_code: Some(golem_events::FailureCode::AppInstallScriptNotFound),
+                    flow_path: Some(flow_path.clone()),
+                    rerun_command: None,
                     a11y_audits: vec![],
                 };
             }
@@ -4101,6 +4121,8 @@ async fn run_flow_on_device(
                     started_at: None,
                     finished_at: None,
                     first_failure_code: Some(golem_events::FailureCode::AppInstallFailed),
+                    flow_path: Some(flow_path.clone()),
+                    rerun_command: None,
                     a11y_audits: vec![],
                 };
             }
@@ -4111,6 +4133,7 @@ async fn run_flow_on_device(
         flow_name: flow_name.clone(),
         os_major: device.os_major,
         repeat: repeat_ctx,
+        path: Some(flow_path.clone()),
     });
     // CLI --start takes precedence over flow-level start field.
     let effective_start = start_block.as_deref().or(flow.flow.start.as_deref());
@@ -4248,6 +4271,8 @@ async fn run_flow_on_device(
                 started_at: None,
                 finished_at: None,
                 first_failure_code: result.failed_code,
+                flow_path: Some(flow_path.clone()),
+                rerun_command: None,
                 a11y_audits: result.a11y_audits,
             }
         }
@@ -4288,6 +4313,8 @@ async fn run_flow_on_device(
                 started_at: None,
                 finished_at: None,
                 first_failure_code: Some(flow_code),
+                flow_path: Some(flow_path.clone()),
+                rerun_command: None,
                 a11y_audits: vec![],
             }
         }
@@ -5354,6 +5381,8 @@ mod tests {
             started_at: None,
             finished_at: None,
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
         }
     }
@@ -5379,6 +5408,8 @@ mod tests {
             started_at: None,
             finished_at: None,
             first_failure_code: Some(golem_events::FailureCode::Uncoded),
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
         }
     }

@@ -84,6 +84,8 @@ mod tests {
             branches: Vec::new(),
             repeat,
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
         }
     }

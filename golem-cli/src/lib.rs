@@ -35,6 +35,12 @@ use golem_orchestrator::{ipc, project};
 pub async fn run_cli(cli: Cli) -> anyhow::Result<i32> {
     match cli.command {
         Commands::Run(args) => {
+            let rerun_ctx = golem_report::rerun::RerunContext {
+                args: rerun_args(&args),
+                cwd: std::env::current_dir()
+                    .ok()
+                    .map(|d| d.display().to_string()),
+            };
             // Ctrl-C ends this client, which closes its socket: the daemon
             // cancels the run, releases its devices and restores the device
             // keyboards it swapped for golem's Unicode IME. The restore here
@@ -275,6 +281,7 @@ pub async fn run_cli(cli: Cli) -> anyhow::Result<i32> {
                 include_junit,
             );
             ipc::add_client_context(&mut config_json);
+            config_json["rerun"] = serde_json::json!(rerun_ctx);
 
             // `--dev` preflight. Probed here rather than server-side so the
             // H503 tag survives: a suite error crossing the daemon socket is
@@ -335,7 +342,8 @@ pub async fn run_cli(cli: Cli) -> anyhow::Result<i32> {
                 has_human_output,
             )
             .await?;
-            let report = outcome.report;
+            let mut report = outcome.report;
+            golem_report::rerun::fill_rerun_commands(&mut report, &rerun_ctx);
             let queue_wait = outcome.queue_wait;
 
             // Stdout non-human formats from the accumulated report
@@ -363,6 +371,11 @@ pub async fn run_cli(cli: Cli) -> anyhow::Result<i32> {
                 // so single-device runs stay uncluttered.
                 if !queue_wait.is_zero() {
                     eprint!("{}", render_queue_wait(&queue_wait));
+                }
+
+                let rerun_block = render_rerun_block(&report.flows);
+                if !rerun_block.is_empty() {
+                    eprint!("{rerun_block}");
                 }
             }
 
@@ -767,6 +780,57 @@ fn plural(n: u32) -> &'static str {
     } else {
         "s"
     }
+}
+
+/// The flags of `args` that change what a flow does, for a rerun to
+/// repeat. Device, coverage, repeat, output and build flags are left out:
+/// the rerun names its device itself and runs once.
+fn rerun_args(args: &crate::cli::RunArgs) -> Vec<String> {
+    let mut out = Vec::new();
+    for var in &args.vars {
+        out.extend(["--var".to_string(), var.clone()]);
+    }
+    if let Some(profile) = &args.profile {
+        out.extend(["--profile".to_string(), profile.clone()]);
+    }
+    if let Some(start) = &args.start {
+        out.extend(["--start".to_string(), start.clone()]);
+    }
+    if let Some(a11y) = &args.a11y {
+        out.extend(["--a11y".to_string(), a11y.clone()]);
+    }
+    if let Some(conf) = args.a11y_min_confidence {
+        out.extend(["--a11y-min-confidence".to_string(), conf.to_string()]);
+    }
+    if args.dev {
+        out.push("--dev".to_string());
+        if args.dev_port != 8081 {
+            out.extend(["--dev-port".to_string(), args.dev_port.to_string()]);
+        }
+    }
+    out
+}
+
+/// One `golem run` line per failed flow, or nothing when none failed.
+/// `--repeat` with a fixed seed gives identical lines; each prints once.
+fn render_rerun_block(flows: &[golem_report::FlowReport]) -> String {
+    use std::fmt::Write;
+    const INDENT: &str = "             ";
+    let mut cmds: Vec<&str> = Vec::new();
+    for cmd in flows.iter().filter_map(|f| f.rerun_command.as_deref()) {
+        if !cmds.contains(&cmd) {
+            cmds.push(cmd);
+        }
+    }
+    let mut out = String::new();
+    if cmds.is_empty() {
+        return out;
+    }
+    let _ = writeln!(out, "\n{INDENT}── rerun failed ──");
+    for cmd in cmds {
+        let _ = writeln!(out, "{INDENT}  {cmd}");
+    }
+    out
 }
 
 fn render_flake_summary(entries: &[FlakeEntry]) -> String {
@@ -1517,6 +1581,85 @@ mod tests {
     // halves of the wire are pinned here and in `parse_submit_config`'s
     // matching test. Without both, `--dev` works in-process and is silently
     // dropped against a daemon.
+    #[test]
+    fn rerun_args_keeps_flags_that_change_the_flow_and_drops_the_rest() {
+        let cli = <crate::cli::Cli as clap::Parser>::parse_from([
+            "golem",
+            "run",
+            "e2e",
+            "--var",
+            "A=1",
+            "--var",
+            "B=2",
+            "--profile",
+            "staging",
+            "--a11y",
+            "strict",
+            "--start",
+            "checkout",
+            "--dev",
+            "--repeat",
+            "3",
+            "--coverage",
+            "full",
+            "--device",
+            "Pixel",
+            "--output",
+            "json",
+            "--no-build",
+        ]);
+        let crate::cli::Commands::Run(args) = cli.command else {
+            panic!("a run command");
+        };
+        assert_eq!(
+            rerun_args(&args),
+            [
+                "--var",
+                "A=1",
+                "--var",
+                "B=2",
+                "--profile",
+                "staging",
+                "--start",
+                "checkout",
+                "--a11y",
+                "strict",
+                "--dev",
+            ]
+        );
+    }
+
+    #[test]
+    fn rerun_block_lists_each_distinct_command_once() {
+        let failed = |cmd: &str| golem_report::FlowReport {
+            rerun_command: Some(cmd.to_string()),
+            ..golem_report::FlowReport::default()
+        };
+        let block = render_rerun_block(&[
+            failed("golem run a.test.toml --seed 1"),
+            failed("golem run a.test.toml --seed 1"),
+            golem_report::FlowReport::default(),
+            failed("golem run b.test.toml --seed 2"),
+        ]);
+        let lines: Vec<&str> = block
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "── rerun failed ──",
+                "golem run a.test.toml --seed 1",
+                "golem run b.test.toml --seed 2",
+            ]
+        );
+        assert_eq!(
+            render_rerun_block(&[golem_report::FlowReport::default()]),
+            ""
+        );
+    }
+
     #[test]
     fn build_config_json_carries_dev_mode() {
         let config = SuiteConfig {

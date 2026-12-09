@@ -21,6 +21,7 @@ pub mod human;
 pub mod json;
 pub mod junit;
 pub mod output;
+pub mod rerun;
 pub mod stream;
 pub mod toon;
 
@@ -522,6 +523,12 @@ pub struct FlowReport {
     /// Accessibility audits captured at block boundaries (one per block
     /// iteration when a11y is enabled). Empty when a11y is `off`.
     pub a11y_audits: Vec<A11yAudit>,
+    /// The flow file this run read. `None` when the report was built
+    /// without it (an older daemon's event stream).
+    pub flow_path: Option<String>,
+    /// The `golem run` command that repeats this flow, for a failed flow.
+    /// Filled by [`rerun::fill_rerun_commands`] once the run is over.
+    pub rerun_command: Option<String>,
 }
 
 /// One screen recording produced by a recorded block iteration.
@@ -791,6 +798,8 @@ mod tests {
     fn flow_with(success: bool, skipped_reason: Option<String>) -> FlowReport {
         FlowReport {
             first_failure_code: None,
+            flow_path: None,
+            rerun_command: None,
             a11y_audits: vec![],
             flow_name: "f".into(),
             success,
