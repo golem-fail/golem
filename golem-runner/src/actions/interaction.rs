@@ -7,7 +7,9 @@ use golem_parser::Step;
 use tokio::time::{sleep, Instant};
 
 use crate::context::ExecutionContext;
-use crate::resolution::{build_selector, resolve_element};
+use crate::resolution::{
+    build_selector, resolve_element, resolve_element_with_keyboard, selector_label,
+};
 
 mod gesture;
 pub(crate) use gesture::*;
@@ -80,6 +82,11 @@ async fn dismiss_keyboard_before_tap(driver: &dyn PlatformDriver, enabled: bool)
     if meta.keyboard_height <= 0 {
         return Ok(());
     }
+    retract_keyboard(driver).await
+}
+
+/// Hide the keyboard, known to be up, and wait for it to go down.
+async fn retract_keyboard(driver: &dyn PlatformDriver) -> Result<()> {
     driver.hide_keyboard().await?;
     // Block on keyboard_height == 0 before returning so the caller's re-resolve
     // sees the reflowed layout (mirrors the keyboard-occlusion recovery in
@@ -257,9 +264,11 @@ pub(crate) async fn handle_type(
 
     // With a selector, tap to focus that field first; then verify focus
     // before typing. Under heavy load or mid-animation (keyboard opening
-    // from a prior step), the tap can land on the keyboard's top edge →
-    // field loses focus → the keystrokes drop into nothing. Re-resolve +
-    // retry once if the element isn't focused after the tap.
+    // from a prior step), or with the field only grazing the keyboard's top
+    // edge, the tap can miss and focus stays where it was, so the keystrokes
+    // would land in the previous field. On a miss, dismiss the keyboard,
+    // re-resolve and tap once more; if another field still holds focus, fail
+    // rather than type into it.
     //
     // With NO selector, type into whatever is currently focused (append to
     // the field the previous step left focused, or send keystrokes the app
@@ -267,22 +276,56 @@ pub(crate) async fn handle_type(
     // the end after a prior `type`).
     if step.has_element_selector() {
         let selector = build_selector(step);
+        let may_hide_keyboard = !step.keep_keyboard.unwrap_or(false);
         let mut attempts = 0;
         loop {
-            let (_elem, (x, y)) = resolve_element(step, driver, Some(ctx)).await?;
+            let mut target = resolve_element_with_keyboard(step, driver, Some(ctx)).await?;
+            // A field whose middle is under the keyboard shows only a strip
+            // above it, and a tap on that strip can miss. Bring it clear
+            // first, as a user would.
+            if may_hide_keyboard
+                && target
+                    .keyboard_top
+                    .is_some_and(|top| target.element.effective_bounds().center_y() >= top)
+            {
+                retract_keyboard(driver).await?;
+                target = resolve_element_with_keyboard(step, driver, Some(ctx)).await?;
+            }
+            let (x, y) = target.coords;
             driver.tap(x, y).await?;
 
             // Give the keyboard a moment to finish opening before checking
             // focus. Keyboard animations on Android are typically 200-400ms.
             sleep(Duration::from_millis(400)).await;
 
-            let (root, _meta) = crate::resolution::get_hierarchy_bounded(driver).await?;
-            let matches = golem_element::selector::find_elements(&root, &selector);
-            let now_focused = matches.iter().any(|r| r.element.focused);
-            if now_focused || attempts >= 1 {
-                break;
+            let (root, meta) = crate::resolution::get_hierarchy_bounded(driver).await?;
+            let mut vp = golem_element::Viewport::from_root(&root);
+            if meta.keyboard_height > 0 {
+                vp.height -= meta.keyboard_height;
+            }
+            let visible = golem_element::filter_viewport(&root, &vp);
+            let targets: Vec<golem_element::Bounds> =
+                golem_element::selector::find_elements(&visible, &selector)
+                    .iter()
+                    .map(|r| r.element.bounds)
+                    .collect();
+            let focused = find_focused(&visible);
+            match focus_after_tap(&targets, focused) {
+                FocusAfterTap::Taken => break,
+                FocusAfterTap::Unknown if attempts >= 1 => break,
+                FocusAfterTap::Elsewhere if attempts >= 1 => {
+                    crate::fail_code!(
+                        golem_events::FailureCode::FlowFocusMissed,
+                        "type: tapping {} left {} focused, so the text would go into the \
+                         wrong field",
+                        selector_label(&selector),
+                        focused.map_or_else(|| "another field".to_string(), tap_target_desc),
+                    );
+                }
+                FocusAfterTap::Unknown | FocusAfterTap::Elsewhere => {}
             }
             attempts += 1;
+            dismiss_keyboard_before_tap(driver, may_hide_keyboard).await?;
         }
     }
 
@@ -355,6 +398,35 @@ fn focused_content_len(elem: &Element) -> usize {
         }
     }
     text.chars().count()
+}
+
+/// Where focus is after `type` taps its field.
+#[derive(Debug, PartialEq)]
+enum FocusAfterTap {
+    /// The field, or a node inside or around it, has focus.
+    Taken,
+    /// A field elsewhere on screen has focus.
+    Elsewhere,
+    /// Nothing reports focus: some apps never expose it, so this can't fail.
+    Unknown,
+}
+
+fn focus_after_tap(
+    targets: &[golem_element::Bounds],
+    focused: Option<&golem_element::Element>,
+) -> FocusAfterTap {
+    let Some(focused) = focused else {
+        return FocusAfterTap::Unknown;
+    };
+    let overlaps = |t: &golem_element::Bounds| {
+        let i = t.intersect(&focused.bounds);
+        i.width > 0 && i.height > 0
+    };
+    if targets.iter().any(overlaps) {
+        FocusAfterTap::Taken
+    } else {
+        FocusAfterTap::Elsewhere
+    }
 }
 
 /// Depth-first search for the input-focused node.
@@ -2372,5 +2444,157 @@ mod tests {
             1,
             "a focused post-tap snapshot SHALL NOT trigger a retry (one tap total)"
         );
+    }
+
+    // ── 35. type never sends its text to a field that kept focus (#576) ──
+
+    // Email above Search, with `focused` on the one named.
+    fn two_fields(focused: &str) -> golem_element::Element {
+        let mut root = make_element("View", Bounds::new(0, 0, 375, 812));
+        for (id, y) in [("email", 100), ("search", 200)] {
+            let mut input = make_element_with_id("TextField", id, Bounds::new(20, y, 300, 44));
+            input.focused = id == focused;
+            root.children.push(input);
+        }
+        root
+    }
+
+    #[test]
+    fn focus_on_the_field_or_inside_it_is_taken() {
+        let field = Bounds::new(20, 200, 300, 44);
+        let mut input = make_element("TextField", field);
+        assert_eq!(
+            focus_after_tap(&[field], Some(&input)),
+            FocusAfterTap::Taken
+        );
+        // A label matched by its text, with the focused input inside it.
+        input.bounds = Bounds::new(120, 205, 190, 34);
+        assert_eq!(
+            focus_after_tap(&[field], Some(&input)),
+            FocusAfterTap::Taken
+        );
+    }
+
+    #[test]
+    fn focus_on_another_field_is_elsewhere() {
+        let target = Bounds::new(20, 200, 300, 44);
+        let other = make_element("TextField", Bounds::new(20, 100, 300, 44));
+        assert_eq!(
+            focus_after_tap(&[target], Some(&other)),
+            FocusAfterTap::Elsewhere
+        );
+        // A field that only touches the target's edge is another field.
+        let touching = make_element("TextField", Bounds::new(20, 156, 300, 44));
+        assert_eq!(
+            focus_after_tap(&[target], Some(&touching)),
+            FocusAfterTap::Elsewhere
+        );
+        // The target out of the visible tree, another field focused.
+        assert_eq!(focus_after_tap(&[], Some(&other)), FocusAfterTap::Elsewhere);
+    }
+
+    #[test]
+    fn no_focused_node_is_unknown() {
+        let target = Bounds::new(20, 200, 300, 44);
+        assert_eq!(focus_after_tap(&[target], None), FocusAfterTap::Unknown);
+    }
+
+    #[tokio::test]
+    async fn type_fails_when_another_field_keeps_focus() {
+        let driver = MockPlatformDriver::new(two_fields("email"));
+        driver.set_keyboard_height(300);
+        let mut step = make_step("type");
+        step.on_accessibility_label = Some("search".to_string());
+        step.input = Some("second".to_string());
+
+        let ctx = test_ctx(Path::new("."));
+        let err = handle_type(&step, &driver, &ctx)
+            .await
+            .expect_err("the text SHALL NOT go into the email field");
+        assert_eq!(
+            golem_events::extract_code(&err),
+            Some(golem_events::FailureCode::FlowFocusMissed)
+        );
+        let calls = driver.get_calls();
+        let count = |name: &str| calls.iter().filter(|c| c.0 == name).count();
+        assert_eq!(count("type_text"), 0, "{calls:?}");
+        assert_eq!(count("tap"), 2, "one retry: {calls:?}");
+        assert_eq!(
+            count("hide_keyboard"),
+            1,
+            "the retry dismisses the keyboard: {calls:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn type_dismisses_the_keyboard_and_retries_when_its_tap_misses() {
+        // get_hierarchy() order: resolve, post-tap check (email still
+        // focused), the pre-retry keyboard check, then the steady tree, in
+        // which the retried tap has focused Search.
+        let driver = MockPlatformDriver::new(two_fields("search"));
+        driver.set_keyboard_height(300);
+        for _ in 0..3 {
+            driver.push_hierarchy(two_fields("email"));
+        }
+        let mut step = make_step("type");
+        step.on_accessibility_label = Some("search".to_string());
+        step.input = Some("second".to_string());
+
+        let ctx = test_ctx(Path::new("."));
+        handle_type(&step, &driver, &ctx)
+            .await
+            .expect("the retried tap focuses the field");
+        let calls = driver.get_calls();
+        let count = |name: &str| calls.iter().filter(|c| c.0 == name).count();
+        assert_eq!(count("hide_keyboard"), 1, "{calls:?}");
+        assert_eq!(count("tap"), 2, "{calls:?}");
+        assert_eq!(count("type_text"), 1, "{calls:?}");
+    }
+
+    #[tokio::test]
+    async fn type_with_keep_keyboard_retries_without_dismissing() {
+        let driver = MockPlatformDriver::new(two_fields("email"));
+        driver.set_keyboard_height(300);
+        let mut step = make_step("type");
+        step.on_accessibility_label = Some("search".to_string());
+        step.input = Some("second".to_string());
+        step.keep_keyboard = Some(true);
+
+        let ctx = test_ctx(Path::new("."));
+        let err = handle_type(&step, &driver, &ctx)
+            .await
+            .expect_err("another field kept focus");
+        assert_eq!(
+            golem_events::extract_code(&err),
+            Some(golem_events::FailureCode::FlowFocusMissed)
+        );
+        let calls = driver.get_calls();
+        assert!(!calls.iter().any(|c| c.0 == "hide_keyboard"), "{calls:?}");
+    }
+
+    #[tokio::test]
+    async fn type_dismisses_the_keyboard_first_when_it_covers_the_fields_middle() {
+        // 812pt screen, keyboard 300pt: its top is at 512. The field spans
+        // 500-544, so only a 12pt strip shows above the keyboard.
+        let mut root = make_element("View", Bounds::new(0, 0, 375, 812));
+        let mut input = make_element_with_id("TextField", "search", Bounds::new(20, 500, 300, 44));
+        input.focused = true;
+        root.children.push(input);
+        let driver = MockPlatformDriver::new(root);
+        driver.set_keyboard_height(300);
+        let mut step = make_step("type");
+        step.on_accessibility_label = Some("search".to_string());
+        step.input = Some("x".to_string());
+
+        let ctx = test_ctx(Path::new("."));
+        handle_type(&step, &driver, &ctx).await.expect("type");
+        let calls: Vec<String> = driver.get_calls().into_iter().map(|c| c.0).collect();
+        let hide = calls.iter().position(|c| c == "hide_keyboard");
+        let tap = calls.iter().position(|c| c == "tap");
+        assert!(
+            hide.is_some() && hide < tap,
+            "hide before the tap: {calls:?}"
+        );
+        assert_eq!(calls.iter().filter(|c| *c == "tap").count(), 1, "{calls:?}");
     }
 }

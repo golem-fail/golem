@@ -22,9 +22,11 @@ type = ["phone", "tablet"]
 [[block]]
 name = "fill_form_fields"
 steps = [
-  # Type a generated email into the email field and verify. auto_scroll so
-  # the field is reachable on short (phone) viewports — on iPhone it sits
-  # below the fold, unlike the taller tablet layout. Matches the Submit step.
+  # The menu jumps to the Text Fields section; scrolling there from the top
+  # took ~30 s on a phone. auto_scroll still positions the field when the
+  # jump leaves it short of the viewport.
+  { action = "tap", on_accessibility_label = "menu-toggle" },
+  { action = "tap", on_accessibility_label = "goto-text-fields" },
   { action = "type", on_text = "Enter email", input = "${email}", auto_scroll = true },
   { action = "assert_visible", on_text = "${email}" },
 
@@ -71,7 +73,9 @@ steps = [
   # Take a screenshot before submitting
   { action = "screenshot", path = "/tmp/golem-cross-form-filled.png" },
 
-  # Verify the submit button is enabled (may need scrolling after typing)
+  # Submit is in the Buttons section, above Text Fields: jump there.
+  { action = "tap", on_accessibility_label = "menu-toggle" },
+  { action = "tap", on_accessibility_label = "goto-buttons" },
   { action = "assert_visible", on_text = "Submit", on_enabled = true, auto_scroll = true },
 
   # Submit the form

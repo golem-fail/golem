@@ -143,6 +143,11 @@ fn action_multiplier(step: &Step) -> u64 {
 ///
 /// Returns 0 for non-gesture actions. Used to ensure the timeout
 /// covers the gesture itself plus settle time.
+/// Room for `type`'s second try at focusing its field: the missed tap and
+/// focus check, the keyboard retract (up to 2 s), and the second tap. A
+/// ceiling on waiting, so a first tap that takes focus costs nothing.
+const TYPE_FOCUS_RETRY_MS: u64 = 6_000;
+
 /// Field length `clear_text` budgets for, absent a count on the step.
 const CLEAR_TEXT_BUDGET_CHARS: u64 = 64;
 
@@ -193,7 +198,12 @@ fn intrinsic_duration_ms(step: &Step) -> u64 {
             // underflows (observed mid-paste timeouts leaving partial
             // text); per-char dominance kicks in around 17 chars.
             let char_count = step.input.as_deref().map_or(0, str::len);
-            (char_count as u64) * 500
+            let retry = if step.has_element_selector() {
+                TYPE_FOCUS_RETRY_MS
+            } else {
+                0
+            };
+            (char_count as u64) * 500 + retry
         }
         "backspace" => {
             let count = step
@@ -1364,8 +1374,24 @@ mod tests {
             ..Default::default()
         };
         step.on_text = Some("x".repeat(80));
-        // 2 * 500 = 1000 intrinsic + 2000 = 3000, under 2x base → 10000.
+        // 2 * 500 = 1000, + 6000 for the focus retry, + 2000 = 9000, under
+        // 2x base → 10000.
         assert_eq!(effective_timeout(&step, 5_000), 10_000);
+    }
+
+    #[test]
+    fn type_into_a_field_budgets_for_a_second_focus_tap() {
+        let mut step = Step {
+            action: "type".into(),
+            input: Some("kbtype-find".to_string()),
+            ..Default::default()
+        };
+        // No selector: types into the focused field, no tap to retry.
+        // 11 * 500 = 5500 + 2000 = 7500, under 2x base.
+        assert_eq!(effective_timeout(&step, 5_000), 10_000);
+        // 5500 + 6000 (focus retry) + 2000.
+        step.on_text = Some("Search".to_string());
+        assert_eq!(effective_timeout(&step, 5_000), 13_500);
     }
 
     // -----------------------------------------------------------------

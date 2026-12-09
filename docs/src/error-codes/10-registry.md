@@ -8,17 +8,17 @@
 | `F400` | A `fail` step ran. | Check the branch or condition that reached the `fail` step. |
 | `F404` | No visible element matched the selector before the timeout. | Fix the selector, add `auto_scroll = true`, or wait for the screen first. |
 | `F405` | The element exists, but scrolling did not bring it into view. | Set `within` to the scroll container that holds the element. |
+| `F406` | No branch arm matched the screen, and the block has no else. | Add an arm for the screen the flow saw, or an else: an arm with no condition, last, or `next`. |
 | `F408` | The step ran past its timeout. | Raise the step's `timeout`; if many steps time out, check the host and device. |
 | `F409` | `assert_not_visible`: the element is still on screen. | Wait for the screen change first, or report the app bug. |
 | `F412` | The alert or text did not match the expected value. | Fix the expected value, or report the app bug. |
 | `F417` | An alert is shown, but golem could not press its button. | Name a button that the alert has. |
+| `F421` | `type` tapped its field, but another field kept focus. | Check what covers the field, such as the keyboard or a toolbar; bring it clear with `hide_keyboard` or a scroll first. |
 | `F423` | An alert covers the app, so none of the app's elements is visible. | Answer the alert first with `accept_alert` or `dismiss_alert`, or check it with `assert_alert`. |
-| `F406` | No branch arm matched the screen, and the block has no else. | Add an arm for the screen the flow saw, or an else: an arm with no condition, last, or `next`. |
 | `F424` | A `bash`, `run` or HTTP step failed, or `await_email` found no match. | Read the output or response; fix the script, endpoint or email filter. |
 | `F504` | The flow ran past `max_runtime`. | Raise `max_runtime`, or find the slow or looping blocks. |
 | `F508` | The flow ran more than `max_steps` steps, usually in a loop. | Fix the `next` or branch loop, or raise `max_steps`. |
 | `F509` | A block ran more times than its `max_iterations`. | Fix the loop that re-enters the block, or raise its `max_iterations`. |
-| `X000` | golem did not classify this error. | Read the message, and report it to the golem maintainers. |
 | `S001` | The user's `golem mcp` policy denies this action. | Tell the user; the user changes the policy with `golem mcp-config`. |
 | `S002` | This action needs the user's permission. | Ask the user; if the user agrees, call act again with the same step. |
 | `P400` | The `action` is not a known action. | Fix the spelling; see the actions reference. |
@@ -49,9 +49,10 @@
 | `D507` | The companion connection closed during a request. | Check whether the step had its effect, then try again. |
 | `D520` | A device driver operation failed. | Read the message; for `press`, use a button that the device has. |
 | `H404` | A tool or file that golem needs is missing. | Install what the message names; `golem doctor` checks the host. |
-| `H429` | golem has no free ports. | Run fewer devices at once, or free ports. |
-| `H502` | The connection to the golem daemon failed. | Restart the daemon, and check `GOLEM_SOCKET`. |
 | `H424` | `browse_*` steps found no Chrome or Chromium. | Install Chrome, or set `$CHROME` to the browser binary. |
+| `H429` | golem has no free ports. | Run fewer devices at once, or free ports. |
 | `H501` | This golem build has no browser support. | Use a default build (without `--no-default-features`). |
+| `H502` | The connection to the golem daemon failed. | Restart the daemon, and check `GOLEM_SOCKET`. |
 | `H503` | `--dev`: no Expo or Metro dev server answers. | Start the dev server (`npx expo start`), or set `--dev-port`. |
 | `H505` | The browser lacks a feature that the flow needs (WebMCP). | Upgrade the browser; `golem doctor` checks it. |
+| `X000` | golem did not classify this error. | Read the message, and report it to the golem maintainers. |
