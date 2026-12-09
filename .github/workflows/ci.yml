@@ -33,6 +33,7 @@ jobs:
     outputs:
       code: ${{ steps.filter.outputs.code }} # Rust source / build inputs
       data: ${{ steps.filter.outputs.data }} # non-.rs files embedded into the binary
+      scripts: ${{ steps.filter.outputs.scripts }} # repo tooling with a suite under cargo t
       ios: ${{ steps.filter.outputs.ios }}
       android: ${{ steps.filter.outputs.android }}
       release: ${{ steps.filter.outputs.release }}
@@ -71,6 +72,13 @@ jobs:
               - 'docs/selectors.md'
               - 'docs/test-structure.md'
               - 'docs/mcp-context.md'
+            # Repo tooling: scripts/tests/*.test.sh run only as golem-cli
+            # integration tests, so a script-only PR must still fire `cargo t`
+            # or its suite first runs on the next Rust PR. The public-data
+            # suite copies the real allowlist into its fixture repo.
+            scripts:
+              - 'scripts/**'
+              - '.github/allowed-domains.txt'
             # The workflow file itself counts: a change to a companion lane
             # should run that lane, or its config is only ever tested by the
             # next PR that happens to touch a companion — which is how the
@@ -143,9 +151,9 @@ jobs:
 
   test:
     needs: classify
-    # Embedded-data changes can only break behaviour, not lint/format — so `data`
-    # fires the tests but not fmt/clippy.
-    if: ${{ needs.classify.outputs.code == 'true' || needs.classify.outputs.data == 'true' }}
+    # Embedded-data and script changes can only break behaviour, not lint/format —
+    # so `data` and `scripts` fire the tests but not fmt/clippy.
+    if: ${{ needs.classify.outputs.code == 'true' || needs.classify.outputs.data == 'true' || needs.classify.outputs.scripts == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15 # ~3min warm (compile-bound); headroom for cold cache / slow runner
     steps:
