@@ -130,12 +130,20 @@ pub fn find_alert(root: &Element) -> Option<Element> {
     if let Some(alert) = find_typed_alert(root) {
         return Some(alert);
     }
-    if (root.bounds.x > 0 || root.bounds.y > 0) && has_button_descendant(root) {
+    if is_inset_window(&root.bounds) && has_button_descendant(root) {
         let mut alert = root.clone();
         alert.text = extract_alert_message(&alert);
         return Some(alert);
     }
     None
+}
+
+/// A window inset from the screen's origin. An activity that isn't drawn
+/// edge to edge, such as a Chrome Custom Tab, starts below the status bar:
+/// at the left edge and near its own top, so it is not inset. A bottom
+/// sheet also starts at the left edge, but low on the screen.
+fn is_inset_window(b: &golem_element::Bounds) -> bool {
+    b.x > 0 || b.y * 10 > b.height
 }
 
 fn find_typed_alert(el: &Element) -> Option<Element> {

@@ -889,6 +889,43 @@ mod tests {
         );
     }
 
+    // A Custom Tab's window isn't drawn edge to edge: it starts below the
+    // status bar (measured on API 36), and its page has buttons.
+    #[test]
+    fn find_alert_skips_a_window_below_the_status_bar() {
+        let tree = el(json!({
+            "element_type": "FrameLayout", "text": null, "accessibility_label": null,
+            "placeholder": null,
+            "bounds": { "x": 0, "y": 151, "width": 1344, "height": 2841 },
+            "children": [
+                leaf("TextView", Some("Sign in")),
+                leaf("Button", Some("Continue"))
+            ]
+        }));
+        assert!(
+            find_alert(&tree).is_none(),
+            "a full-width window below the status bar SHALL NOT be an alert"
+        );
+    }
+
+    // A bottom sheet starts at the left edge too, but low on the screen.
+    #[test]
+    fn find_alert_android_bottom_sheet() {
+        let tree = el(json!({
+            "element_type": "FrameLayout", "text": null, "accessibility_label": null,
+            "placeholder": null,
+            "bounds": { "x": 0, "y": 1700, "width": 1344, "height": 1292 },
+            "children": [
+                leaf("TextView", Some("Share")),
+                leaf("Button", Some("Cancel"))
+            ]
+        }));
+        assert!(
+            find_alert(&tree).is_some(),
+            "a bottom sheet SHALL be an alert"
+        );
+    }
+
     // 44. A full-screen Android window is the app's own screen, though it
     //     holds inset frames with buttons.
     #[test]
