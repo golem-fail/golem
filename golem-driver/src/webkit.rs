@@ -561,15 +561,39 @@ impl WebKitInspector {
     /// The daemon pushes a listing after the handshake only sometimes, so
     /// golem asks for it.
     async fn handshake(&mut self) -> Result<Vec<ListedPage>> {
+        self.send_with_connection("_rpc_reportIdentifier:").await?;
+        self.await_app_listing().await
+    }
+
+    /// Read `bundle_id`'s pages on this connection from now on, and open its
+    /// page on screen if there is one.
+    ///
+    /// The connection is kept rather than replaced: closing an inspector
+    /// socket while `webinspectord` writes to it kills the daemon with
+    /// SIGPIPE, and launchd holds its relaunch for about 10 s, so the next
+    /// connection waits that long for its first answer.
+    pub(crate) async fn retarget(&mut self, bundle_id: &str) -> Result<PageSelection> {
+        self.close_page().await?;
+        self.bundle_id = bundle_id.to_string();
+        self.app_id.clear();
+        self.send_with_connection("_rpc_getConnectedApplications:")
+            .await?;
+        let pages = self.await_app_listing().await?;
+        self.select_page(&pages).await
+    }
+
+    async fn send_with_connection(&mut self, selector: &str) -> Result<()> {
         let mut args = plist::Dictionary::new();
         args.insert(
             "WIRConnectionIdentifierKey".to_string(),
             plist::Value::String(self.connection_id.clone()),
         );
-        self.transport
-            .send_plist(&build_rpc("_rpc_reportIdentifier:", args))
-            .await?;
+        self.transport.send_plist(&build_rpc(selector, args)).await
+    }
 
+    /// Wait for the app under test to be listed among the connected
+    /// applications, then for its page listing.
+    async fn await_app_listing(&mut self) -> Result<Vec<ListedPage>> {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
         while tokio::time::Instant::now() < deadline {
             let msg = match tokio::time::timeout(
@@ -1967,5 +1991,111 @@ launchd_sim 8888 user 6u unix 0x0 0t0 some-non-private-path-with-webinspectord_s
             parse_lsof_inspector_lines("").is_empty(),
             "parse_lsof_inspector_lines SHALL return no pairs for empty input"
         );
+    }
+
+    /// Reads one length-prefixed frame the way `webinspectord` would.
+    async fn read_frame(stream: &mut tokio::net::UnixStream) -> plist::Value {
+        let mut len = [0u8; 4];
+        stream.read_exact(&mut len).await.expect("frame length");
+        let mut buf = vec![0u8; u32::from_be_bytes(len) as usize];
+        stream.read_exact(&mut buf).await.expect("frame body");
+        plist::from_bytes(&buf).expect("frame plist")
+    }
+
+    async fn write_frame(stream: &mut tokio::net::UnixStream, msg: &plist::Value) {
+        let mut buf = Vec::new();
+        plist::to_writer_binary(&mut buf, msg).expect("serialize");
+        stream
+            .write_all(&(buf.len() as u32).to_be_bytes())
+            .await
+            .expect("write length");
+        stream.write_all(&buf).await.expect("write body");
+    }
+
+    #[tokio::test]
+    async fn retarget_reads_another_app_on_the_same_connection() {
+        let path = std::env::temp_dir().join(format!("golem-wi-{}.sock", uuid::Uuid::new_v4()));
+        let listener = tokio::net::UnixListener::bind(&path).expect("bind fake inspector");
+        let daemon = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let ask = read_frame(&mut stream).await;
+            let (selector, args) = parse_rpc(&ask).expect("rpc");
+            assert_eq!(
+                selector, "_rpc_getConnectedApplications:",
+                "retarget SHALL ask the open connection for its applications"
+            );
+            assert_eq!(
+                args.get("WIRConnectionIdentifierKey")
+                    .and_then(|v| v.as_string()),
+                Some("CONN"),
+                "retarget SHALL keep the connection's own id"
+            );
+            let mut apps = plist::Dictionary::new();
+            apps.insert(
+                "PID:1".into(),
+                plist::Value::Dictionary(app("PID:1", "com.example.first", 1)),
+            );
+            apps.insert(
+                "PID:2".into(),
+                plist::Value::Dictionary(app("PID:2", "com.example.second", 1)),
+            );
+            let mut list = plist::Dictionary::new();
+            list.insert(
+                "WIRApplicationDictionaryKey".into(),
+                plist::Value::Dictionary(apps),
+            );
+            write_frame(
+                &mut stream,
+                &build_rpc("_rpc_reportConnectedApplicationList:", list),
+            )
+            .await;
+
+            let ask = read_frame(&mut stream).await;
+            let (selector, args) = parse_rpc(&ask).expect("rpc");
+            assert_eq!(selector, "_rpc_forwardGetListing:");
+            assert_eq!(
+                args.get("WIRApplicationIdentifierKey")
+                    .and_then(|v| v.as_string()),
+                Some("PID:2"),
+                "retarget SHALL ask for the new app's listing"
+            );
+            let mut listing = plist::Dictionary::new();
+            listing.insert("WIRApplicationIdentifierKey".into(), "PID:2".into());
+            listing.insert(
+                "WIRListingKey".into(),
+                plist::Value::Dictionary(plist::Dictionary::new()),
+            );
+            write_frame(
+                &mut stream,
+                &build_rpc("_rpc_applicationSentListing:", listing),
+            )
+            .await;
+            // Hold the socket open until the client is done with it.
+            let mut rest = Vec::new();
+            let _ = stream.read_to_end(&mut rest).await;
+        });
+
+        let mut inspector = WebKitInspector {
+            transport: SimulatorTransport::connect(&path).await.expect("connect"),
+            connection_id: "CONN".into(),
+            bundle_id: "com.example.first".into(),
+            app_id: "PID:1".into(),
+            page_id: None,
+            sender_id: String::new(),
+            target_id: None,
+            next_cmd_id: 1,
+        };
+        let selection = inspector
+            .retarget("com.example.second")
+            .await
+            .expect("retarget SHALL succeed when the new app is listed");
+        assert_eq!(selection.choice, PageChoice::None);
+        assert_eq!(inspector.app_id, "PID:2");
+        assert_eq!(inspector.bundle_id, "com.example.second");
+        drop(inspector);
+        daemon
+            .await
+            .expect("fake inspector saw the expected messages");
+        let _ = std::fs::remove_file(&path);
     }
 }
