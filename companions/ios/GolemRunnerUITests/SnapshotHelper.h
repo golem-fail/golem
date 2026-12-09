@@ -18,6 +18,10 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)catchNSException:(void (^)(void))block
          exception:(NSException * _Nullable * _Nullable)outException;
 
+/// Run `block` with XCUITest's wait for apps to go idle turned off, so an
+/// XCUI call in it returns once its event is sent. Main thread only.
++ (void)withoutQuiescence:(void (^)(void))block;
+
 @end
 
 NS_ASSUME_NONNULL_END

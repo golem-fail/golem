@@ -284,7 +284,7 @@ final class RequestRouter {
         return .json([
             "status": ready ? "ok" : "warming_up",
             "platform": "ios",
-            "version": "0.19.8",
+            "version": "0.19.10",
             "device_name": device.name,
             "device_model": device.model,
             "os_version": device.systemVersion,
@@ -794,8 +794,13 @@ final class RequestRouter {
         guard #available(iOS 16.4, *) else {
             return .error("opening a URL in a given app needs iOS 16.4 or later", status: 400)
         }
+        // open() then waits for the app to go idle, and a browser page can
+        // keep Safari busy past every deadline here, holding the main thread
+        // and every request queued behind it. golem waits for the page itself.
         guard runOnMainVoid(timeout: Self.kTimeoutLaunch, {
-            XCUIApplication(bundleIdentifier: bundleId).open(url)
+            SnapshotHelper.withoutQuiescence {
+                XCUIApplication(bundleIdentifier: bundleId).open(url)
+            }
         }) else {
             return gatewayTimeout("open-url")
         }
