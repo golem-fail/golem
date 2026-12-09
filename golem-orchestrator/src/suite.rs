@@ -263,9 +263,6 @@ pub struct Handoff {
 
 /// Configuration for a suite run.
 pub struct SuiteConfig {
-    /// `--no-clean`, which has no effect: golem never clears app data
-    /// between flows.
-    pub no_clean: bool,
     /// Skip teardown steps after each flow.
     pub no_teardown: bool,
     /// Keep device connections alive across flows.
@@ -386,7 +383,6 @@ pub struct SuiteConfig {
 impl Default for SuiteConfig {
     fn default() -> Self {
         Self {
-            no_clean: false,
             no_teardown: false,
             keep_devices: false,
             seed: None,
@@ -5393,7 +5389,6 @@ mod tests {
     #[test]
     fn suite_config_defaults() {
         let config = SuiteConfig::default();
-        assert!(!config.no_clean);
         assert!(!config.no_teardown);
         assert!(!config.keep_devices);
         assert!(config.seed.is_none());

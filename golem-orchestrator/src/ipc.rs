@@ -747,7 +747,6 @@ struct SubmitConfigFields {
     verbose: bool,
     debug: bool,
     no_perf: bool,
-    no_clean: bool,
     no_teardown: bool,
     browser_headed: bool,
     keep_devices: bool,
@@ -788,7 +787,6 @@ fn parse_submit_config(cfg: &serde_json::Value) -> SubmitConfigFields {
     let verbose = cfg["verbose"].as_bool().unwrap_or(false);
     let debug = cfg["debug"].as_bool().unwrap_or(false);
     let no_perf = cfg["no_perf"].as_bool().unwrap_or(false);
-    let no_clean = cfg["no_clean"].as_bool().unwrap_or(false);
     let no_teardown = cfg["no_teardown"].as_bool().unwrap_or(false);
     let browser_headed = cfg["browser_headed"].as_bool().unwrap_or(false);
     let keep_devices = cfg["keep_devices"].as_bool().unwrap_or(false);
@@ -865,7 +863,6 @@ fn parse_submit_config(cfg: &serde_json::Value) -> SubmitConfigFields {
         verbose,
         debug,
         no_perf,
-        no_clean,
         no_teardown,
         browser_headed,
         keep_devices,
@@ -944,7 +941,6 @@ async fn handle_submit(
         verbose,
         debug,
         no_perf,
-        no_clean,
         no_teardown,
         browser_headed,
         keep_devices,
@@ -1020,7 +1016,6 @@ async fn handle_submit(
         verbose,
         debug,
         no_perf,
-        no_clean,
         no_teardown,
         browser_headed,
         keep_devices,
@@ -1521,7 +1516,7 @@ mod tests {
             "absent bools SHALL default false"
         );
         assert!(
-            !f.no_clean && !f.no_teardown && !f.keep_devices && !f.no_results,
+            !f.no_teardown && !f.keep_devices && !f.no_results,
             "absent bools SHALL default false"
         );
         assert!(f.start.is_none(), "absent start SHALL be None");
