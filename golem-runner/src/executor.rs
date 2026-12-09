@@ -399,7 +399,7 @@ async fn app_crashed(driver: &dyn PlatformDriver, bundle: &str) -> bool {
 
 /// The app a companion death can blame: the step's `app`, by name or
 /// bundle, else the flow's first app.
-fn step_bundle<'a>(
+pub(crate) fn step_bundle<'a>(
     step: &'a golem_parser::Step,
     apps: &'a [golem_parser::AppConfig],
 ) -> Option<&'a str> {

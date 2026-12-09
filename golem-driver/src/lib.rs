@@ -249,6 +249,16 @@ pub trait PlatformDriver: Send + Sync {
         anyhow::bail!("app logs are not supported on this device")
     }
 
+    /// The packages the device reported as not responding (ANR) since
+    /// `since`. Empty where the platform has no such report: iOS kills a
+    /// hung app without one.
+    async fn anr_packages_since(
+        &self,
+        _since: std::time::SystemTime,
+    ) -> anyhow::Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+
     /// Remove adb port forwards (Android-only; no-op on iOS)
     async fn remove_port_forwards(&self) -> anyhow::Result<()>;
 

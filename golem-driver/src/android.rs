@@ -337,6 +337,20 @@ fn build_set_location_args(serial: &str, lat: f64, lon: f64) -> Vec<String> {
 }
 
 impl AndroidDriver {
+    /// `since` as a `logcat -T` start time. A real device's clock can
+    /// drift from the host's, so `since` is measured back from the device's
+    /// own now. `date` prints whole seconds; the extra second covers the cut.
+    async fn logcat_start(&self, since: std::time::SystemTime) -> Result<String> {
+        let device_now: f64 = self
+            .adb(&["shell", "date", "+%s"])
+            .await?
+            .trim()
+            .parse()
+            .context("reading the device clock")?;
+        let back = since.elapsed().unwrap_or_default().as_secs_f64();
+        Ok(format!("{:.3}", (device_now - back - 1.0).max(0.0)))
+    }
+
     /// Create a new Android driver targeting the companion server at the given port.
     pub fn new(device_serial: String, package_name: String, port: u16, physical: bool) -> Self {
         Self {
@@ -1147,17 +1161,7 @@ impl PlatformDriver for AndroidDriver {
         let uid = crate::logs::package_uid(&listing, bundle_id).ok_or_else(|| {
             anyhow::anyhow!("`{bundle_id}` is not installed on {}", self.device_serial)
         })?;
-        // A real device's clock can drift from the host's, so `since` is
-        // measured back from the device's own now. `date` prints whole
-        // seconds; the extra second covers the cut.
-        let device_now: f64 = self
-            .adb(&["shell", "date", "+%s"])
-            .await?
-            .trim()
-            .parse()
-            .context("reading the device clock")?;
-        let back = since.elapsed().unwrap_or_default().as_secs_f64();
-        let start = format!("{:.3}", (device_now - back - 1.0).max(0.0));
+        let start = self.logcat_start(since).await?;
         let text = self
             .adb(&[
                 "shell",
@@ -1172,6 +1176,26 @@ impl PlatformDriver for AndroidDriver {
             ])
             .await?;
         Ok(crate::logs::parse_logcat(&text, uid, bundle_id))
+    }
+
+    async fn anr_packages_since(&self, since: std::time::SystemTime) -> Result<Vec<String>> {
+        let start = self.logcat_start(since).await?;
+        let text = self
+            .adb(&[
+                "shell",
+                "logcat",
+                "-d",
+                "-b",
+                "main,system,crash",
+                "-v",
+                "epoch",
+                "-T",
+                &start,
+                "-e",
+                "ANR in ",
+            ])
+            .await?;
+        Ok(crate::logs::anr_packages(&text))
     }
 
     async fn clear_app_data(&self, bundle_id: &str) -> Result<()> {

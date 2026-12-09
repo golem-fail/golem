@@ -23,16 +23,19 @@ use golem_element::Element;
 /// would be wrong (spurious reboot + lost state). This matcher only keys
 /// on the Android title text, so those prompts never trip it.
 pub fn detect_anr(el: &Element) -> bool {
-    fn has_anr_text(el: &Element) -> bool {
-        if let Some(ref t) = el.text {
-            let lower = t.to_lowercase();
-            if lower.contains("isn't responding") || lower.contains("isn’t responding") {
-                return true;
-            }
+    anr_dialog_title(el).is_some()
+}
+
+/// The ANR dialog's title, as in "Test App isn't responding", when the
+/// tree holds one. Same match as [`detect_anr`].
+pub fn anr_dialog_title(el: &Element) -> Option<String> {
+    if let Some(t) = &el.text {
+        let lower = t.to_lowercase();
+        if lower.contains("isn't responding") || lower.contains("isn’t responding") {
+            return Some(t.clone());
         }
-        el.children.iter().any(has_anr_text)
     }
-    has_anr_text(el)
+    el.children.iter().find_map(anr_dialog_title)
 }
 
 /// Put system `alerts` (iOS SpringBoard: permission prompts, "Open in …?")

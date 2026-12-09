@@ -96,6 +96,27 @@ fn names(text: &str, bundle: &str) -> bool {
     })
 }
 
+/// The packages that `logcat` output reports as not responding, from
+/// ActivityManager's `ANR in <package> (<component>)` lines, in first-seen
+/// order. That line is Android's own and is never translated.
+/// WindowManager logs `ANR in Window{…}` for the same ANR first; it names
+/// a window, not a package, so only ActivityManager's line counts.
+pub fn anr_packages(text: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let Some((_, rest)) = line.split_once("ActivityManager: ANR in ") else {
+            continue;
+        };
+        let Some(package) = rest.split_whitespace().next() else {
+            continue;
+        };
+        if !out.iter().any(|p| p == package) {
+            out.push(package.to_string());
+        }
+    }
+    out
+}
+
 fn logcat_crash(level: char, tag: &str, message: &str) -> bool {
     level == 'F' || (level == 'E' && tag == "AndroidRuntime") || message.starts_with("ANR in ")
 }
@@ -442,6 +463,22 @@ mod tests {
         let shown: Vec<&str> = sel.lines.iter().map(|l| l.message.as_str()).collect();
         assert_eq!(shown, ["line 7", "line 8", "line 9"]);
         assert_eq!(sel.matched, 11);
+    }
+
+    #[test]
+    fn anr_packages_names_each_app_once_in_order() {
+        let text = "\
+1765000000.050  1000  612  790 I WindowManager: ANR in Window{f6f0ee5 u0 com.example.app/com.example.app.MainActivity}. Reason:Input dispatching timed out
+1765000000.100  1000  612  640 E ActivityManager: ANR in com.android.systemui
+1765000000.200  1000  612  640 E ActivityManager: PID: 1234
+1765000000.300  1000  612  640 E ActivityManager: ANR in com.example.app (com.example.app/.MainActivity)
+1765000000.400  1000  612  640 E ActivityManager: ANR in com.android.systemui
+1765000000.500 10190 4242 4242 I chromium: page loaded";
+        assert_eq!(
+            anr_packages(text),
+            ["com.android.systemui", "com.example.app"]
+        );
+        assert!(anr_packages("1765000000.1 1000 1 1 I tag: all well").is_empty());
     }
 
     #[test]
