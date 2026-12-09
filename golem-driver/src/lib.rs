@@ -393,6 +393,26 @@ const STABLE_POLLS_REQUIRED: u32 = 2;
 async fn await_first_frame_default(
     driver: &(impl PlatformDriver + ?Sized),
 ) -> anyhow::Result<Option<String>> {
+    await_settle(driver, AWAIT_FIRST_FRAME_WEBVIEW_STABLE).await
+}
+
+/// How long a small page opened by `open_url_in` must hold still. Shorter
+/// than a launch's [`AWAIT_FIRST_FRAME_WEBVIEW_STABLE`]: the page is the
+/// step's whole result, and the next step polls for its own target anyway.
+pub const AWAIT_OPENED_PAGE_STABLE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// [`PlatformDriver::await_first_frame`] for a page `open_url_in` just
+/// opened in another app.
+pub(crate) async fn await_opened_page(
+    driver: &(impl PlatformDriver + ?Sized),
+) -> anyhow::Result<Option<String>> {
+    await_settle(driver, AWAIT_OPENED_PAGE_STABLE).await
+}
+
+async fn await_settle(
+    driver: &(impl PlatformDriver + ?Sized),
+    webview_stable: std::time::Duration,
+) -> anyhow::Result<Option<String>> {
     // Use `tokio::time::Instant` (not `std::time`) so this respects
     // tokio's paused-time test mode. Otherwise unit tests that simulate
     // the deadline would burn real wall-clock.
@@ -448,12 +468,12 @@ async fn await_first_frame_default(
             } else if webview_stable_since
                 .get_or_insert_with(tokio::time::Instant::now)
                 .elapsed()
-                >= AWAIT_FIRST_FRAME_WEBVIEW_STABLE
+                >= webview_stable
             {
                 golem_common::diag::debug(format!(
                         "[launch] small webview page settled in {:?} ({wc} DOM nodes, unchanged for {:?})",
                         start.elapsed(),
-                        AWAIT_FIRST_FRAME_WEBVIEW_STABLE
+                        webview_stable
                     ));
                 return Ok(None);
             }
@@ -1084,6 +1104,29 @@ mod tests {
         assert!(
             start.elapsed() < AWAIT_FIRST_FRAME_WEBVIEW_STABLE * 2,
             "it SHALL settle once stable, not at the deadline: {:?}",
+            start.elapsed()
+        );
+    }
+
+    // A page `open_url_in` opened settles after a shorter still spell than a
+    // launch's.
+    #[tokio::test(flavor = "current_thread", start_paused = true)]
+    async fn await_opened_page_settles_a_small_page_sooner_than_a_launch() {
+        let small = AWAIT_FIRST_FRAME_WEBVIEW_MIN_NODES - 3;
+        let driver = WebviewSequencedMock::new(vec![0, small]);
+        let start = tokio::time::Instant::now();
+        let warning = await_opened_page(&driver)
+            .await
+            .expect("async operation SHALL succeed");
+        assert!(warning.is_none(), "{warning:?}");
+        assert!(
+            start.elapsed() >= AWAIT_OPENED_PAGE_STABLE,
+            "{:?}",
+            start.elapsed()
+        );
+        assert!(
+            start.elapsed() < AWAIT_FIRST_FRAME_WEBVIEW_STABLE,
+            "{:?}",
             start.elapsed()
         );
     }

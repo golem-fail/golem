@@ -651,6 +651,21 @@ fn chrome_first_run_button(root: &Element) -> Option<&Element> {
     CHROME_FIRST_RUN
         .iter()
         .find_map(|(marker, button)| by_id(root, marker).and(by_id(root, button)))
+        .or_else(|| {
+            by_id(root, "custom_view_not_in_scrollable")
+                .filter(|v| is_id_less_content(v))
+                .and(by_id(root, "negative_button"))
+        })
+}
+
+/// Newer Chrome draws its notifications screen with no ids of its own, in the
+/// dialog a page's `confirm()` also uses. A `confirm()` leaves that custom
+/// view empty, and a site's permission prompt uses another one, with ids.
+fn is_id_less_content(view: &Element) -> bool {
+    fn id_less(e: &Element) -> bool {
+        e.accessibility_id.is_none() && e.children.iter().all(id_less)
+    }
+    !view.children.is_empty() && view.children.iter().all(id_less)
 }
 
 /// Get past the screens Chrome shows the first time it opens, before the
@@ -1630,6 +1645,46 @@ mod tests {
         assert_eq!(
             chrome_first_run_button(&rationale).and_then(|e| e.accessibility_id.as_deref()),
             Some("negative_button")
+        );
+        let mut text = el("", vec![]);
+        text.accessibility_id = None;
+        let id_less_rationale = el(
+            "modal_dialog_view",
+            vec![
+                el("custom_view_not_in_scrollable", vec![text.clone()]),
+                el("button_bar", vec![el("negative_button", vec![])]),
+            ],
+        );
+        assert_eq!(
+            chrome_first_run_button(&id_less_rationale).and_then(|e| e.accessibility_id.as_deref()),
+            Some("negative_button"),
+            "the notifications screen without its ids SHALL be found too"
+        );
+        let page_confirm = el(
+            "modal_dialog_view",
+            vec![
+                el("message_paragraph_1", vec![]),
+                el("custom_view_not_in_scrollable", vec![]),
+                el("button_bar", vec![el("negative_button", vec![])]),
+            ],
+        );
+        assert!(
+            chrome_first_run_button(&page_confirm).is_none(),
+            "a page's confirm() SHALL be left alone"
+        );
+        let id_in_view = el(
+            "modal_dialog_view",
+            vec![
+                el(
+                    "custom_view_not_in_scrollable",
+                    vec![el("text", vec![text])],
+                ),
+                el("button_bar", vec![el("negative_button", vec![])]),
+            ],
+        );
+        assert!(
+            chrome_first_run_button(&id_in_view).is_none(),
+            "a dialog whose view carries ids SHALL be left alone"
         );
         let other_dialog = el("root", vec![el("negative_button", vec![])]);
         assert!(

@@ -1358,7 +1358,7 @@ impl PlatformDriver for IosDriver {
         // As after a launch: the pages to read are now this app's.
         *self.webkit.lock().expect("webkit mutex poisoned") = WebKitLifecycle::Idle;
         *self.webkit_bundle.lock().unwrap_or_else(|e| e.into_inner()) = bundle_id.to_string();
-        let _ = self.await_first_frame().await;
+        let _ = crate::await_opened_page(self).await;
         Ok(())
     }
 
