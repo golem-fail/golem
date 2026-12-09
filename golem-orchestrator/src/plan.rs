@@ -1188,7 +1188,7 @@ on_text = "Submit"
         "#,
         );
 
-        let suite = plan(&[flow], &[], tmp.path(), None, None, 1, None, false)
+        let suite = plan(&[flow], &[], tmp.path(), None, None, 1, None, true)
             .await
             .expect("plan() SHALL succeed");
         let parsed = &suite.flows[0].flow;
@@ -1244,7 +1244,7 @@ on_text = "Submit"
         "#,
         );
 
-        let suite = plan(&[flow], &[], tmp.path(), None, None, 1, None, false)
+        let suite = plan(&[flow], &[], tmp.path(), None, None, 1, None, true)
             .await
             .expect("plan() SHALL succeed");
         let opts = suite.flows[0]
@@ -1291,7 +1291,7 @@ on_text = "Submit"
             None,
             1,
             None,
-            false,
+            true,
         )
         .await
         .expect("async operation SHALL succeed");
@@ -1301,7 +1301,7 @@ on_text = "Submit"
             "preflight: single-run plan SHALL emit at least one FlowRun"
         );
 
-        let repeated = plan(&[flow], &apps, tmp.path(), None, None, 3, None, false)
+        let repeated = plan(&[flow], &apps, tmp.path(), None, None, 3, None, true)
             .await
             .expect("async operation SHALL succeed");
         assert_eq!(
@@ -1347,18 +1347,14 @@ on_text = "Submit"
             None,
             1,
             None,
-            false,
+            true,
         )
         .await
         .expect("async operation SHALL succeed");
         let base_groups = single.coverage_groups.len();
-        if base_groups == 0 {
-            // Device snapshot may not have an ios device at plan-time —
-            // bail rather than make a misleading assertion.
-            return;
-        }
+        assert!(base_groups > 0, "a smart-coverage flow SHALL emit a group");
 
-        let repeated = plan(&[flow], &apps, tmp.path(), None, None, 3, None, false)
+        let repeated = plan(&[flow], &apps, tmp.path(), None, None, 3, None, true)
             .await
             .expect("async operation SHALL succeed");
         assert_eq!(
@@ -1400,7 +1396,7 @@ on_text = "Submit"
         "#,
         );
         let apps = vec![project_app("app", "com.app", Some("scripts/i.sh"))];
-        let suite = plan(&[flow], &apps, tmp.path(), None, None, 1, None, false)
+        let suite = plan(&[flow], &apps, tmp.path(), None, None, 1, None, true)
             .await
             .expect("async operation SHALL succeed");
         assert_eq!(suite.flow_runs.len(), 1);
@@ -1467,7 +1463,7 @@ on_text = "Submit"
         "#,
         );
         let apps = vec![project_app("app", "com.app", None)];
-        let suite = plan(&[flow], &apps, tmp.path(), None, None, 1, None, false)
+        let suite = plan(&[flow], &apps, tmp.path(), None, None, 1, None, true)
             .await
             .expect("async operation SHALL succeed");
         assert_eq!(suite.flow_runs.len(), 1);
@@ -1497,7 +1493,7 @@ on_text = "Submit"
         "#,
         );
         let apps = vec![project_app("app", "com.app", None)];
-        let suite = plan(&[flow], &apps, tmp.path(), None, None, 1, None, false)
+        let suite = plan(&[flow], &apps, tmp.path(), None, None, 1, None, true)
             .await
             .expect("async operation SHALL succeed");
         assert_eq!(
@@ -1524,7 +1520,7 @@ on_text = "Submit"
         "#,
         );
         let apps = vec![project_app("app", "com.app", None)];
-        let suite = plan(&[flow], &apps, tmp.path(), None, None, 1, None, false)
+        let suite = plan(&[flow], &apps, tmp.path(), None, None, 1, None, true)
             .await
             .expect("async operation SHALL succeed");
         assert_eq!(suite.flow_runs.len(), 2);
@@ -1560,7 +1556,7 @@ on_text = "Submit"
             project_app("a", "com.a", None),
             project_app("b", "com.b", None),
         ];
-        let suite = plan(&[flow], &apps, tmp.path(), None, None, 1, None, false)
+        let suite = plan(&[flow], &apps, tmp.path(), None, None, 1, None, true)
             .await
             .expect("async operation SHALL succeed");
         assert_eq!(suite.flow_runs.len(), 1);
@@ -1597,7 +1593,7 @@ on_text = "Submit"
             project_app("client", "com.c", None),
             project_app("supplier", "com.s", None),
         ];
-        let suite = plan(&[flow], &apps, tmp.path(), None, None, 1, None, false)
+        let suite = plan(&[flow], &apps, tmp.path(), None, None, 1, None, true)
             .await
             .expect("async operation SHALL succeed");
         assert_eq!(
@@ -1635,7 +1631,7 @@ on_text = "Submit"
             project_app("client", "com.c", None),
             project_app("supplier", "com.s", None),
         ];
-        let suite = plan(&[flow], &apps, tmp.path(), None, None, 1, None, false)
+        let suite = plan(&[flow], &apps, tmp.path(), None, None, 1, None, true)
             .await
             .expect("async operation SHALL succeed");
         assert_eq!(
@@ -1678,7 +1674,7 @@ on_text = "Submit"
             None,
             1,
             None,
-            false,
+            true,
         )
         .await
         .expect("async operation SHALL succeed");
@@ -1713,7 +1709,7 @@ on_text = "Submit"
             "com.example.project.a",
             Some("scripts/a.sh"),
         )];
-        let suite = plan(&[flow], &apps, tmp.path(), None, None, 1, None, false)
+        let suite = plan(&[flow], &apps, tmp.path(), None, None, 1, None, true)
             .await
             .expect("async operation SHALL succeed");
         let app = &suite.flows[0].flow.flow.apps[0];
@@ -1739,7 +1735,7 @@ on_text = "Submit"
             project_app("a", "com.a", Some("scripts/a.sh")),
             project_app("b", "com.b", Some("scripts/b.sh")),
         ];
-        let suite = plan(&[flow], &apps, tmp.path(), None, None, 1, None, false)
+        let suite = plan(&[flow], &apps, tmp.path(), None, None, 1, None, true)
             .await
             .expect("async operation SHALL succeed");
         let bundles: Vec<_> = suite
@@ -1834,7 +1830,7 @@ on_text = "Submit"
             None,
             1,
             None,
-            false,
+            true,
         )
         .await
         .expect("plan SHALL succeed even when some files fail to parse");
@@ -1870,7 +1866,7 @@ on_text = "Submit"
             os = "ios"
         "#,
         );
-        let suite = plan(&[flow], &[], tmp.path(), None, None, 1, None, false)
+        let suite = plan(&[flow], &[], tmp.path(), None, None, 1, None, true)
             .await
             .expect("async operation SHALL succeed");
         assert_eq!(suite.install_matrix.len(), 1);
