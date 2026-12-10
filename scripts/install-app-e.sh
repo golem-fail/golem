@@ -18,15 +18,25 @@
 #         local: `expo prebuild` + a Release native build (embeds the JS bundle,
 #                so the app runs offline with no Metro). Fully local, no account.
 #         eas:   build in the cloud via EAS, download the artifact, install it.
-#     EAS_PROFILE     = EAS build profile for cloud builds (default "preview")
-#     EXPO_TOKEN      = required when EXPO_BUILD_MODE=eas (non-interactive auth)
+#     EAS_PROFILE     = EAS build profile for cloud builds (default "preview").
+#                       For a simulator or emulator: not a dev client
+#                       ("developmentClient": false), with "ios": {
+#                       "simulator": true } and "android": { "buildType": "apk" }
+#     EAS_MATCH       = which finished EAS build to reuse:
+#         commit (default): one built from the commit checked out here
+#         fingerprint:  one with this code's native fingerprint
+#                       (`eas fingerprint:generate`). The build's JS bundle may
+#                       be older: only for apps that get their JS from EAS Update
+#         latest:       the newest on the profile, whatever it was built from
+#                       No match starts a cloud build.
+#     EXPO_TOKEN      = Expo access token, for CI; locally `eas login` will do
 #     DERIVED_DATA    = iOS xcodebuild derived-data dir (default ./build/DerivedData)
 #     SENTRY_DISABLE_AUTO_UPLOAD = "true" by default when SENTRY_AUTH_TOKEN is
 #                       unset, so a Release build doesn't fail uploading
 #                       source maps with no token
 #   golem builtins (golem injects these; the GOLEM_ prefix is reserved for them):
 #     GOLEM_REBUILD   = "1" under `golem run --rebuild`; the EAS branch forces a
-#                       fresh build then instead of reusing the latest one.
+#                       fresh build then instead of reusing a matching one.
 #
 # Exit 0 on success; nonzero on failure (stderr surfaces to golem).
 
@@ -45,6 +55,7 @@ IOS_SCHEME=""       # iOS scheme; empty: read from the prebuilt project
 
 BUILD_MODE="${EXPO_BUILD_MODE:-local}"
 EAS_PROFILE="${EAS_PROFILE:-preview}"
+EAS_MATCH="${EAS_MATCH:-commit}"
 GOLEM_REBUILD="${GOLEM_REBUILD:-0}"
 DERIVED_DATA="${DERIVED_DATA:-./build/DerivedData}"
 
@@ -243,7 +254,7 @@ GOLEM_PREBUILD_INPUTS=("${GOLEM_DEP_INPUTS[@]}" app.json app.config.js app.confi
 # ── shared install helpers ──────────────────────────────────────────
 install_ios_artifact() {
   local app="$1"
-  if [[ -z "$app" || ! -d "$app" ]]; then
+  if [[ -z "$app" || ! -e "$app" ]]; then
     echo "error: no .app to install (build may have been skipped — re-run without install-only)" >&2
     exit 1
   fi
@@ -363,62 +374,117 @@ build_local() {
 }
 
 # ── EAS cloud build ─────────────────────────────────────────────────
-# NOTE: This path requires an Expo account (EXPO_TOKEN) and hits Expo's
-# servers. It is written but UNVERIFIED in golem's own test suite (no
-# account in CI). Validate against a real Expo project before relying on it.
+# The first build in a JSON list from `eas build:list` or `eas build` that
+# suits the target device and has an app to download: prints its URL. An iOS
+# simulator runs only a simulator build (ios.simulator: true in the profile),
+# and a phone only a device build.
+eas_pick_artifact() {
+  node -e '
+    let text = "";
+    process.stdin.on("data", d => (text += d)).on("end", () => {
+      const parsed = JSON.parse(text || "[]");
+      const wantSim = process.argv[1] === "ios-sim" ? true : process.argv[1] === "ios-device" ? false : null;
+      const build = [].concat(parsed).find(b =>
+        b && b.artifacts && b.artifacts.applicationArchiveUrl &&
+        (wantSim === null || b.isForIosSimulator === wantSim));
+      if (build) console.log(build.artifacts.applicationArchiveUrl);
+    });' "$1"
+}
+
+# What the code under test is, as EAS_MATCH asks: the `eas build:list` flags
+# that find a build of it.
+eas_match_flags() {
+  case "$EAS_MATCH" in
+    fingerprint)
+      golem_ensure_deps "$PM_INSTALL" || return 1
+      local hash
+      hash=$(eas fingerprint:generate --platform "$PLATFORM" --build-profile "$EAS_PROFILE" \
+        --json --non-interactive \
+        | node -e 'let t="";process.stdin.on("data",d=>t+=d).on("end",()=>console.log(JSON.parse(t).hash||""))') || return 1
+      if [[ -z "$hash" ]]; then
+        echo "error: eas fingerprint:generate gave no hash" >&2
+        return 1
+      fi
+      echo "eas: fingerprint $hash" >&2
+      echo "--fingerprint-hash $hash"
+      ;;
+    commit)
+      local sha
+      sha=$(git rev-parse HEAD) || return 1
+      if [[ -n "$(git status --porcelain 2>/dev/null)" ]]; then
+        echo "warning: the working tree has uncommitted changes, which a build of commit $sha does not have" >&2
+      fi
+      echo "eas: commit $sha" >&2
+      echo "--git-commit-hash $sha"
+      ;;
+    latest) echo "" ;;
+    *)
+      echo "error: unknown EAS_MATCH='$EAS_MATCH' (expected fingerprint, commit or latest)" >&2
+      return 1
+      ;;
+  esac
+}
+
 build_eas() {
   if ! command -v eas >/dev/null 2>&1; then
     echo "error: eas-cli not found — install it (npm i -g eas-cli) for EXPO_BUILD_MODE=eas" >&2
     exit 1
   fi
-  if [[ -z "${EXPO_TOKEN:-}" ]]; then
-    echo "error: EXPO_BUILD_MODE=eas requires EXPO_TOKEN (non-interactive auth). Set it via --var + install_env or the environment." >&2
+  if [[ -z "${EXPO_TOKEN:-}" ]] && ! eas whoami >/dev/null 2>&1; then
+    echo "error: EXPO_BUILD_MODE=eas needs EXPO_TOKEN, or \`eas login\` on this machine" >&2
     exit 1
   fi
 
-  local eas_platform="$PLATFORM"   # eas uses ios|android, same as golem
+  local target="$PLATFORM"
+  if [[ "$PLATFORM" == "ios" ]]; then
+    if golem_is_simulator "$DEVICE_ID"; then target=ios-sim; else target=ios-device; fi
+  fi
+  local list_flags=()
+  [[ "$target" == "ios-sim" ]] && list_flags=(--simulator)
   local artifact_url=""
 
   if [[ "$MODE" != "install-only" ]]; then
-    # Reuse the latest finished build unless --rebuild forces a fresh one.
     if [[ "$GOLEM_REBUILD" != "1" ]]; then
-      echo "eas: looking for a finished $eas_platform build on profile '$EAS_PROFILE'..." >&2
-      artifact_url=$(eas build:list --platform "$eas_platform" --profile "$EAS_PROFILE" \
-        --status finished --limit 1 --json --non-interactive 2>/dev/null \
-        | grep -o '"artifacts":[^}]*"applicationArchiveUrl":"[^"]*"' \
-        | grep -o 'https://[^"]*' | head -1 || true)
+      local match
+      match=$(eas_match_flags) || exit 1
+      echo "eas: looking for a finished $PLATFORM build on profile '$EAS_PROFILE' (EAS_MATCH=$EAS_MATCH)..." >&2
+      # shellcheck disable=SC2086 # $match is empty or a flag and its value
+      artifact_url=$(eas build:list --platform "$PLATFORM" --build-profile "$EAS_PROFILE" \
+        --status finished ${list_flags[@]+"${list_flags[@]}"} $match --limit 10 \
+        --json --non-interactive | eas_pick_artifact "$target") || exit 1
     fi
-    if [[ -z "$artifact_url" ]]; then
-      echo "eas: no reusable build (or --rebuild) — starting a cloud build..." >&2
-      eas build --platform "$eas_platform" --profile "$EAS_PROFILE" --non-interactive 1>&2
-      artifact_url=$(eas build:list --platform "$eas_platform" --profile "$EAS_PROFILE" \
-        --status finished --limit 1 --json --non-interactive 2>/dev/null \
-        | grep -o '"artifacts":[^}]*"applicationArchiveUrl":"[^"]*"' \
-        | grep -o 'https://[^"]*' | head -1 || true)
-    fi
-    if [[ -z "$artifact_url" ]]; then
-      echo "error: eas build produced no downloadable artifact" >&2
-      exit 1
+    if [[ -n "$artifact_url" ]]; then
+      echo "eas: reusing a matching build" >&2
+    else
+      echo "eas: no matching build (or --rebuild) — starting a cloud build..." >&2
+      artifact_url=$(eas build --platform "$PLATFORM" --profile "$EAS_PROFILE" \
+        --non-interactive --wait --json | eas_pick_artifact "$target") || exit 1
+      if [[ -z "$artifact_url" ]]; then
+        if [[ "$target" == "ios-sim" ]]; then
+          echo "error: the EAS build has no simulator app; set \"ios\": { \"simulator\": true } in profile '$EAS_PROFILE' of eas.json" >&2
+        else
+          echo "error: the EAS build produced no downloadable app for this device" >&2
+        fi
+        exit 1
+      fi
     fi
     mkdir -p build/eas
     echo "eas: downloading $artifact_url" >&2
-    curl -fSL "$artifact_url" -o "build/eas/app-$eas_platform.bin" 1>&2
+    curl -fSL "$artifact_url" -o "build/eas/app-$PLATFORM.bin" 1>&2
   else
     echo "install-only: reusing prior EAS artifact for $DEVICE_ID" >&2
   fi
 
   case "$PLATFORM" in
     ios)
-      # EAS simulator builds ship a .tar.gz of the .app; device builds an .ipa.
-      rm -rf build/eas/ios-extract && mkdir -p build/eas/ios-extract
-      tar -xzf "build/eas/app-ios.bin" -C build/eas/ios-extract 2>/dev/null || true
-      local app
-      app=$(golem_pick_app build/eas/ios-extract 3)
-      if [[ -z "$app" ]]; then
-        # Not a simulator tarball — assume .ipa for a physical device.
-        install_ios_artifact "$(find build/eas -maxdepth 1 -name '*.bin' -print -quit)"
+      # A simulator build is a .tar.gz of the .app; a device build is an .ipa.
+      if [[ "$target" == "ios-sim" ]]; then
+        rm -rf build/eas/ios-extract && mkdir -p build/eas/ios-extract
+        tar -xzf build/eas/app-ios.bin -C build/eas/ios-extract
+        install_ios_artifact "$(golem_pick_app build/eas/ios-extract 3)"
       else
-        install_ios_artifact "$app"
+        cp -f build/eas/app-ios.bin build/eas/app-ios.ipa
+        install_ios_artifact build/eas/app-ios.ipa
       fi
       ;;
     android)
