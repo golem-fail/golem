@@ -117,7 +117,7 @@ install_timeout_ms = 900000
         assert!(path.is_some());
         assert_eq!(cfg.apps.len(), 1);
         assert_eq!(cfg.apps[0].name, "app-b");
-        assert_eq!(cfg.apps[0].bundle.as_deref(), Some("com.example.b"));
+        assert_eq!(cfg.apps[0].bundle, Some("com.example.b".into()));
         assert_eq!(cfg.apps[0].install_timeout_ms, Some(900000));
         assert_eq!(
             cfg.apps[0]

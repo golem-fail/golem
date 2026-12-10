@@ -199,6 +199,14 @@ impl<'a> ExecutionContext<'a> {
 }
 
 impl ExecutionContext<'_> {
+    /// The device's platform (`"ios"` or `"android"`), or `""` with no
+    /// device, which no per-platform bundle table has a key for.
+    pub fn platform(&self) -> String {
+        self.device
+            .map(|d| d.platform.to_string())
+            .unwrap_or_default()
+    }
+
     /// The texts of the alert an earlier flow left up, if any.
     pub fn alert_at_start(&self) -> Option<Vec<String>> {
         self.alert_at_start

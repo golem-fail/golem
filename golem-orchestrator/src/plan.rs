@@ -1850,7 +1850,7 @@ on_text = "Submit"
             .await
             .expect("async operation SHALL succeed");
         let app = &suite.flows[0].flow.flow.apps[0];
-        assert_eq!(app.bundle.as_deref(), Some("com.example.project.a"));
+        assert_eq!(app.bundle, Some("com.example.project.a".into()));
     }
 
     #[tokio::test]
@@ -2055,7 +2055,7 @@ on_text = "Submit"
     fn mk_app_with_devices(name: &str, devices: Vec<golem_parser::DeviceConstraint>) -> AppConfig {
         AppConfig {
             name: name.into(),
-            bundle: Some(format!("com.{name}")),
+            bundle: Some(format!("com.{name}").as_str().into()),
             install_script: None,
             install_timeout_ms: None,
             install_env: None,
@@ -3079,6 +3079,36 @@ on_text = "Submit"
     // 15. Flow values always win — a flow that already set bundle keeps it
     //     even when the project entry differs.
     #[test]
+    fn merge_project_apps_fills_and_yields_a_bundle_table() {
+        let table = golem_parser::BundleId::PerPlatform {
+            ios: Some("com.example.app".into()),
+            android: Some("com.example.app.android".into()),
+        };
+        let mut proj = project_app("a", "unused", None);
+        proj.bundle = Some(table.clone());
+
+        let mut bare = mk_app_with_devices("a", vec![]);
+        bare.bundle = None;
+        let mut flow = flow_with_app(bare);
+        merge_project_apps(&mut flow, std::slice::from_ref(&proj));
+        assert_eq!(
+            flow.flow.apps[0].bundle,
+            Some(table),
+            "a flow app with no bundle SHALL take the project's table"
+        );
+
+        let mut own = mk_app_with_devices("a", vec![]);
+        own.bundle = Some("com.example.flow".into());
+        let mut flow = flow_with_app(own);
+        merge_project_apps(&mut flow, &[proj]);
+        assert_eq!(
+            flow.flow.apps[0].bundle,
+            Some("com.example.flow".into()),
+            "a flow's own bundle string SHALL win over the project's table"
+        );
+    }
+
+    #[test]
     fn merge_project_apps_flow_value_wins() {
         let mut app = mk_app_with_devices("a", vec![]);
         app.bundle = Some("com.example.flow.win".into());
@@ -3090,8 +3120,8 @@ on_text = "Submit"
         )];
         merge_project_apps(&mut flow, &projects);
         assert_eq!(
-            flow.flow.apps[0].bundle.as_deref(),
-            Some("com.example.flow.win"),
+            flow.flow.apps[0].bundle,
+            Some("com.example.flow.win".into()),
             "flow-set bundle SHALL win over project bundle"
         );
         // install_script was None on the flow → filled from project.
@@ -3223,7 +3253,7 @@ on_text = "Submit"
         ];
         let notes = resolve_app_profiles(&mut flow, &proj, None).expect("SHALL resolve");
         assert_eq!(flow.flow.apps.len(), 1);
-        assert_eq!(flow.flow.apps[0].bundle.as_deref(), Some("com.default"));
+        assert_eq!(flow.flow.apps[0].bundle, Some("com.default".into()));
         assert!(notes.is_empty(), "bare run SHALL be quiet");
     }
 
@@ -3236,7 +3266,7 @@ on_text = "Submit"
             papp_p("app", "com.eas", Some("e.sh"), Some("eas")),
         ];
         let notes = resolve_app_profiles(&mut flow, &proj, Some("eas")).expect("SHALL resolve");
-        assert_eq!(flow.flow.apps[0].bundle.as_deref(), Some("com.eas"));
+        assert_eq!(flow.flow.apps[0].bundle, Some("com.eas".into()));
         assert!(
             matches!(&flow.flow.apps[0].install_script,
                 Some(golem_parser::InstallScriptValue::Single(s)) if s == "e.sh"),
@@ -3253,8 +3283,8 @@ on_text = "Submit"
         let proj = vec![papp_p("app", "com.proj", Some("e.sh"), Some("eas"))];
         resolve_app_profiles(&mut flow, &proj, Some("eas")).expect("SHALL resolve");
         assert_eq!(
-            flow.flow.apps[0].bundle.as_deref(),
-            Some("com.flow"),
+            flow.flow.apps[0].bundle,
+            Some("com.flow".into()),
             "flow bundle SHALL win"
         );
         assert!(
@@ -3269,7 +3299,7 @@ on_text = "Submit"
         let mut flow = flow_with_apps(vec![app_p("app", None, None)]);
         let proj = vec![papp_p("app", "com.default", Some("s.sh"), None)];
         let notes = resolve_app_profiles(&mut flow, &proj, Some("ci")).expect("SHALL resolve");
-        assert_eq!(flow.flow.apps[0].bundle.as_deref(), Some("com.default"));
+        assert_eq!(flow.flow.apps[0].bundle, Some("com.default".into()));
         assert!(
             notes
                 .iter()
@@ -3307,8 +3337,8 @@ on_text = "Submit"
             .iter()
             .find(|a| a.name == "fixed")
             .expect("fixed SHALL resolve");
-        assert_eq!(varies.bundle.as_deref(), Some("com.example.varies.eas"));
-        assert_eq!(fixed.bundle.as_deref(), Some("com.fixed"));
+        assert_eq!(varies.bundle, Some("com.example.varies.eas".into()));
+        assert_eq!(fixed.bundle, Some("com.fixed".into()));
     }
 
     // A duplicate (name, profile) in one source is ambiguous → error.

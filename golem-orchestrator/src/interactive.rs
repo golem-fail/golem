@@ -226,6 +226,6 @@ mod tests {
             profile: None,
         }]);
         assert_eq!(apps[0].name, "app");
-        assert_eq!(apps[0].bundle.as_deref(), Some("fail.golem.test"));
+        assert_eq!(apps[0].bundle, Some("fail.golem.test".into()));
     }
 }

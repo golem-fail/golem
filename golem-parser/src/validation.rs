@@ -52,6 +52,9 @@ pub enum ValidationErrorKind {
     InvalidElse,
     /// `timeout` on an `if_var` arm, which is always instant.
     InvalidBranchTimeout,
+    /// An app's per-platform bundle table has no id for a platform its
+    /// devices run on.
+    MissingBundle,
 }
 
 /// Every action a step may name.
@@ -658,6 +661,30 @@ pub fn validate_flow(flow: &FlowFile) -> Vec<ValidationError> {
                 kind: ValidationErrorKind::MissingDevices,
             });
         }
+        if let Some(bundle) = &app.bundle {
+            let mut missing: Vec<String> = app
+                .devices
+                .iter()
+                .filter_map(|d| d.os.as_ref())
+                .flat_map(|os| os.to_vec())
+                .filter_map(|os| {
+                    let platform = os.split(':').next().unwrap_or_default().to_string();
+                    let known = platform == "ios" || platform == "android";
+                    (known && bundle.for_platform(&platform).is_none()).then_some(platform)
+                })
+                .collect();
+            missing.sort();
+            missing.dedup();
+            for platform in missing {
+                errors.push(ValidationError {
+                    message: format!(
+                        "App '{}' runs on {platform}, but its bundle table has no {platform} id",
+                        app.name
+                    ),
+                    kind: ValidationErrorKind::MissingBundle,
+                });
+            }
+        }
         // Launch-time permission map: mode must be valid for the permission.
         for (permission, mode) in &app.permissions {
             if let Err(message) = crate::permissions::validate_permission_entry(permission, mode) {
@@ -844,6 +871,43 @@ fn validate_branch(
 mod tests {
     use super::*;
     use crate::parse_flow;
+
+    fn bundle_errors(bundle: &str, oses: &str) -> Vec<String> {
+        let flow = parse_flow(&format!(
+            r#"
+[flow]
+name = "b"
+[[flow.apps]]
+name = "app"
+bundle = {bundle}
+devices = [{oses}]
+
+[[block]]
+name = "start"
+steps = [{{ action = "screenshot" }}]
+"#
+        ))
+        .expect("parse");
+        validate_flow(&flow)
+            .into_iter()
+            .filter(|e| e.kind == ValidationErrorKind::MissingBundle)
+            .map(|e| e.message)
+            .collect()
+    }
+
+    #[test]
+    fn a_bundle_table_needs_an_id_for_each_platform_the_app_runs_on() {
+        let table = r#"{ ios = "com.example.app" }"#;
+        assert_eq!(
+            bundle_errors(
+                table,
+                r#"{ os = "ios:latest" }, { os = ["android:34", "android:35"] }"#
+            ),
+            vec!["App 'app' runs on android, but its bundle table has no android id"]
+        );
+        assert!(bundle_errors(table, r#"{ os = "ios:latest" }"#).is_empty());
+        assert!(bundle_errors(r#""com.example.app""#, r#"{ os = "android" }"#).is_empty());
+    }
 
     fn branch_flow(block_extra: &str, branch: &str) -> FlowFile {
         parse_flow(&format!(

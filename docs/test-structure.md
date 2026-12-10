@@ -751,7 +751,7 @@ max_device_wait = "30m"     # queue-wait cap; --max-device-wait beats it
 
 [[apps]]                    # app registry — flows reference by name
 name = "app"
-bundle = "com.example.myapp"
+bundle = "com.example.myapp"  # or { ios = "…", android = "…" } when they differ
 install_script = "scripts/install.sh"
 
 [[teardown]]                # appended to every flow's own teardown

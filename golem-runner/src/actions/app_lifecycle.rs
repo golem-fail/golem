@@ -93,6 +93,7 @@ pub(crate) fn resolve_app_bundle<'a>(
     step: &'a Step,
     apps: &'a [AppConfig],
     browser: Option<&'static str>,
+    platform: &str,
 ) -> Result<&'a str> {
     // No `app`: the flow's first app, which a session puts first.
     let app_ref = match step
@@ -122,7 +123,10 @@ pub(crate) fn resolve_app_bundle<'a>(
 
     // Try to resolve as a friendly name first.
     if let Some(config) = apps.iter().find(|a| a.name == app_ref) {
-        if let Some(bundle) = config.bundle.as_deref() {
+        let bundle = config
+            .bundle_for(platform)
+            .map_err(|e| golem_events::coded(golem_events::FailureCode::ParseMissingParam, e))?;
+        if let Some(bundle) = bundle {
             return Ok(bundle);
         }
         if app_ref == BROWSER {
@@ -152,7 +156,7 @@ pub(crate) async fn handle_launch(
     apps: &[AppConfig],
     ctx: &ExecutionContext<'_>,
 ) -> Result<()> {
-    let bundle_id = resolve_app_bundle(step, apps, driver.browser_bundle())?;
+    let bundle_id = resolve_app_bundle(step, apps, driver.browser_bundle(), &ctx.platform())?;
     let permissions = parse_launch_permissions(step)?;
     // A launch carrying `permissions` is always a hard restart: iOS TCC only
     // applies grants to a stopped process, so the app must be terminated
@@ -207,7 +211,7 @@ pub(crate) async fn handle_stop(
     apps: &[AppConfig],
     ctx: &ExecutionContext<'_>,
 ) -> Result<()> {
-    let bundle_id = resolve_app_bundle(step, apps, driver.browser_bundle())?;
+    let bundle_id = resolve_app_bundle(step, apps, driver.browser_bundle(), &ctx.platform())?;
     // As in `handle_launch`: a companion death mid-stop keeps its transport
     // code so recovery fires, rather than masking it as a stop failure.
     match driver.stop_app(bundle_id).await {
@@ -231,8 +235,9 @@ pub(crate) async fn handle_clear_data(
     step: &Step,
     driver: &dyn PlatformDriver,
     apps: &[AppConfig],
+    platform: &str,
 ) -> Result<()> {
-    let bundle_id = resolve_app_bundle(step, apps, driver.browser_bundle())?;
+    let bundle_id = resolve_app_bundle(step, apps, driver.browser_bundle(), platform)?;
     driver.clear_app_data(bundle_id).await
 }
 
@@ -519,7 +524,7 @@ mod tests {
         let mut step = make_step("clear_data");
         step.app = Some("com.example.app".to_string());
 
-        handle_clear_data(&step, &driver, &[])
+        handle_clear_data(&step, &driver, &[], "ios")
             .await
             .expect("clear_data should succeed");
 
@@ -554,7 +559,7 @@ mod tests {
     fn app_config(name: &str, bundle: Option<&str>) -> AppConfig {
         AppConfig {
             name: name.to_string(),
-            bundle: bundle.map(str::to_string),
+            bundle: bundle.map(Into::into),
             devices: Vec::new(),
             install_script: None,
             install_timeout_ms: None,
@@ -567,12 +572,34 @@ mod tests {
     // 1. A friendly name matching an apps entry SHALL resolve to that
     //    entry's bundle id, not the friendly name.
     #[test]
+    fn resolve_app_bundle_takes_the_platforms_id_from_a_bundle_table() {
+        let mut step = make_step("launch");
+        step.app = Some("app".to_string());
+        let mut app = app_config("app", None);
+        app.bundle = Some(golem_parser::BundleId::PerPlatform {
+            ios: Some("com.example.app".into()),
+            android: None,
+        });
+        let apps = vec![app];
+        assert_eq!(
+            resolve_app_bundle(&step, &apps, None, "ios").expect("ios"),
+            "com.example.app"
+        );
+        let err = resolve_app_bundle(&step, &apps, None, "android").expect_err("no android id");
+        assert!(
+            err.to_string().contains("no bundle id for android"),
+            "{err}"
+        );
+    }
+
+    #[test]
     fn resolve_app_bundle_resolves_friendly_name_to_bundle() {
         let mut step = make_step("launch");
         step.app = Some("app".to_string());
         let apps = vec![app_config("app", Some("com.example.real"))];
 
-        let resolved = resolve_app_bundle(&step, &apps, None).expect("friendly name SHALL resolve");
+        let resolved =
+            resolve_app_bundle(&step, &apps, None, "ios").expect("friendly name SHALL resolve");
         assert_eq!(
             resolved, "com.example.real",
             "friendly name SHALL resolve to the configured bundle id"
@@ -587,7 +614,8 @@ mod tests {
         step.app = Some("myFriendlyApp".to_string());
         let apps = vec![app_config("myFriendlyApp", None)];
 
-        let err = resolve_app_bundle(&step, &apps, None).expect_err("missing bundle SHALL error");
+        let err =
+            resolve_app_bundle(&step, &apps, None, "ios").expect_err("missing bundle SHALL error");
         let msg = format!("{err}");
         // A distinctive name proves the offending app id is interpolated,
         // not merely that the boilerplate "app '...'" text is present.
@@ -605,8 +633,8 @@ mod tests {
         step.app = Some("direct.bundle.id".to_string());
         let apps = vec![app_config("other", Some("com.example.other"))];
 
-        let resolved =
-            resolve_app_bundle(&step, &apps, None).expect("unmatched value SHALL pass through");
+        let resolved = resolve_app_bundle(&step, &apps, None, "ios")
+            .expect("unmatched value SHALL pass through");
         assert_eq!(
             resolved, "direct.bundle.id",
             "an unmatched app value SHALL be used verbatim as the bundle id"
@@ -619,11 +647,11 @@ mod tests {
         step.app = Some("browser".to_string());
         let safari = Some("com.apple.mobilesafari");
         assert_eq!(
-            resolve_app_bundle(&step, &[], safari).expect("SHALL resolve"),
+            resolve_app_bundle(&step, &[], safari, "ios").expect("SHALL resolve"),
             "com.apple.mobilesafari"
         );
         assert_eq!(
-            resolve_app_bundle(&step, &[app_config("browser", None)], safari)
+            resolve_app_bundle(&step, &[app_config("browser", None)], safari, "ios")
                 .expect("a declared browser with no bundle SHALL still resolve"),
             "com.apple.mobilesafari"
         );
@@ -631,13 +659,14 @@ mod tests {
             resolve_app_bundle(
                 &step,
                 &[app_config("browser", Some("com.example.otherbrowser"))],
-                safari
+                safari,
+                "ios"
             )
             .expect("SHALL resolve"),
             "com.example.otherbrowser",
             "the flow's own browser SHALL win"
         );
-        let err = resolve_app_bundle(&step, &[], None).expect_err("no browser SHALL error");
+        let err = resolve_app_bundle(&step, &[], None, "ios").expect_err("no browser SHALL error");
         assert!(err.to_string().contains("name = \"browser\""), "{err}");
     }
 
@@ -652,7 +681,7 @@ mod tests {
         ];
 
         let resolved =
-            resolve_app_bundle(&step, &apps, None).expect("duplicate names SHALL resolve");
+            resolve_app_bundle(&step, &apps, None, "ios").expect("duplicate names SHALL resolve");
         assert_eq!(
             resolved, "com.first",
             "the first matching apps entry SHALL win"
@@ -687,7 +716,7 @@ mod tests {
         ];
         let step = make_step("launch");
         assert_eq!(
-            resolve_app_bundle(&step, &apps, None).expect("SHALL default"),
+            resolve_app_bundle(&step, &apps, None, "ios").expect("SHALL default"),
             "fail.golem.testb"
         );
     }
@@ -697,7 +726,7 @@ mod tests {
     #[test]
     fn resolve_app_bundle_error_names_action() {
         let step = make_step("clear_data");
-        let err = resolve_app_bundle(&step, &[], None).expect_err("missing app SHALL error");
+        let err = resolve_app_bundle(&step, &[], None, "ios").expect_err("missing app SHALL error");
         let msg = format!("{err}");
         assert!(
             msg.contains("No app specified") && msg.contains("clear_data"),
@@ -862,7 +891,7 @@ mod tests {
         let mut step = make_step("clear_data");
         step.app = Some("com.example.app".to_string());
 
-        let err = handle_clear_data(&step, &driver, &[])
+        let err = handle_clear_data(&step, &driver, &[], "ios")
             .await
             .expect_err("clear_app_data failure SHALL propagate as an error");
         let msg = format!("{err:#}");
