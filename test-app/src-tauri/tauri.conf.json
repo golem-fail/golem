@@ -1,6 +1,6 @@
 {
   "productName": "Test Tauri (Golem)",
-  "version": "0.20.4",
+  "version": "0.21.0",
   "identifier": "fail.golem.test",
   "build": {
     "frontendDist": "../dist",
