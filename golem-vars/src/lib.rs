@@ -187,12 +187,28 @@ impl Scope {
 #[derive(Debug, Clone)]
 pub struct VariableStore {
     scopes: Vec<Scope>,
+    /// The file each loaded variable came from, for error messages.
+    sources: HashMap<String, std::path::PathBuf>,
 }
 
 impl VariableStore {
     /// Create an empty variable store.
     pub fn new() -> Self {
-        Self { scopes: Vec::new() }
+        Self {
+            scopes: Vec::new(),
+            sources: HashMap::new(),
+        }
+    }
+
+    /// Record that `key` was loaded from `file`. Any later write to `key`
+    /// forgets it.
+    pub fn set_source(&mut self, key: impl Into<String>, file: impl Into<std::path::PathBuf>) {
+        self.sources.insert(key.into(), file.into());
+    }
+
+    /// The file `key` was loaded from, if it was loaded from one.
+    pub fn source_of(&self, key: &str) -> Option<&std::path::Path> {
+        self.sources.get(key).map(std::path::PathBuf::as_path)
     }
 
     /// Push a scope to the front (highest priority position).
@@ -203,6 +219,9 @@ impl VariableStore {
     /// keeps `resolve()` (first-of-level wins) and `get()` (front scope) in
     /// agreement.
     pub fn push_scope(&mut self, scope: Scope) {
+        for key in scope.vars.keys() {
+            self.sources.remove(key);
+        }
         for existing in &mut self.scopes {
             if existing.level == scope.level {
                 for (key, value) in scope.vars {
@@ -218,6 +237,8 @@ impl VariableStore {
     /// If no scopes exist, this is a no-op.
     pub fn set(&mut self, key: impl Into<String>, value: VarValue) {
         if let Some(scope) = self.scopes.first_mut() {
+            let key = key.into();
+            self.sources.remove(&key);
             scope.set(key, value);
         }
     }
@@ -257,6 +278,7 @@ impl VariableStore {
     /// If no scope with that level exists, a new scope is created and pushed.
     pub fn set_in_scope(&mut self, level: ScopeLevel, key: impl Into<String>, value: VarValue) {
         let key = key.into();
+        self.sources.remove(&key);
         for scope in &mut self.scopes {
             if scope.level == level {
                 scope.set(key, value);
@@ -276,6 +298,7 @@ impl VariableStore {
 
     /// Remove a variable from all scopes.
     pub fn remove(&mut self, key: &str) {
+        self.sources.remove(key);
         for scope in &mut self.scopes {
             scope.vars.remove(key);
         }
@@ -284,6 +307,9 @@ impl VariableStore {
     /// Merge variables from a scope into an existing scope of the same level.
     /// If no scope with the same level exists, the scope is pushed as a new entry.
     pub fn merge_scope(&mut self, incoming: Scope) {
+        for key in incoming.vars.keys() {
+            self.sources.remove(key);
+        }
         for scope in &mut self.scopes {
             if scope.level == incoming.level {
                 for (key, value) in incoming.vars {

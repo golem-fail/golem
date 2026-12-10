@@ -1804,14 +1804,14 @@ verification/OTP mail.
 
 </details>
 
-<details><summary><code>help("act", "load_fixture")</code> · load_fixture — Load fixture data · 882 chars</summary>
+<details><summary><code>help("act", "load_fixture")</code> · load_fixture — Load fixture data · 2675 chars</summary>
 
 Source: [src/actions-reference/80-external/70-load_fixture.md](src/actions-reference/80-external/70-load_fixture.md)
 
 ````text
 ### `load_fixture` — Load fixture data
 
-Load variables from a TOML file in `__fixtures__/` (a `[vars]` table). See
+Load a golem fixture from `__fixtures__/`, or a JSON or TOML file that the project already has. See
 reuse comparison (help("flow", "reuse")).
 
 ```toml
@@ -1821,10 +1821,13 @@ reuse comparison (help("flow", "reuse")).
 
 | Field | Description |
 |-------|-------------|
-| `fixture` | Fixture name: `__fixtures__/<fixture>.toml`, looked up from the flow's directory up to the project root (required) |
-| `as` | Variable name the fixture's vars are stored under (required) |
+| `fixture` | A fixture name, such as `users` or `payments/card`, reads `__fixtures__/<fixture>.toml`, looked up from the flow's directory up to the project root. A value that starts with `/`, such as `/src/locale/ja.json`, is a `.json` or `.toml` file from the project root (required) |
+| `as` | Variable name the loaded values are stored under (required) |
+| `secret` | `true` masks every loaded value. A list of paths, such as `["api.token"]`, masks only those (optional) |
 
-A root `secret` list names the keys of `[vars]` that golem masks in all output. A name that is not a key of `[vars]` fails the fixture, so a typo cannot leave a value unmasked. See Secrets (help("flow", "secrets")).
+#### A fixture in `__fixtures__/`
+
+A fixture is a TOML file in golem's format: a `[vars]` table, whose values can use `${fake:…}`, and a root `secret` list that names the keys of `[vars]` that golem masks in all output. A name that is not a key of `[vars]` fails the step, so a typo cannot leave a value unmasked. See Secrets (help("flow", "secrets")).
 
 ```toml
 # __fixtures__/qa.toml
@@ -1834,6 +1837,29 @@ secret = ["password"]
 email = "qa@example.test"
 password = "staging-password"
 ```
+
+#### A file from the project
+
+A value that starts with `/` reads a file that the project keeps for itself, such as the app's locale files. The path is from the project root and needs its extension: `.json` or `.toml`. The whole file goes under `as`, as plain data. golem reads no `vars` or `secret` key in it and does not run `${fake:…}`. A path that leads outside the project fails.
+
+To run one flow once per language, load the locale file by a variable:
+
+```toml
+{ action = "load_fixture", fixture = "/src/locale/${locale}.json", as = "t" }
+{ action = "tap", on_text = "${t.auth.signupCta}" }
+```
+
+Numbers, `true`/`false` and dates become text, and JSON `null` becomes empty text. A list item is reached by its index: `${t.steps.0}`. A key that the file does not have fails the step, and the error names the key and the file.
+
+#### `secret` on the step
+
+A project file cannot hold golem's `secret` list, so the step can name what to mask: `secret = true` masks every value, and `secret = ["token", "auth.password"]` masks those paths. A path to a table masks every value under it.
+
+```toml
+{ action = "load_fixture", fixture = "/config/staging.json", as = "env", secret = ["api.token"] }
+```
+
+For a fixture in `__fixtures__/`, the step's list adds to the fixture's own `secret` list. A path in the step's list that the file does not have fails the step.
 ````
 
 </details>
@@ -2842,7 +2868,7 @@ and `contains` are geometric, so a coarse tree does not change them.
 
 ### flow
 
-<details><summary><code>help("flow")</code> · Test Structure · 1493 chars · + 16 items, 14 sub-items</summary>
+<details><summary><code>help("flow")</code> · Test Structure · 1510 chars · + 16 items, 14 sub-items</summary>
 
 Source: [src/test-structure/00-intro.md](src/test-structure/00-intro.md)
 
@@ -2861,7 +2887,7 @@ Items (help("flow", item)):
 - teardown: [[teardown]] steps run after the flow, even when it fails
 - data-driven: [[data]] rows; for_each = "data" runs a block per row
 - variables: Set by --var, [flow.vars], rows, save_to or fixtures; read as ${name}; built-ins such as _device, _os
-- secrets: secret in a fixture or on a save_to step: golem masks the value in all output
+- secrets: secret in a fixture, on load_fixture or on a save_to step: golem masks the value in all output
 - fake-data: ${fake:…} in short; help("fake") has the rest
 - multi-app: Several apps in one flow; switch with launch app = "…"
 - browser-sheets: A sign-in or browser sheet over the app is driven as part of the app
@@ -3486,7 +3512,7 @@ builtins resolve in `${…}` interpolation only.
 
 </details>
 
-<details><summary><code>help("flow", "secrets")</code> · Secrets · 1969 chars</summary>
+<details><summary><code>help("flow", "secrets")</code> · Secrets · 2087 chars</summary>
 
 Source: [src/test-structure/95-secrets.md](src/test-structure/95-secrets.md)
 
@@ -3497,7 +3523,7 @@ golem shows variable values in its output: the step lines, the reports, the logs
 
 Tag a value in one of these places:
 
-- **A fixture.** A root `secret` list names the keys of `[vars]` that are secret. See `load_fixture` (help("act", "load_fixture")).
+- **A fixture.** A root `secret` list names the keys of `[vars]` that are secret. `secret` on the `load_fixture` step adds to it, and masks values from a project file, such as `/config/staging.json`. See `load_fixture` (help("act", "load_fixture")).
 - **A step with `save_to`.** `secret = true` tags the whole saved value. `secret = ["token", "user.refresh_token"]` tags only those paths, for example the token of a test user that an HTTP step creates. If a path is not in the saved value, the step passes with the warning WP463, because the value under the real path is not masked.
 - **`create_inbox`.** The inbox password (`pass`) is always secret.
 

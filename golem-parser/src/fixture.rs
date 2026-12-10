@@ -101,6 +101,47 @@ pub fn resolve_fixture_path(
     )
 }
 
+/// Resolve a `load_fixture` value that starts with `/` to a file in the
+/// project: the rest of the value is a path from `project_root`, with a
+/// `.json` or `.toml` extension. The file must exist and stay inside the
+/// project, symlinks included.
+pub fn resolve_project_file(value: &str, project_root: &Path) -> anyhow::Result<PathBuf> {
+    let Some(relative) = value.strip_prefix('/') else {
+        anyhow::bail!("{value:?} is not a project path: a project path starts with /");
+    };
+    let relative = Path::new(relative);
+    if relative
+        .components()
+        .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        anyhow::bail!("{value:?} must be a plain path from the project root, without `..` or `.`");
+    }
+    match relative.extension().and_then(|e| e.to_str()) {
+        Some("json" | "toml") => {}
+        Some(other) => {
+            anyhow::bail!("{value:?}: load_fixture reads .json and .toml files, not .{other}")
+        }
+        None => {
+            anyhow::bail!("{value:?}: a project path needs its extension, such as {value}.json")
+        }
+    }
+    let root = project_root
+        .canonicalize()
+        .unwrap_or_else(|_| project_root.to_path_buf());
+    let candidate = root.join(relative);
+    if !candidate.is_file() {
+        anyhow::bail!(
+            "Fixture file {value:?} not found in the project ({})",
+            root.display()
+        );
+    }
+    let real = candidate.canonicalize()?;
+    if !real.starts_with(&root) {
+        anyhow::bail!("{value:?} leads outside the project, to {}", real.display());
+    }
+    Ok(real)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -541,5 +582,37 @@ key = "value"
         let err = parse_fixture("secret = [\"pasword\"]\n\n[vars]\npassword = \"s3cret\"\n")
             .expect_err("a secret key that is not in [vars] SHALL fail to parse");
         assert!(err.to_string().contains("\"pasword\""), "{err}");
+    }
+
+    #[test]
+    fn a_project_path_resolves_from_the_root_and_needs_a_known_extension() {
+        let tmp = TempDir::new().expect("tmp");
+        let root = tmp.path();
+        fs::create_dir_all(root.join("src/locale")).expect("mkdir");
+        fs::write(root.join("src/locale/ja.json"), "{}").expect("write");
+        fs::write(root.join("src/locale/ja.yaml"), "").expect("write");
+        let path = resolve_project_file("/src/locale/ja.json", root).expect("resolves");
+        assert!(path.ends_with("src/locale/ja.json"), "{}", path.display());
+
+        let err = |v: &str| format!("{:#}", resolve_project_file(v, root).expect_err(v));
+        assert!(err("/src/locale/ja.yaml").contains("not .yaml"));
+        assert!(err("/src/locale/ja").contains("needs its extension"));
+        assert!(err("/src/locale/en.json").contains("not found"));
+        assert!(err("/src/../src/locale/ja.json").contains("without `..`"));
+        assert!(err("//etc/hosts.json").contains("without `..`"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_project_path_that_a_symlink_leads_outside_the_project_fails() {
+        let outside = TempDir::new().expect("tmp");
+        fs::write(outside.path().join("x.json"), "{}").expect("write");
+        let tmp = TempDir::new().expect("tmp");
+        std::os::unix::fs::symlink(outside.path(), tmp.path().join("link")).expect("symlink");
+        let err = resolve_project_file("/link/x.json", tmp.path()).expect_err("outside");
+        assert!(
+            format!("{err:#}").contains("outside the project"),
+            "{err:#}"
+        );
     }
 }

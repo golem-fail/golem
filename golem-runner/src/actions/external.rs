@@ -470,8 +470,9 @@ fn inbox_object(account: &golem_email::EtherealAccount) -> VarValue {
 
 /// Load a fixture file and store its variables under a namespace.
 ///
-/// - `fixture` param: name of the fixture to load
+/// - `fixture` param: a `__fixtures__/` name, or a `/`-prefixed project file
 /// - `as` param: namespace to store the fixture variables under
+/// - `secret` param: `true` or a list of paths to mask
 pub(crate) async fn handle_load_fixture(
     step: &Step,
     vars: &mut VariableStore,
@@ -507,6 +508,7 @@ pub(crate) async fn handle_load_fixture(
     crate::fixture_loader::load_fixture_into_store(
         fixture_name,
         namespace,
+        step.params.get("secret"),
         ctx.flow_dir,
         ctx.project_root,
         vars,

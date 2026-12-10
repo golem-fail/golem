@@ -1,11 +1,11 @@
 ## Secrets
-<!-- summary: secret in a fixture or on a save_to step: golem masks the value in all output -->
+<!-- summary: secret in a fixture, on load_fixture or on a save_to step: golem masks the value in all output -->
 
 golem shows variable values in its output: the step lines, the reports, the logs and the MCP results. Tag a value as secret where it enters the run, and golem replaces the value with its reference everywhere it writes. For example, `t:"staging-password"` shows as `t:"${qa.password}"`.
 
 Tag a value in one of these places:
 
-- **A fixture.** A root `secret` list names the keys of `[vars]` that are secret. See [`load_fixture`](actions-reference.md#load_fixture--load-fixture-data).
+- **A fixture.** A root `secret` list names the keys of `[vars]` that are secret. `secret` on the `load_fixture` step adds to it, and masks values from a project file, such as `/config/staging.json`. See [`load_fixture`](actions-reference.md#load_fixture--load-fixture-data).
 - **A step with `save_to`.** `secret = true` tags the whole saved value. `secret = ["token", "user.refresh_token"]` tags only those paths, for example the token of a test user that an HTTP step creates. If a path is not in the saved value, the step passes with the warning WP463, because the value under the real path is not masked.
 - **`create_inbox`.** The inbox password (`pass`) is always secret.
 

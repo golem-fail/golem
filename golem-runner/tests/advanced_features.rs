@@ -182,7 +182,7 @@ fn fixture_loads_vars_under_namespace() {
     let mut store = VariableStore::new();
     let mut rng = seeded_rng();
 
-    load_fixture_into_store("new_user", "user", dir, dir, &mut store, &mut rng)
+    load_fixture_into_store("new_user", "user", None, dir, dir, &mut store, &mut rng)
         .expect("should load fixture");
 
     let user = store.resolve("user").expect("user should exist in store");
@@ -210,7 +210,7 @@ fn fixture_with_generators_evaluates_fake_values() {
     let mut store = VariableStore::new();
     let mut rng = seeded_rng();
 
-    load_fixture_into_store("gen_user", "user", dir, dir, &mut store, &mut rng)
+    load_fixture_into_store("gen_user", "user", None, dir, dir, &mut store, &mut rng)
         .expect("should load fixture");
 
     let user = store.resolve("user").expect("user should exist");
@@ -245,7 +245,7 @@ fn fixture_vars_accessible_via_dot_path() {
     let mut store = VariableStore::new();
     let mut rng = seeded_rng();
 
-    load_fixture_into_store("creds", "user", dir, dir, &mut store, &mut rng)
+    load_fixture_into_store("creds", "user", None, dir, dir, &mut store, &mut rng)
         .expect("should load fixture");
 
     let user_val = store.resolve("user").expect("user should exist");
@@ -284,8 +284,16 @@ fn fixture_vars_available_to_child_subflow() {
     let mut rng = seeded_rng();
 
     // Load fixture into parent store
-    load_fixture_into_store("login_creds", "creds", dir, dir, &mut parent, &mut rng)
-        .expect("should load fixture");
+    load_fixture_into_store(
+        "login_creds",
+        "creds",
+        None,
+        dir,
+        dir,
+        &mut parent,
+        &mut rng,
+    )
+    .expect("should load fixture");
 
     // Prepare child store with an override
     let overrides = HashMap::from([("env".to_string(), "test".to_string())]);
