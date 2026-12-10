@@ -258,7 +258,7 @@ public class CompanionServer {
                     JSONObject respBody = new JSONObject()
                         .put("status", uiReady ? "ok" : "warming_up")
                         .put("platform", "android")
-                        .put("version", "0.20.3")
+                        .put("version", "0.20.4")
                         .put("device_name", android.os.Build.MODEL)
                         .put("device_model", android.os.Build.DEVICE)
                         .put("os_version", String.valueOf(android.os.Build.VERSION.SDK_INT))
@@ -801,8 +801,10 @@ public class CompanionServer {
                 // the host's per-char budget (policy.rs) — this bound
                 // must never fire before the host's step timeout, so
                 // it only trips on a genuine hang.
-                executeShell("input text " + escapeForInputText(lines[i]),
-                    SHELL_CALL_TIMEOUT_MS + lines[i].length() * 500L);
+                for (String part : inputTextArgs(lines[i])) {
+                    executeShell("input text " + part,
+                        SHELL_CALL_TIMEOUT_MS + part.length() * 500L);
+                }
             }
             if (i < lines.length - 1) {
                 executeShell("input keyevent KEYCODE_ENTER");
@@ -1175,27 +1177,27 @@ public class CompanionServer {
         }
     }
 
-    private String escapeForInputText(String text) {
+    /** `input text` arguments that type `text` exactly, in order.
+     *  executeShellCommand runs no shell: it only splits the command on
+     *  whitespace, so a space goes as `%s` (which `input` turns back into
+     *  a space) and nothing is shell-escaped, since a backslash would be
+     *  typed. A literal `%s` is split between its `%` and `s`, into
+     *  separate calls, so `input` can't take it for a space. */
+    static java.util.List<String> inputTextArgs(String text) {
+        java.util.List<String> args = new java.util.ArrayList<>();
         StringBuilder sb = new StringBuilder();
-        for (char c : text.toCharArray()) {
-            switch (c) {
-                case ' ':  sb.append("%s"); break;
-                case '&':  sb.append("\\&"); break;
-                case '<':  sb.append("\\<"); break;
-                case '>':  sb.append("\\>"); break;
-                case '|':  sb.append("\\|"); break;
-                case ';':  sb.append("\\;"); break;
-                case '(':  sb.append("\\("); break;
-                case ')':  sb.append("\\)"); break;
-                case '$':  sb.append("\\$"); break;
-                case '`':  sb.append("\\`"); break;
-                case '"':  sb.append("\\\""); break;
-                case '\'': sb.append("\\'"); break;
-                case '\\': sb.append("\\\\"); break;
-                default:   sb.append(c); break;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == 's' && i > 0 && text.charAt(i - 1) == '%') {
+                args.add(sb.toString());
+                sb.setLength(0);
             }
+            sb.append(c == ' ' ? "%s" : String.valueOf(c));
         }
-        return sb.toString();
+        if (sb.length() > 0) {
+            args.add(sb.toString());
+        }
+        return args;
     }
 
     private void handleLaunch(OutputStream out, String body) throws Exception {

@@ -36,6 +36,12 @@ steps = [
   { action = "type", on_text = "Multi-line text", input = "行一 line\nline two" },
   { action = "assert_visible", on_text = "行一 line\nline two" },
 
+  # Shell characters, a backslash and a literal "%s" go in exactly: Android's
+  # `input text` runs without a shell and reads "%s" as a space (#597). The
+  # glob in the assert escapes the backslash.
+  { action = "type", on_text = "Nickname", input = "it's \"q\" & (a) $5; c|d <e> `f` g\\h 100%s off", auto_scroll = true },
+  { action = "assert_visible", on_text = "it's \"q\" & (a) $5; c|d <e> `f` g\\\\h 100%s off" },
+
   # Hide the keyboard after typing
   { action = "hide_keyboard" },
 ]

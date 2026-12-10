@@ -22,3 +22,14 @@ steps = [
   { action = "type", on_text = "Note", input = "http://127.0.0.1:8123/signin.html teh x -- y" },
   { action = "assert_visible", on_text = "http://127.0.0.1:8123/signin.html teh x -- y" },
 ]
+
+# Shell characters, a backslash and a literal "%s" go in exactly (#597): on
+# Android `type` went through `input text` with shell escapes, which reached
+# the field. "Sign-in URL" stays above the keyboard on both platforms. The
+# glob in the assert escapes the backslash.
+[[block]]
+name = "shell_characters"
+steps = [
+  { action = "type", on_text = "Sign-in URL", input = "it's \"q\" & (a) $5; c|d <e> `f` g\\h 100%s off" },
+  { action = "assert_visible", on_text = "it's \"q\" & (a) $5; c|d <e> `f` g\\\\h 100%s off" },
+]
