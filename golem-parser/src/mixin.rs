@@ -124,15 +124,19 @@ pub fn expand_mixins(
             let mixin_content = std::fs::read_to_string(&mixin_path).map_err(|e| {
                 anyhow::anyhow!("Failed to read mixin file {}: {e}", mixin_path.display())
             })?;
-            let mixin = parse_mixin(&mixin_content)?;
+            let mixin =
+                parse_mixin(&mixin_content).map_err(|e| crate::InFile::wrap(&mixin_path, e))?;
 
             // Check for nested load_mixin
             for mixin_step in &mixin.steps {
                 if mixin_step.action == "load_mixin" {
-                    anyhow::bail!(
-                        "Nested load_mixin is not allowed: mixin '{}' contains a load_mixin step",
-                        mixin_name
-                    );
+                    return Err(crate::InFile::wrap(
+                        &mixin_path,
+                        anyhow::anyhow!(
+                            "Nested load_mixin is not allowed: mixin '{}' contains a load_mixin step",
+                            mixin_name
+                        ),
+                    ));
                 }
             }
 

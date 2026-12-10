@@ -1,5 +1,6 @@
 pub mod a11y_extract;
 pub mod cache;
+pub mod check_cmd;
 pub mod cli;
 pub mod dev_server;
 pub mod discovery;
@@ -413,6 +414,7 @@ pub async fn run_cli(cli: Cli) -> anyhow::Result<i32> {
             let _ = (has_human_output, &output_dir);
         }
 
+        Commands::Check(args) => return check_cmd::run(&args),
         Commands::Tree(args) => {
             tree::run(&args).await?;
         }

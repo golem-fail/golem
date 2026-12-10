@@ -299,8 +299,8 @@ pub(crate) fn validate_step(step: &Step) -> Vec<ValidationError> {
 }
 
 /// A `within = { ... }` setting that won't actually constrain the step.
-/// Returned by `lint_within_no_op` for both runtime warnings and a
-/// future `--validate` mode (which should treat them as errors).
+/// Returned by `lint_within_no_op`: a warning, which `golem check
+/// --deny-warnings` makes an error.
 #[derive(Debug, Clone)]
 pub struct WithinNoOpIssue {
     pub block_name: Option<String>,
@@ -311,8 +311,8 @@ pub struct WithinNoOpIssue {
 /// A `push_notification` step in a flow that *could* be scheduled
 /// against a physical device — the action is sim/emu-only on both
 /// platforms (see `golem-driver/src/{ios,android}.rs::push_notification`)
-/// and would error at runtime there. Caller decides severity:
-/// `--validate` rejects with error, runtime emits a warning.
+/// and would error at runtime there. A warning, which `golem check
+/// --deny-warnings` makes an error.
 #[derive(Debug, Clone)]
 pub struct PushNotificationPhysIssue {
     pub block_name: Option<String>,

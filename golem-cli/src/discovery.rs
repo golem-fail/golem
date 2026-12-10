@@ -42,9 +42,43 @@ const EXCLUDED_DIRS: &[&str] = &[".golem", "__fixtures__", "__mixins__", "target
 /// Discover all `*.test.toml` flow files under the project root, optionally
 /// filtering by tags. `tag_filters` are AND-combined (all must match).
 pub fn discover_flows(root: &Path, tag_filters: &[TagFilter]) -> Result<Vec<DiscoveredFlow>> {
-    let mut flows = Vec::new();
-    walk_directory(root, &mut flows)?;
+    let mut found = Vec::new();
+    walk_directory(root, &mut found)?;
+    let mut flows = Vec::with_capacity(found.len());
+    for (path, flow) in found {
+        flows.push(flow.with_context(|| format!("failed to parse flow: {}", path.display()))?);
+    }
+    Ok(select(flows, tag_filters))
+}
 
+/// The flow files `discover_flows` would select, and every flow file it
+/// can't parse: for `golem check`, which reports those rather than stopping
+/// at the first. A file that doesn't parse has no tags or `explicit_only`
+/// to filter by, so it is always included.
+pub fn discover_flow_paths_for_check(
+    root: &Path,
+    tag_filters: &[TagFilter],
+) -> Result<Vec<PathBuf>> {
+    let mut found = Vec::new();
+    walk_directory(root, &mut found)?;
+    let mut flows = Vec::new();
+    let mut broken = Vec::new();
+    for (path, flow) in found {
+        match flow {
+            Ok(flow) => flows.push(flow),
+            Err(_) => broken.push(path),
+        }
+    }
+    let mut paths: Vec<PathBuf> = select(flows, tag_filters)
+        .into_iter()
+        .map(|f| f.path)
+        .chain(broken)
+        .collect();
+    paths.sort();
+    Ok(paths)
+}
+
+fn select(mut flows: Vec<DiscoveredFlow>, tag_filters: &[TagFilter]) -> Vec<DiscoveredFlow> {
     // Apply tag filters: untagged flows are excluded by any filter
     if !tag_filters.is_empty() {
         flows.retain(|flow| tag_filters.iter().all(|filter| filter.matches(&flow.tags)));
@@ -56,10 +90,12 @@ pub fn discover_flows(root: &Path, tag_filters: &[TagFilter]) -> Result<Vec<Disc
 
     // Sort by path for deterministic ordering
     flows.sort_by(|a, b| a.path.cmp(&b.path));
-    Ok(flows)
+    flows
 }
 
-fn walk_directory(dir: &Path, flows: &mut Vec<DiscoveredFlow>) -> Result<()> {
+type Found = (PathBuf, Result<DiscoveredFlow>);
+
+fn walk_directory(dir: &Path, flows: &mut Vec<Found>) -> Result<()> {
     let entries = std::fs::read_dir(dir)
         .with_context(|| format!("failed to read directory: {}", dir.display()))?;
 
@@ -81,13 +117,8 @@ fn walk_directory(dir: &Path, flows: &mut Vec<DiscoveredFlow>) -> Result<()> {
             walk_directory(&path, flows)?;
         } else if let Some(file_name) = entry.file_name().to_str() {
             if file_name.ends_with(".test.toml") {
-                match parse_flow_file(&path) {
-                    Ok(flow) => flows.push(flow),
-                    Err(e) => {
-                        return Err(e)
-                            .with_context(|| format!("failed to parse flow: {}", path.display()));
-                    }
-                }
+                let flow = parse_flow_file(&path);
+                flows.push((path, flow));
             }
         }
     }

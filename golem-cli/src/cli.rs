@@ -18,6 +18,8 @@ pub struct Cli {
 pub enum Commands {
     /// Run test flows
     Run(RunArgs),
+    /// Check that flows parse and validate, without a device: for CI
+    Check(CheckArgs),
     /// Show the UI element tree from a running companion
     Tree(TreeArgs),
     /// Show what a selector matches on a device, without acting:
@@ -462,6 +464,36 @@ pub struct TreeArgs {
     /// Show verbose metadata (CDP status, enrichment source, etc.)
     #[arg(long)]
     pub verbose: bool,
+}
+
+#[derive(clap::Args, Debug)]
+pub struct CheckArgs {
+    /// Flow files or directories to check (default: the flows `run` would run)
+    pub files: Vec<PathBuf>,
+
+    /// Filter by tag (repeatable; use | within a value for OR logic)
+    #[arg(long = "tag")]
+    pub tags: Vec<String>,
+
+    /// Select profile-scoped app definitions, as `run --profile` does
+    #[arg(long)]
+    pub profile: Option<String>,
+
+    /// Fail on warnings too
+    #[arg(long)]
+    pub deny_warnings: bool,
+
+    /// Output format (repeatable): human (stderr), github (workflow
+    /// annotations) and json (both on stdout)
+    #[arg(long = "output", value_enum, default_value = "human")]
+    pub outputs: Vec<CheckOutput>,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CheckOutput {
+    Human,
+    Github,
+    Json,
 }
 
 #[derive(clap::Args, Debug)]

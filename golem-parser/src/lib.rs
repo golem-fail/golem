@@ -29,6 +29,40 @@ use serde::Deserialize;
 use std::collections::HashMap;
 
 /// Parse a TOML string into a FlowFile.
+/// An error in a file other than the flow being loaded (a mixin, say),
+/// naming that file. `golem check` reads it to point at the right file.
+#[derive(Debug)]
+pub struct InFile {
+    pub path: std::path::PathBuf,
+    error: anyhow::Error,
+}
+
+impl InFile {
+    pub fn wrap(path: &std::path::Path, error: anyhow::Error) -> anyhow::Error {
+        anyhow::Error::new(Self {
+            path: path.to_path_buf(),
+            error,
+        })
+    }
+
+    /// The error itself, without the file.
+    pub fn error(&self) -> &anyhow::Error {
+        &self.error
+    }
+}
+
+impl std::fmt::Display for InFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.path.display(), self.error)
+    }
+}
+
+impl std::error::Error for InFile {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        self.error.chain().nth(1)
+    }
+}
+
 pub fn parse_flow(toml_str: &str) -> anyhow::Result<FlowFile> {
     let flow_file: FlowFile = toml::from_str(toml_str)?;
     Ok(flow_file)
