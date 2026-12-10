@@ -201,6 +201,11 @@ impl InstallCache {
         self.inner.lock().await.insert(key, outcome);
     }
 
+    /// Drop the outcome reached for `key`, so the next install runs.
+    pub async fn forget(&self, key: &InstallKey) {
+        self.inner.lock().await.remove(key);
+    }
+
     /// Get (or create) the serialisation lock for a given (project_root,
     /// script_path) pair. Callers hold the returned guard for the duration
     /// of the install script run to prevent concurrent invocations that

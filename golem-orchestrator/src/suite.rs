@@ -2507,7 +2507,14 @@ async fn preinstall_for_device_scoped(
                         .await;
                     continue;
                 }
-                CacheVerdict::Miss { reason } => {
+                CacheVerdict::Miss { reason, on_device } => {
+                    // The daemon outlives a run, so its outcome for this
+                    // device can say "installed" for an app removed since.
+                    if !on_device {
+                        install_cache
+                            .forget(&(device.udid.clone(), entry.bundle_id.clone()))
+                            .await;
+                    }
                     // Skip the noisy "no prior cache entry" message — that's
                     // the normal first-run case, not a cache invalidation.
                     if !reason.starts_with("no prior cache entry") {

@@ -13,8 +13,9 @@ use golem_devices::{DeviceInfo, Platform};
 pub(crate) enum CacheVerdict {
     /// All gates passed. `label` is the source-fingerprint identity.
     Hit { label: String },
-    /// At least one gate failed. `reason` is human-readable.
-    Miss { reason: String },
+    /// At least one gate failed. `reason` is human-readable;
+    /// `on_device` is whether the device has the bundle at all.
+    Miss { reason: String, on_device: bool },
 }
 
 /// Pure gate decision over already-fetched inputs. Returns the verdict
@@ -28,16 +29,19 @@ pub(crate) fn gate_decision(
 ) -> CacheVerdict {
     if !current_fingerprint.is_some() {
         return CacheVerdict::Miss {
+            on_device: info.installed,
             reason: "fingerprint unavailable (no git, no readable source tree)".into(),
         };
     }
     let Some(entry) = entry else {
         return CacheVerdict::Miss {
+            on_device: info.installed,
             reason: "no prior cache entry for this (device, bundle)".into(),
         };
     };
     if &entry.fingerprint != current_fingerprint {
         return CacheVerdict::Miss {
+            on_device: info.installed,
             reason: format!(
                 "source fingerprint changed ({} → {})",
                 entry.fingerprint.short_label(),
@@ -47,6 +51,7 @@ pub(crate) fn gate_decision(
     }
     if !info.installed {
         return CacheVerdict::Miss {
+            on_device: info.installed,
             reason: "bundle no longer installed on device".into(),
         };
     }
@@ -57,6 +62,7 @@ pub(crate) fn gate_decision(
         // 2s tolerance for filesystem mtime quantisation.
         if (stored - current).num_seconds().abs() > 2 {
             return CacheVerdict::Miss {
+                on_device: info.installed,
                 reason: format!(
                     "device install-time differs ({} cached, {} on device — external reinstall?)",
                     stored.format("%Y-%m-%dT%H:%M:%SZ"),
@@ -193,7 +199,7 @@ mod tests {
 
     fn miss_reason(v: CacheVerdict) -> String {
         match v {
-            CacheVerdict::Miss { reason } => reason,
+            CacheVerdict::Miss { reason, .. } => reason,
             CacheVerdict::Hit { .. } => panic!("expected Miss, got Hit"),
         }
     }
@@ -227,6 +233,23 @@ mod tests {
             r.contains("git:aaaaaaa") && r.contains("git:bbbbbbb"),
             "miss reason SHALL show stored → current: {r}"
         );
+    }
+
+    #[test]
+    fn a_miss_says_whether_the_device_has_the_bundle() {
+        let absent = golem_runner::installed_state::DeviceInstallInfo::not_installed();
+        let entry = make_entry(fp_git("a"), None);
+        for (entry, fp, info, want) in [
+            (Some(&entry), fp_git("a"), &absent, false),
+            (None, fp_git("a"), &absent, false),
+            (None, fp_git("a"), &info_present(None), true),
+            (Some(&entry), fp_git("b"), &info_present(None), true),
+        ] {
+            match gate_decision(entry, &fp, info) {
+                CacheVerdict::Miss { on_device, .. } => assert_eq!(on_device, want),
+                hit => panic!("expected a miss: {hit:?}"),
+            }
+        }
     }
 
     #[test]
