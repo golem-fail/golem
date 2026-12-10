@@ -4684,6 +4684,53 @@ action = "screenshot"
     // Launch-time permissions (apply_launch_permissions)
     // ---------------------------------------------------------------
 
+    #[tokio::test]
+    async fn a_flow_launches_its_app_by_the_bundle_id_for_the_devices_platform() {
+        for (platform, want) in [
+            (golem_devices::Platform::Ios, "com.example.app"),
+            (golem_devices::Platform::Android, "com.example.app.android"),
+        ] {
+            let driver = MockPlatformDriver::new(empty_hierarchy());
+            let mut flow = make_flow(vec![make_block(Some("a"), vec![make_success_step()])]);
+            let mut app = app_with_permissions(None, &[]);
+            app.bundle = Some(golem_parser::BundleId::PerPlatform {
+                ios: Some("com.example.app".into()),
+                android: Some("com.example.app.android".into()),
+            });
+            flow.flow.apps = vec![app];
+            let device = device_info(platform, None);
+            let tmp = std::env::temp_dir();
+            let capture = crate::capture::CaptureConfig::default();
+            let mut ctx = ExecutionContext {
+                device: Some(&device),
+                ..ExecutionContext::new(&tmp, &tmp, &capture, "test")
+            };
+            let result = execute_flow(
+                &flow,
+                &driver,
+                &mut VariableStore::new(),
+                None,
+                10_000,
+                &mut ctx,
+                None,
+            )
+            .await
+            .expect("flow");
+            assert!(result.success, "{platform}");
+            let launched: Vec<String> = driver
+                .get_calls()
+                .into_iter()
+                .filter(|c| c.0 == "launch_app" || c.0 == "stop_app")
+                .flat_map(|c| c.1)
+                .collect();
+            assert!(!launched.is_empty(), "{platform}: no launch");
+            assert!(
+                launched.iter().all(|b| b == want),
+                "{platform} SHALL stop and launch {want}: {launched:?}"
+            );
+        }
+    }
+
     fn app_with_permissions(
         bundle: Option<&str>,
         perms: &[(&str, &str)],

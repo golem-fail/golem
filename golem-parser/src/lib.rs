@@ -322,9 +322,7 @@ fn bundle_for<'a>(
     };
     match bundle.for_platform(platform) {
         Some(id) => Ok(Some(id)),
-        None => anyhow::bail!(
-            "app '{name}' has no bundle id for {platform}: its bundle table has no {platform} key"
-        ),
+        None => anyhow::bail!("app '{name}' has no {platform} id in its bundle table"),
     }
 }
 
@@ -2585,7 +2583,7 @@ bundle = { ios = "com.example.app", android = "com.example.app.android" }
             .expect_err("no android id SHALL error");
         assert_eq!(
             err.to_string(),
-            "app 'app' has no bundle id for android: its bundle table has no android key"
+            "app 'app' has no android id in its bundle table"
         );
     }
 

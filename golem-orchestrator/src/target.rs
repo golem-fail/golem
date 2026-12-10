@@ -1187,7 +1187,8 @@ mod tests {
         );
         let err = resolve_bundle(&q, &apps, Platform::Android).expect_err("no android id");
         assert!(
-            err.to_string().contains("no bundle id for android"),
+            err.to_string()
+                .contains("no android id in its bundle table"),
             "{err}"
         );
         assert_eq!(
