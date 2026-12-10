@@ -271,6 +271,27 @@ fn needs_post_settle(step: &Step) -> bool {
     )
 }
 
+/// After the step's timeout: when its decisive mutation is still waiting on
+/// the companion, keep waiting for that answer (up to `cap_ms`), so golem
+/// doesn't itself make the mutation's outcome unknown. `None` when nothing
+/// was in flight, or the action still hadn't finished once it answered.
+async fn finish_in_flight<F: std::future::Future + Unpin>(
+    witness: &crate::recovery::WitnessDriver<'_>,
+    action: &mut F,
+    cap_ms: u64,
+) -> Option<F::Output> {
+    let cap = tokio::time::sleep(Duration::from_millis(cap_ms));
+    tokio::pin!(cap);
+    while witness.in_flight() {
+        tokio::select! {
+            out = &mut *action => return Some(out),
+            _ = &mut cap => return None,
+            _ = tokio::time::sleep(Duration::from_millis(10)) => {}
+        }
+    }
+    None
+}
+
 /// Execute a step with if_fail, timeout, and retry policies applied.
 ///
 /// This wraps [`execute_action`] with:
@@ -326,19 +347,36 @@ async fn run_with_policy(
 
     let mut last_error: Option<anyhow::Error> = None;
 
+    // Tracks the step's own decisive mutation, so the timeout never cuts off
+    // a tap the companion is still answering, and a retry never repeats one
+    // that may have landed.
+    let witness = crate::recovery::WitnessDriver::new(driver);
+    witness.set_terminal(crate::recovery::terminal_mutation(&step.action));
+
     for attempt in 0..=max_retries {
         if attempt > 0 {
             tokio::time::sleep(Duration::from_millis(retry_delay_ms)).await;
         }
         ctx.resolved
             .store(false, std::sync::atomic::Ordering::Relaxed);
+        witness.reset();
 
-        match tokio::time::timeout(
-            Duration::from_millis(timeout_ms),
-            execute_action(step, driver, vars, ctx, apps),
-        )
-        .await
-        {
+        let action = execute_action(step, &witness, vars, ctx, apps);
+        tokio::pin!(action);
+        let outcome =
+            match tokio::time::timeout(Duration::from_millis(timeout_ms), &mut action).await {
+                Ok(r) => Ok(r),
+                Err(elapsed) => finish_in_flight(&witness, &mut action, request_timeout_ms)
+                    .await
+                    .ok_or(elapsed),
+            };
+        let landed = matches!(
+            witness.state(),
+            crate::recovery::MutationState::Committed | crate::recovery::MutationState::Ambiguous
+        );
+        let cooldown_from = std::time::Instant::now();
+
+        match outcome {
             Ok(Ok(())) => {
                 // Post-action settle runs out-of-band: its wall-clock
                 // doesn't consume this step's budget nor the next
@@ -396,11 +434,44 @@ async fn run_with_policy(
                         stable,
                     });
                 }
+                if let Some(cooldown) = crate::actions::post_action_cooldown(&step.action) {
+                    let waited = cooldown_from.elapsed();
+                    if waited < cooldown {
+                        tokio::time::sleep(cooldown - waited).await;
+                    }
+                }
                 return Ok(StepOutcome::Success);
             }
             Ok(Err(e)) => {
+                if landed && attempt < max_retries {
+                    last_error = Some(e.context(format!(
+                        "not retried: its {} may have landed, and a retry would repeat it",
+                        step.action
+                    )));
+                    break;
+                }
                 last_error = Some(e);
                 continue;
+            }
+            Err(_elapsed) if witness.in_flight() => {
+                last_error = Some(coded(
+                    FailureCode::FlowStepTimeout,
+                    anyhow::anyhow!(
+                        "Step timed out after {timeout_ms}ms, and the companion did not answer its {} within {request_timeout_ms}ms more; not retried, as it may have landed",
+                        step.action
+                    ),
+                ));
+                break;
+            }
+            Err(_elapsed) if landed => {
+                last_error = Some(coded(
+                    FailureCode::FlowStepTimeout,
+                    anyhow::anyhow!(
+                        "Step timed out after {timeout_ms}ms, after its {} landed; not retried, as a retry would repeat it",
+                        step.action
+                    ),
+                ));
+                break;
             }
             Err(_elapsed) => {
                 let found = ctx.resolved.load(std::sync::atomic::Ordering::Relaxed);
@@ -850,8 +921,7 @@ mod tests {
 
     // A step that found its element and then ran out of time SHALL be a
     // timeout that says so, not "No element found".
-    #[tokio::test(start_paused = true)]
-    async fn a_step_that_times_out_after_finding_its_element_says_so() {
+    fn save_button_driver() -> golem_driver::MockPlatformDriver {
         let mut button = crate::actions::test_helpers::make_element_with_text(
             "Button",
             "Save",
@@ -863,13 +933,26 @@ mod tests {
             golem_element::Bounds::new(0, 0, 375, 812),
         );
         root.children.push(button);
-        let driver = golem_driver::MockPlatformDriver::new(root);
+        golem_driver::MockPlatformDriver::new(root)
+    }
+
+    fn taps(driver: &golem_driver::MockPlatformDriver) -> usize {
+        driver.get_calls().iter().filter(|c| c.0 == "tap").count()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_step_that_times_out_after_finding_its_element_says_so() {
+        // `type`'s focus-tap is not its decisive mutation, so a hung one is
+        // cut off at the timeout like any other wait.
+        let driver = save_button_driver();
         driver.set_tap_delay(Duration::from_secs(60));
         let mut vars = VariableStore::new();
         let tmp = tempfile::tempdir().expect("tempdir");
         let ctx = crate::context::test_ctx(tmp.path());
-        let step: Step =
-            toml::from_str("action = \"tap\"\non_text = \"Save\"\ntimeout = 2000\n").expect("step");
+        let step: Step = toml::from_str(
+            "action = \"type\"\non_text = \"Save\"\ninput = \"x\"\ntimeout = 2000\n",
+        )
+        .expect("step");
         let err = execute_step_with_policy(&step, &driver, &mut vars, 5000, &ctx, &[])
             .await
             .expect_err("SHALL time out");
@@ -881,6 +964,112 @@ mod tests {
             err.to_string().contains("after it found its element"),
             "{err}"
         );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_tap_cooldown_is_not_counted_in_the_step_timeout() {
+        let driver = save_button_driver();
+        driver.set_tap_delay(Duration::from_millis(1900));
+        let mut vars = VariableStore::new();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ctx = crate::context::test_ctx(tmp.path());
+        let step: Step =
+            toml::from_str("action = \"tap\"\non_text = \"Save\"\ntimeout = 2000\n").expect("step");
+        let started = tokio::time::Instant::now();
+        let outcome = execute_step_with_policy(&step, &driver, &mut vars, 5000, &ctx, &[])
+            .await
+            .expect("a tap answered inside the timeout SHALL pass");
+        assert!(matches!(outcome, StepOutcome::Success), "{outcome:?}");
+        assert!(
+            started.elapsed()
+                >= Duration::from_millis(1900) + crate::actions::interaction::TAP_COOLDOWN,
+            "the cooldown SHALL still run before the next step"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_tap_in_flight_at_the_timeout_is_waited_for_not_cut_off() {
+        let driver = save_button_driver();
+        driver.set_tap_delay(Duration::from_millis(2500));
+        let mut vars = VariableStore::new();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ctx = crate::context::test_ctx(tmp.path());
+        let step: Step =
+            toml::from_str("action = \"tap\"\non_text = \"Save\"\ntimeout = 2000\n").expect("step");
+        let outcome = execute_step_with_policy(&step, &driver, &mut vars, 5000, &ctx, &[])
+            .await
+            .expect("a tap the companion confirms after the timeout SHALL pass");
+        assert!(matches!(outcome, StepOutcome::Success), "{outcome:?}");
+        assert_eq!(taps(&driver), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_tap_that_never_answers_fails_without_a_retry() {
+        let driver = save_button_driver();
+        driver.set_tap_delay(Duration::from_secs(60));
+        let mut vars = VariableStore::new();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ctx = crate::context::test_ctx(tmp.path());
+        let step: Step =
+            toml::from_str("action = \"tap\"\non_text = \"Save\"\ntimeout = 2000\nretry = 2\n")
+                .expect("step");
+        let err = execute_step_with_policy(&step, &driver, &mut vars, 5000, &ctx, &[])
+            .await
+            .expect_err("SHALL fail");
+        assert_eq!(
+            golem_events::extract_code(&err),
+            Some(FailureCode::FlowStepTimeout)
+        );
+        assert!(err.to_string().contains("may have landed"), "{err}");
+        assert_eq!(
+            taps(&driver),
+            1,
+            "a tap that may have landed SHALL not be repeated"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_tap_that_may_have_landed_is_not_retried() {
+        let driver = save_button_driver();
+        driver.set_error_coded(
+            "tap",
+            FailureCode::DeviceCompanionWedged,
+            "request timed out",
+        );
+        let mut vars = VariableStore::new();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ctx = crate::context::test_ctx(tmp.path());
+        let step: Step =
+            toml::from_str("action = \"tap\"\non_text = \"Save\"\nretry = 2\nretry_delay = 10\n")
+                .expect("step");
+        let err = execute_step_with_policy(&step, &driver, &mut vars, 5000, &ctx, &[])
+            .await
+            .expect_err("SHALL fail");
+        assert_eq!(
+            golem_events::extract_code(&err),
+            Some(FailureCode::DeviceCompanionWedged),
+            "the code SHALL survive for companion recovery"
+        );
+        assert!(format!("{err:#}").contains("not retried"), "{err:#}");
+        assert_eq!(taps(&driver), 1);
+    }
+
+    #[tokio::test]
+    async fn a_tap_that_never_left_the_host_is_retried() {
+        let driver = save_button_driver();
+        driver.set_error_coded(
+            "tap",
+            FailureCode::DeviceCompanionUnreachable,
+            "connection refused",
+        );
+        let mut vars = VariableStore::new();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ctx = crate::context::test_ctx(tmp.path());
+        let step: Step =
+            toml::from_str("action = \"tap\"\non_text = \"Save\"\nretry = 2\nretry_delay = 10\n")
+                .expect("step");
+        let _ = execute_step_with_policy(&step, &driver, &mut vars, 5000, &ctx, &[]).await;
+        assert_eq!(taps(&driver), 3);
     }
 
     // A step that fails while Android reports its app not responding SHALL

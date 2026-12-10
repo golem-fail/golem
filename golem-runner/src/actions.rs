@@ -40,6 +40,12 @@ use media::{handle_add_media, handle_screenshot};
 /// Resolve an element using all step selectors except `text`.
 ///
 /// Dispatch a step to the appropriate action handler.
+/// The pause a step's action needs before the next step, which the step
+/// loop waits out after the step's timeout.
+pub(crate) fn post_action_cooldown(action: &str) -> Option<std::time::Duration> {
+    matches!(action, "tap" | "double_tap").then_some(interaction::TAP_COOLDOWN)
+}
+
 pub async fn execute_action(
     step: &Step,
     driver: &dyn PlatformDriver,
