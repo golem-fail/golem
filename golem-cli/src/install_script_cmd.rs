@@ -15,6 +15,7 @@ use dialoguer::theme::ColorfulTheme;
 use dialoguer::{Confirm, Input, Select};
 
 use crate::cli::InstallScriptArgs;
+use crate::install_stamp::{self, Stamp};
 use crate::scaffold::{
     render_install_script, update_golem_toml_install_script, write_install_script, InstallFramework,
 };
@@ -147,6 +148,14 @@ pub fn run(args: &InstallScriptArgs) -> Result<()> {
         return Ok(());
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    if let Some(target) = &args.upgrade {
+        let ask = if crate::terminal::is_interactive() {
+            Ask::Terminal(Box::default())
+        } else {
+            Ask::Defaults
+        };
+        return upgrade(&ask, target, args.force, args.template, &cwd);
+    }
     let ask = match args.template {
         Some(_) => Ask::Defaults,
         None => {
@@ -162,6 +171,10 @@ pub fn run(args: &InstallScriptArgs) -> Result<()> {
                         "golem install-script --template FRAMEWORK --app NAME --path DIR",
                         "write one without prompts",
                     ),
+                    (
+                        "golem install-script --upgrade [PATH]",
+                        "update scripts to this golem's templates",
+                    ),
                 ],
                 &format!("frameworks: {}", frameworks.join(", ")),
             )?;
@@ -169,6 +182,109 @@ pub fn run(args: &InstallScriptArgs) -> Result<()> {
         }
     };
     scaffold(&ask, args, &cwd)
+}
+
+/// `--upgrade`: the script at `target`, or with an empty `target` each
+/// `install_script` in golem.toml. A script that fails doesn't stop the rest.
+fn upgrade(
+    ask: &Ask,
+    target: &str,
+    force: bool,
+    template: Option<InstallFramework>,
+    cwd: &Path,
+) -> Result<()> {
+    if !target.is_empty() {
+        return upgrade_one(ask, &cwd.join(target), target, force, template);
+    }
+    let crate::project_setup::Setup::Project { toml, apps } = crate::project_setup::check(cwd)
+    else {
+        bail!("no loadable golem.toml here or above: pass the script's path to --upgrade");
+    };
+    let root = toml.parent().unwrap_or(Path::new("."));
+    let mut paths: Vec<String> = apps
+        .into_iter()
+        .flat_map(|a| a.scripts)
+        .map(|(p, _)| p)
+        .collect();
+    paths.sort();
+    paths.dedup();
+    if paths.is_empty() {
+        bail!("golem.toml names no install_script");
+    }
+    let mut failed = 0;
+    for p in &paths {
+        if let Err(e) = upgrade_one(ask, &root.join(p), p, force, template) {
+            eprintln!("✗ {e:#}");
+            failed += 1;
+        }
+    }
+    if failed > 0 {
+        bail!("{failed} of {} install scripts not upgraded", paths.len());
+    }
+    Ok(())
+}
+
+/// Rewrite one script from its template, keeping its config block.
+fn upgrade_one(
+    ask: &Ask,
+    path: &Path,
+    shown: &str,
+    force: bool,
+    template: Option<InstallFramework>,
+) -> Result<()> {
+    let old = std::fs::read_to_string(path).with_context(|| format!("read {shown}"))?;
+    let framework = match install_stamp::check(&old)? {
+        Stamp::Unstamped => bail!(
+            "{shown} has no `golem-install-script` stamp and no golem:config block, so \
+             there is nothing to keep: scaffold a new one with `golem install-script --force` \
+             and copy your settings across"
+        ),
+        Stamp::StampRemoved if !force => bail!(
+            "{shown} lost its `golem-install-script` stamp line, so it counts as changed \
+             outside its golem:config block: `golem install-script --upgrade {shown} --force \
+             --template <framework>` replaces those changes"
+        ),
+        Stamp::StampRemoved => template.with_context(|| {
+            format!(
+                "{shown} has no stamp naming its template: add `--template <framework>` \
+                 (one of {})",
+                InstallFramework::ALL.map(|f| f.label()).join(", ")
+            )
+        })?,
+        Stamp::Current(_) => {
+            println!("✓ {shown} is current");
+            return Ok(());
+        }
+        Stamp::Edited(f) if !force => bail!(
+            "{shown} was changed outside its golem:config block: \
+             `golem install-script --upgrade {shown} --force` replaces those changes \
+             with the current {} template",
+            f.label()
+        ),
+        Stamp::Edited(f) | Stamp::Stale(f) => f,
+    };
+    let up = install_stamp::upgrade(&old, framework).with_context(|| {
+        format!("{shown}: scaffold a new one with `golem install-script --force` instead")
+    })?;
+    if !ask.confirm(
+        &format!(
+            "Upgrade {shown} to this golem's {} template, keeping its config block?",
+            framework.label()
+        ),
+        true,
+    )? {
+        println!("- skipped {shown}");
+        return Ok(());
+    }
+    std::fs::write(path, &up.text).with_context(|| format!("write {shown}"))?;
+    println!("✓ upgraded {shown}");
+    if !up.new_settings.is_empty() {
+        println!(
+            "  new settings it reads (set them in the config block, install_env or the shell): {}",
+            up.new_settings.join(", ")
+        );
+    }
+    Ok(())
 }
 
 fn scaffold(ask: &Ask, args: &InstallScriptArgs, cwd: &Path) -> Result<()> {
@@ -195,6 +311,33 @@ fn scaffold(ask: &Ask, args: &InstallScriptArgs, cwd: &Path) -> Result<()> {
             false,
         )?,
     };
+    // For native-{ios,android}, include platform in default filename so the
+    // same app can have separate scripts. Cross-platform frameworks don't.
+    let output_path_str = ask.input(
+        "Output path",
+        Some(default_output_path(framework, &app_name)),
+        false,
+    )?;
+    let output_path = cwd.join(&output_path_str);
+    if output_path.exists() && !args.force {
+        let stamped = std::fs::read_to_string(&output_path)
+            .ok()
+            .and_then(|t| install_stamp::framework_of(&t))
+            .is_some();
+        if stamped
+            && matches!(ask, Ask::Terminal(_))
+            && ask.confirm(
+                &format!("{output_path_str} exists. Upgrade it, keeping its config block?"),
+                true,
+            )?
+        {
+            return upgrade_one(ask, &output_path, &output_path_str, false, None);
+        }
+        bail!(
+            "{output_path_str} exists: `golem install-script --upgrade {output_path_str}` \
+             updates it and keeps its config block; `--force` overwrites it"
+        );
+    }
     let path = args.path.as_deref();
     let dir_default = Some(".".to_string());
 
@@ -506,15 +649,6 @@ fn scaffold(ask: &Ask, args: &InstallScriptArgs, cwd: &Path) -> Result<()> {
             placeholders.push(("FLUTTER_CMD", flutter_cmd));
         }
     }
-
-    // For native-{ios,android}, include platform in default filename so the
-    // same app can have separate scripts. Cross-platform frameworks don't.
-    let output_path_str = ask.input(
-        "Output path",
-        Some(default_output_path(framework, &app_name)),
-        false,
-    )?;
-    let output_path = cwd.join(&output_path_str);
 
     let ph_refs: Vec<(&str, &str)> = placeholders.iter().map(|(k, v)| (*k, v.as_str())).collect();
     write_install_script(&output_path, framework, &ph_refs).with_context(|| {
@@ -1283,6 +1417,188 @@ mod tests {
         assert!(
             toml.contains("install_script = \"scripts/install-mobile.sh\""),
             "{toml}"
+        );
+    }
+
+    /// A project with an Expo script scaffolded at `scripts/install-mobile.sh`.
+    fn scaffolded() -> (tempfile::TempDir, PathBuf) {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let root = tmp.path().to_path_buf();
+        std::fs::write(
+            root.join("golem.toml"),
+            "[[apps]]\nname = \"mobile\"\nbundle = \"com.example.x.mobile\"\n",
+        )
+        .expect("golem.toml");
+        std::fs::create_dir_all(root.join("apps/mobile")).expect("app dir");
+        scaffold(
+            &Ask::Defaults,
+            &flags(InstallFramework::Expo, "mobile", "apps/mobile"),
+            &root,
+        )
+        .expect("scaffold");
+        (tmp, root.join("scripts/install-mobile.sh"))
+    }
+
+    /// Rewrite the script as an older golem would have rendered it.
+    fn make_older(script: &Path) {
+        let text = std::fs::read_to_string(script).expect("read");
+        let older: String = text
+            .replace("EAS_MATCH=\"${EAS_MATCH:-commit}\"\n", "")
+            .lines()
+            .filter(|l| !l.starts_with("# golem-install-script: "))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        std::fs::write(script, install_stamp::stamp(&older, InstallFramework::Expo))
+            .expect("write");
+    }
+
+    #[test]
+    fn scaffolding_onto_an_existing_script_needs_force() {
+        let (_tmp, script) = scaffolded();
+        let root = script.parent().and_then(Path::parent).expect("root");
+        std::fs::write(&script, "#!/bin/sh\necho mine\n").expect("write");
+
+        let err = scaffold(
+            &Ask::Defaults,
+            &flags(InstallFramework::Expo, "mobile", "apps/mobile"),
+            root,
+        )
+        .expect_err("SHALL refuse to overwrite");
+        assert!(err.to_string().contains("--upgrade"), "{err}");
+        assert!(std::fs::read_to_string(&script)
+            .expect("read")
+            .contains("echo mine"));
+
+        let forced = InstallScriptArgs {
+            force: true,
+            ..flags(InstallFramework::Expo, "mobile", "apps/mobile")
+        };
+        scaffold(&Ask::Defaults, &forced, root).expect("--force SHALL overwrite");
+        assert!(!std::fs::read_to_string(&script)
+            .expect("read")
+            .contains("echo mine"));
+    }
+
+    #[test]
+    fn upgrade_rewrites_a_stale_script_and_keeps_its_config_block() {
+        let (_tmp, script) = scaffolded();
+        let root = script.parent().and_then(Path::parent).expect("root");
+        make_older(&script);
+        let old = std::fs::read_to_string(&script).expect("read");
+        std::fs::write(
+            &script,
+            old.replace(
+                "EXPO_DIR=\"apps/mobile\"",
+                "EXPO_DIR=\"apps/mobile\"\nexport CUSTOM=1",
+            ),
+        )
+        .expect("edit block");
+
+        upgrade(&Ask::Defaults, "", false, None, root).expect("upgrade from golem.toml");
+
+        let text = std::fs::read_to_string(&script).expect("read");
+        assert!(
+            text.contains("EAS_MATCH=\"${EAS_MATCH:-commit}\""),
+            "new template"
+        );
+        assert!(
+            text.contains("EXPO_DIR=\"apps/mobile\"\nexport CUSTOM=1"),
+            "block kept"
+        );
+        assert_eq!(
+            install_stamp::check(&text).expect("check"),
+            Stamp::Current(InstallFramework::Expo)
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&script)
+                .expect("meta")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o755, 0o755, "SHALL stay executable");
+        }
+    }
+
+    #[test]
+    fn upgrade_refuses_an_edited_script_without_force() {
+        let (_tmp, script) = scaffolded();
+        let root = script.parent().and_then(Path::parent).expect("root");
+        let edited = std::fs::read_to_string(&script)
+            .expect("read")
+            .replace("EAS_MATCH:-commit", "EAS_MATCH:-latest");
+        std::fs::write(&script, &edited).expect("write");
+
+        let err = upgrade(
+            &Ask::Defaults,
+            "scripts/install-mobile.sh",
+            false,
+            None,
+            root,
+        )
+        .expect_err("SHALL refuse");
+        assert!(err.to_string().contains("--force"), "{err}");
+        assert_eq!(std::fs::read_to_string(&script).expect("read"), edited);
+
+        upgrade(
+            &Ask::Defaults,
+            "scripts/install-mobile.sh",
+            true,
+            None,
+            root,
+        )
+        .expect("--force");
+        assert!(std::fs::read_to_string(&script)
+            .expect("read")
+            .contains("EAS_MATCH:-commit"));
+    }
+
+    #[test]
+    fn upgrade_refuses_a_script_with_no_stamp() {
+        let (_tmp, script) = scaffolded();
+        let root = script.parent().and_then(Path::parent).expect("root");
+        std::fs::write(&script, "#!/bin/sh\necho mine\n").expect("write");
+        for force in [false, true] {
+            let err = upgrade(
+                &Ask::Defaults,
+                "scripts/install-mobile.sh",
+                force,
+                None,
+                root,
+            )
+            .expect_err("SHALL refuse");
+            assert!(
+                err.to_string().contains("no `golem-install-script` stamp"),
+                "{err}"
+            );
+        }
+    }
+
+    #[test]
+    fn upgrade_of_a_script_whose_stamp_was_removed_needs_force_and_its_template() {
+        let (_tmp, script) = scaffolded();
+        let root = script.parent().and_then(Path::parent).expect("root");
+        let unstamped: String = std::fs::read_to_string(&script)
+            .expect("read")
+            .lines()
+            .filter(|l| !l.starts_with("# golem-install-script: "))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        std::fs::write(&script, &unstamped).expect("write");
+        let p = "scripts/install-mobile.sh";
+
+        let err = upgrade(&Ask::Defaults, p, false, None, root).expect_err("needs --force");
+        assert!(err.to_string().contains("--force"), "{err}");
+        let err = upgrade(&Ask::Defaults, p, true, None, root).expect_err("needs --template");
+        assert!(err.to_string().contains("--template"), "{err}");
+        assert_eq!(std::fs::read_to_string(&script).expect("read"), unstamped);
+
+        upgrade(&Ask::Defaults, p, true, Some(InstallFramework::Expo), root).expect("upgrade");
+        let text = std::fs::read_to_string(&script).expect("read");
+        assert!(text.contains("EXPO_DIR=\"apps/mobile\""), "block kept");
+        assert_eq!(
+            install_stamp::check(&text).expect("check"),
+            Stamp::Current(InstallFramework::Expo)
         );
     }
 

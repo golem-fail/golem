@@ -186,7 +186,8 @@ pub struct InstallScriptArgs {
     #[arg(long, value_name = "FRAMEWORK", conflicts_with_all = ["template", "app", "path"])]
     pub print: Option<crate::scaffold::InstallFramework>,
     /// Use this framework's template without prompts: each value not given
-    /// by a flag is its prompt's default.
+    /// by a flag is its prompt's default. With `--upgrade --force`, the
+    /// template of a script whose stamp line was removed.
     #[arg(long, value_name = "FRAMEWORK")]
     pub template: Option<crate::scaffold::InstallFramework>,
     /// The app's name in `[[apps]]` (default "app").
@@ -196,6 +197,21 @@ pub struct InstallScriptArgs {
     /// .xcworkspace, or a directory with one).
     #[arg(long, requires = "template")]
     pub path: Option<String>,
+    /// Rewrite an install script from this golem's template, keeping the
+    /// lines between its `golem:config` markers. With no PATH, every
+    /// `install_script` in golem.toml.
+    #[arg(
+        long,
+        value_name = "PATH",
+        num_args = 0..=1,
+        default_missing_value = "",
+        conflicts_with_all = ["list", "print", "app", "path"]
+    )]
+    pub upgrade: Option<String>,
+    /// Replace a script that was changed outside its config block, or
+    /// overwrite an existing file when scaffolding.
+    #[arg(long, conflicts_with_all = ["list", "print"])]
+    pub force: bool,
 }
 
 #[derive(clap::Args, Debug)]

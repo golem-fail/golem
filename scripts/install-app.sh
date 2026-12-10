@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# golem-install-script: tauri 3f2e081e1779c8e5
 # SPDX-License-Identifier: MIT-0
 # golem install script — Tauri mobile
 #
@@ -33,11 +34,15 @@ DEVICE_ID="${2:?device id required}"
 BUNDLE_ID="${3:?bundle id required}"
 MODE="${4:-}"   # empty | install-only
 
-# ── Project config — edit these ─────────────────────────────────────
+# Project config — yours to edit. `golem install-script --upgrade` keeps the
+# lines between the golem:config markers and replaces the rest of this file
+# with the current template; the settings below the block read the environment.
+# >>> golem:config
 TAURI_DIR="test-app"               # path to Tauri project (contains src-tauri/)
 IOS_SCHEME="app_iOS"             # iOS scheme name
 TAURI_CMD="cargo tauri"               # tauri CLI runner (npx/yarn/pnpm/bun/cargo tauri)
 PM_INSTALL="npm install"             # dependency install: npm install | yarn | pnpm install | bun install
+# <<< golem:config
 
 BUILD_TYPE="${BUILD_TYPE:-debug}"
 TAURI_BUILD_CONFIG="${TAURI_BUILD_CONFIG:-}"

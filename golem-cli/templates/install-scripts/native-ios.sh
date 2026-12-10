@@ -37,10 +37,15 @@ DEVICE_UDID="${2:?device UDID required}"
 BUNDLE_ID="${3:?bundle id required}"
 MODE="${4:-}"   # empty | install-only
 
-# ── Project config — edit these ─────────────────────────────────────
+# Project config — yours to edit. `golem install-script --upgrade` keeps the
+# lines between the golem:config markers and replaces the rest of this file
+# with the current template; the settings below the block read the environment.
+# >>> golem:config
 XCODE_PROJECT="{{XCODE_PROJECT}}"       # e.g. MyApp.xcodeproj or MyApp.xcworkspace
 XCODE_SCHEME="${XCODE_SCHEME:-{{XCODE_SCHEME}}}"         # Xcode scheme name
 CONFIGURATION="${CONFIGURATION:-{{CONFIGURATION}}}"        # Debug or Release
+# <<< golem:config
+
 XCCONFIG="${XCCONFIG:-}"
 DEVELOPMENT_TEAM="${DEVELOPMENT_TEAM:-}"
 DERIVED_DATA="${DERIVED_DATA:-./build/DerivedData}"

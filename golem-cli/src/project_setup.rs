@@ -35,6 +35,10 @@ pub enum Script {
     Ok,
     Missing,
     NotExecutable,
+    /// Rendered by an older golem and untouched since.
+    Stale,
+    /// Rendered by golem, then changed outside its config block.
+    Edited,
 }
 
 pub fn check(start: &Path) -> Setup {
@@ -87,7 +91,14 @@ fn script(path: &Path) -> Script {
         }
     }
     let _ = meta;
-    Script::Ok
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    match crate::install_stamp::check(&text) {
+        Ok(crate::install_stamp::Stamp::Stale(_)) => Script::Stale,
+        Ok(crate::install_stamp::Stamp::Edited(_) | crate::install_stamp::Stamp::StampRemoved) => {
+            Script::Edited
+        }
+        _ => Script::Ok,
+    }
 }
 
 /// What is missing, one line for each part, for the `session_open` result.
@@ -109,7 +120,11 @@ pub fn session_lines(setup: &Setup) -> String {
                 }
                 for (path, state) in &app.scripts {
                     match state {
-                        Script::Ok => {}
+                        Script::Ok | Script::Edited => {}
+                        Script::Stale => out.push_str(&format!(
+                            "setup: app {:?} install_script {path} is from an older golem's template · golem install-script --upgrade {path}\n",
+                            app.name
+                        )),
                         Script::Missing => out.push_str(&format!(
                             "setup: app {:?} install_script {path} does not exist · help(\"install\")\n",
                             app.name
@@ -183,6 +198,43 @@ install_script = { ios = "scripts/ios.sh", android = "scripts/gone.sh" }
              setup: app \"split\" install_script scripts/ios.sh is not executable · chmod +x scripts/ios.sh\n\
              setup: app \"split\" install_script scripts/gone.sh does not exist · help(\"install\")\n"
         );
+    }
+
+    #[test]
+    fn a_script_from_an_older_template_is_stale_and_an_edited_one_edited() {
+        use crate::scaffold::{render_install_script, InstallFramework};
+        let dir = tempfile::tempdir().expect("tempdir");
+        write(
+            dir.path(),
+            "golem.toml",
+            "[[apps]]\nname = \"a\"\nbundle = \"a\"\ninstall_script = { ios = \"old.sh\", android = \"mine.sh\" }\n",
+            0o644,
+        );
+        let current = render_install_script(InstallFramework::Flutter, &[]).expect("render");
+        let older: String = current
+            .replace("set -euo pipefail", "set -eu")
+            .lines()
+            .filter(|l| !l.starts_with("# golem-install-script: "))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        let older = crate::install_stamp::stamp(&older, InstallFramework::Flutter);
+        write(dir.path(), "old.sh", &older, 0o755);
+        write(
+            dir.path(),
+            "mine.sh",
+            &current.replace("set -euo pipefail", "set -eu"),
+            0o755,
+        );
+        match check(dir.path()) {
+            Setup::Project { apps, .. } => assert_eq!(
+                apps[0].scripts,
+                vec![
+                    ("old.sh".to_string(), Script::Stale),
+                    ("mine.sh".to_string(), Script::Edited),
+                ]
+            ),
+            other => panic!("{other:?}"),
+        }
     }
 
     #[test]

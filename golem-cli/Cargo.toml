@@ -51,6 +51,7 @@ dirs = "6"
 # MCP server for `golem mcp` (stdio). The official SDK.
 rmcp = { version = "3.5", default-features = false, features = ["server", "macros", "transport-io"] }
 schemars = "1"
+sha1 = { workspace = true }
 
 [dev-dependencies]
 golem-docs = { path = "../golem-docs" }

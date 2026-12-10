@@ -433,6 +433,16 @@ fn evaluate_project(setup: &crate::project_setup::Setup) -> Vec<Check> {
                             &format!("install_script {path} is not executable"),
                             &format!("chmod +x {path}"),
                         ),
+                        Script::Stale => Check::warn(
+                            &label,
+                            &format!("install_script {path} is from an older golem's template"),
+                            &format!("`golem install-script --upgrade {path}` updates it and keeps its config block"),
+                        ),
+                        Script::Edited => Check::warn(
+                            &label,
+                            &format!("install_script {path} was changed outside its golem:config block"),
+                            &format!("golem still runs it; `golem install-script --upgrade {path} --force` replaces those changes"),
+                        ),
                     });
                 }
             }
@@ -1336,6 +1346,13 @@ mod tests {
                         ("gone.sh".into(), Script::Missing),
                     ],
                 },
+                App {
+                    name: "old".into(),
+                    scripts: vec![
+                        ("s.sh".into(), Script::Stale),
+                        ("e.sh".into(), Script::Edited),
+                    ],
+                },
             ],
         });
         let got: Vec<(Status, &str, Option<&str>)> = checks
@@ -1357,6 +1374,16 @@ mod tests {
                     Status::Warn,
                     "app split",
                     Some("`golem install-script --app split` scaffolds one, or fix the path")
+                ),
+                (
+                    Status::Warn,
+                    "app old",
+                    Some("`golem install-script --upgrade s.sh` updates it and keeps its config block")
+                ),
+                (
+                    Status::Warn,
+                    "app old",
+                    Some("golem still runs it; `golem install-script --upgrade e.sh --force` replaces those changes")
                 ),
             ]
         );
