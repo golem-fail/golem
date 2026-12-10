@@ -319,7 +319,7 @@ pub fn write_install_script(
 pub fn update_golem_toml_install_script(
     golem_toml_path: &Path,
     app_name: &str,
-    bundle_id: Option<&str>,
+    bundle_id: Option<&golem_parser::BundleId>,
     script_relative_path: &str,
     platform: Option<&str>,
 ) -> Result<()> {
@@ -371,7 +371,18 @@ pub fn update_golem_toml_install_script(
     // (Never overwrites a user-set bundle.)
     if let Some(b) = bundle_id {
         if !app_table.contains_key("bundle") {
-            app_table["bundle"] = toml_edit::value(b);
+            app_table["bundle"] = match b {
+                golem_parser::BundleId::Single(id) => toml_edit::value(id.as_str()),
+                golem_parser::BundleId::PerPlatform { ios, android } => {
+                    let mut t = toml_edit::InlineTable::new();
+                    for (key, id) in [("ios", ios), ("android", android)] {
+                        if let Some(id) = id {
+                            t.insert(key, id.as_str().into());
+                        }
+                    }
+                    toml_edit::value(t)
+                }
+            };
         }
     }
 
@@ -704,7 +715,7 @@ mod tests {
         update_golem_toml_install_script(
             &path,
             "app",
-            Some("com.example.app"),
+            Some(&"com.example.app".into()),
             "scripts/install-app.sh",
             None,
         )
@@ -743,7 +754,7 @@ mod tests {
         update_golem_toml_install_script(
             &path,
             "app-b",
-            Some("com.example.b"),
+            Some(&"com.example.b".into()),
             "scripts/install-b.sh",
             None,
         )
@@ -779,6 +790,26 @@ install_script = "scripts/old.sh"
     }
 
     #[test]
+    fn update_golem_toml_writes_a_bundle_table() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("golem.toml");
+        std::fs::write(&path, "").expect("write");
+        let table = golem_parser::BundleId::PerPlatform {
+            ios: Some("com.example.app".into()),
+            android: Some("com.example.app.android".into()),
+        };
+        update_golem_toml_install_script(&path, "app", Some(&table), "scripts/x.sh", None)
+            .expect("update");
+        let content = std::fs::read_to_string(&path).expect("read");
+        assert!(
+            content.contains(
+                r#"bundle = { ios = "com.example.app", android = "com.example.app.android" }"#
+            ),
+            "{content}"
+        );
+    }
+
+    #[test]
     fn update_golem_toml_backfills_missing_bundle_on_update() {
         let tmp = TempDir::new().expect("tempdir");
         let path = tmp.path().join("golem.toml");
@@ -796,7 +827,7 @@ install_script = { ios = "scripts/ios.sh" }
         update_golem_toml_install_script(
             &path,
             "app-b",
-            Some("com.x"),
+            Some(&"com.x".into()),
             "scripts/android.sh",
             Some("android"),
         )
@@ -826,7 +857,7 @@ install_script = { ios = "scripts/ios.sh" }
         update_golem_toml_install_script(
             &path,
             "app-b",
-            Some("com.other"),
+            Some(&"com.other".into()),
             "scripts/android.sh",
             Some("android"),
         )
@@ -850,7 +881,7 @@ install_script = { ios = "scripts/ios.sh" }
         update_golem_toml_install_script(
             &path,
             "app-b",
-            Some("com.example.b"),
+            Some(&"com.example.b".into()),
             "scripts/ios.sh",
             Some("ios"),
         )
@@ -858,7 +889,7 @@ install_script = { ios = "scripts/ios.sh" }
         update_golem_toml_install_script(
             &path,
             "app-b",
-            Some("com.example.b"),
+            Some(&"com.example.b".into()),
             "scripts/android.sh",
             Some("android"),
         )
@@ -1136,8 +1167,13 @@ install_script = { ios = "scripts/ios.sh" }
     fn update_golem_toml_missing_file_errors() {
         let tmp = TempDir::new().expect("tempdir");
         let path = tmp.path().join("does-not-exist.toml");
-        let result =
-            update_golem_toml_install_script(&path, "app", Some("com.x"), "scripts/x.sh", None);
+        let result = update_golem_toml_install_script(
+            &path,
+            "app",
+            Some(&"com.x".into()),
+            "scripts/x.sh",
+            None,
+        );
         assert!(result.is_err(), "missing golem.toml SHALL error");
         let msg = format!("{}", result.expect_err("expected error"));
         assert!(
@@ -1152,8 +1188,13 @@ install_script = { ios = "scripts/ios.sh" }
         let tmp = TempDir::new().expect("tempdir");
         let path = tmp.path().join("golem.toml");
         fs::write(&path, "this is = = not valid toml [[[").expect("write");
-        let result =
-            update_golem_toml_install_script(&path, "app", Some("com.x"), "scripts/x.sh", None);
+        let result = update_golem_toml_install_script(
+            &path,
+            "app",
+            Some(&"com.x".into()),
+            "scripts/x.sh",
+            None,
+        );
         assert!(result.is_err(), "invalid TOML SHALL error");
         let msg = format!("{}", result.expect_err("expected error"));
         assert!(
@@ -1168,8 +1209,13 @@ install_script = { ios = "scripts/ios.sh" }
         let tmp = TempDir::new().expect("tempdir");
         let path = tmp.path().join("golem.toml");
         fs::write(&path, "apps = \"not-a-table-array\"\n").expect("write");
-        let result =
-            update_golem_toml_install_script(&path, "app", Some("com.x"), "scripts/x.sh", None);
+        let result = update_golem_toml_install_script(
+            &path,
+            "app",
+            Some(&"com.x".into()),
+            "scripts/x.sh",
+            None,
+        );
         assert!(result.is_err(), "wrong `apps` type SHALL error");
         let msg = format!("{}", result.expect_err("expected error"));
         assert!(
@@ -1226,7 +1272,7 @@ install_script = "scripts/old.sh"
         update_golem_toml_install_script(
             &path,
             "app-b",
-            Some("com.backfill"),
+            Some(&"com.backfill".into()),
             "scripts/new.sh",
             None,
         )

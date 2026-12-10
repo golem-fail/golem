@@ -1642,12 +1642,14 @@ async fn execute_flow_run(
     let picked_devices: Vec<DeviceInfo> = device_setups.iter().map(|(d, _)| d.clone()).collect();
     let picked_with_ports: Vec<(DeviceInfo, u16)> =
         device_setups.iter().map(|(d, p)| (d.clone(), *p)).collect();
-    let recovery_bundle_id = flow
-        .flow
-        .apps
-        .first()
-        .and_then(|a| a.bundle.clone())
-        .unwrap_or_else(|| "fail.golem.test".to_string());
+    let recovery_bundle_id = |platform: golem_devices::Platform| {
+        flow.flow
+            .apps
+            .first()
+            .and_then(|a| a.bundle_for(&platform.to_string()).ok().flatten())
+            .unwrap_or("fail.golem.test")
+            .to_string()
+    };
 
     // Per-FlowRun barrier: a device failing at step N aborts the other
     // slot(s) at step ≥ N. MUST stay per-FlowRun — step counts only compare
@@ -1804,14 +1806,14 @@ async fn execute_flow_run(
         let driver: Box<dyn golem_driver::PlatformDriver> = match device.platform {
             golem_devices::Platform::Ios => Box::new(golem_driver::ios::IosDriver::new(
                 device.udid.clone(),
-                recovery_bundle_id.clone(),
+                recovery_bundle_id(device.platform),
                 *port,
                 device.physical,
             )),
             golem_devices::Platform::Android => {
                 Box::new(golem_driver::android::AndroidDriver::new(
                     device.udid.clone(),
-                    recovery_bundle_id.clone(),
+                    recovery_bundle_id(device.platform),
                     *port,
                     device.physical,
                 ))
@@ -3747,8 +3749,9 @@ async fn run_flow_on_device(
         .flow
         .apps
         .first()
-        .and_then(|a| a.bundle.clone())
-        .unwrap_or_else(|| "fail.golem.test".to_string());
+        .and_then(|a| a.bundle_for(&platform.to_string()).ok().flatten())
+        .unwrap_or("fail.golem.test")
+        .to_string();
 
     // 1-based run index for the stub script: repeat_index+1 (run 1 when
     // not repeating). Only consumed in stub mode.
@@ -3815,7 +3818,10 @@ async fn run_flow_on_device(
         .flow
         .apps
         .iter()
-        .filter_map(|a| a.bundle.clone().map(|b| (a.name.clone(), b)))
+        .filter_map(|a| {
+            let b = a.bundle_for(&platform.to_string()).ok().flatten()?;
+            Some((a.name.clone(), b.to_string()))
+        })
         .collect();
     let collector = if perf_enabled {
         Some(golem_runner::perf::PerfCollectorSet::new(
@@ -3921,13 +3927,16 @@ async fn run_flow_on_device(
     // already done or previously failed). If install fails or a prior install
     // for this (device, bundle) failed, skip the flow on this device.
     for app in &flow.flow.apps {
-        let bundle_for_install = match app.bundle.as_ref() {
-            Some(b) => b.clone(),
-            None => {
-                let reason = format!(
-                    "app '{}' has no bundle id — add one to [[flow.apps]] or [[apps]] in golem.toml",
-                    app.name
-                );
+        let bundle_for_install = match app.bundle_for(&platform.to_string()) {
+            Ok(Some(b)) => b.to_string(),
+            resolved => {
+                let reason = match resolved {
+                    Err(e) => format!("{e:#}"),
+                    _ => format!(
+                        "app '{}' has no bundle id — add one to [[flow.apps]] or [[apps]] in golem.toml",
+                        app.name
+                    ),
+                };
                 ctx.emit(golem_events::EventKind::FlowCouldNotRun {
                     flow_name: flow_name.clone(),
                     reason: reason.clone(),

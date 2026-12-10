@@ -609,6 +609,7 @@ struct LogSource {
     apps: Vec<golem_parser::AppConfig>,
     opened: SystemTime,
     device: String,
+    platform: String,
 }
 
 impl LogSource {
@@ -618,6 +619,7 @@ impl LogSource {
             apps: work.apps.clone(),
             opened,
             device: format!("{}/{}", work.device.platform, work.device.name),
+            platform: work.device.platform.to_string(),
         }
     }
 }
@@ -901,15 +903,18 @@ impl Session {
             }
             anyhow::bail!("the session holds no device yet");
         };
+        let id = |a: &golem_parser::AppConfig| {
+            a.bundle_for(&source.platform)
+                .map(|b| b.map(str::to_string))
+        };
         let bundle = match &req.app {
-            None => source.apps.first().and_then(|a| a.bundle.clone()),
+            None => source.apps.first().map(id).transpose()?.flatten(),
             Some(app) => Some(
-                source
-                    .apps
-                    .iter()
-                    .find(|a| &a.name == app)
-                    .and_then(|a| a.bundle.clone())
-                    .unwrap_or_else(|| app.clone()),
+                match source.apps.iter().find(|a| &a.name == app) {
+                    Some(a) => id(a)?,
+                    None => None,
+                }
+                .unwrap_or_else(|| app.clone()),
             ),
         }
         .filter(|b| !b.is_empty())
@@ -1004,7 +1009,13 @@ impl Work {
     fn app_bundle(&self) -> Option<&str> {
         Some(self.bundle.as_str())
             .filter(|b| !b.is_empty())
-            .or_else(|| self.apps.first().and_then(|a| a.bundle.as_deref()))
+            .or_else(|| {
+                self.apps.first().and_then(|a| {
+                    a.bundle_for(&self.device.platform.to_string())
+                        .ok()
+                        .flatten()
+                })
+            })
     }
 }
 
@@ -1047,7 +1058,7 @@ impl Work {
 fn new_draft(device: &DeviceInfo, apps: &[golem_parser::AppConfig]) -> crate::draft::Draft {
     let os = format!("{}:latest", device.platform);
     let app = apps.first().and_then(|a| {
-        let bundle = a.bundle.as_deref()?;
+        let bundle = a.bundle_for(&device.platform.to_string()).ok().flatten()?;
         let unregistered = (a.name == bundle).then_some(bundle);
         Some((a.name.as_str(), unregistered))
     });
@@ -1189,7 +1200,12 @@ async fn open(
             let bundle = stub_bundle(req.stub).unwrap_or_else(|| {
                 work.apps
                     .first()
-                    .and_then(|a| a.bundle.clone())
+                    .and_then(|a| {
+                        a.bundle_for(&work.device.platform.to_string())
+                            .ok()
+                            .flatten()
+                    })
+                    .map(str::to_string)
                     .unwrap_or_default()
             });
             let out = OpResult::Opened {
@@ -1254,7 +1270,7 @@ async fn open_device(
     // The app the session targets first, so its bundle is the one reported.
     if let Some(i) = apps
         .iter()
-        .position(|a| a.bundle.as_deref() == Some(target.bundle.as_str()))
+        .position(|a| a.bundle.as_ref().is_some_and(|b| b.names(&target.bundle)))
     {
         apps.swap(0, i);
     } else if !target.bundle.is_empty() {

@@ -281,7 +281,7 @@ pub(crate) async fn run_step_recovery(
         // shows first; any other step checks once the restarts are spent,
         // since a flow may stop its app on purpose and then go on.
         if step.action == "launch" || decision == RecoveryDecision::GiveUp {
-            if let Some(e) = app_exited(step_driver, step, apps).await {
+            if let Some(e) = app_exited(step_driver, step, apps, &ctx.platform()).await {
                 return Err(e);
             }
         }
@@ -402,14 +402,23 @@ async fn app_crashed(driver: &dyn PlatformDriver, bundle: &str) -> bool {
 pub(crate) fn step_bundle<'a>(
     step: &'a golem_parser::Step,
     apps: &'a [golem_parser::AppConfig],
+    platform: &str,
 ) -> Option<&'a str> {
+    let id = |a: &'a golem_parser::AppConfig| a.bundle_for(platform).ok().flatten();
     match step.app.as_deref() {
-        Some(r) => apps
-            .iter()
-            .find(|a| a.name == r)
-            .map_or(Some(r), |a| a.bundle.as_deref()),
-        None => apps.first().and_then(|a| a.bundle.as_deref()),
+        Some(r) => apps.iter().find(|a| a.name == r).map_or(Some(r), id),
+        None => apps.first().and_then(id),
     }
+}
+
+/// The app's bundle id on `platform`, or why it has none.
+fn required_bundle<'a>(app: &'a golem_parser::AppConfig, platform: &str) -> Result<&'a str> {
+    app.bundle_for(platform)?.ok_or_else(|| {
+        anyhow::anyhow!(
+            "app '{}' has no bundle id — add one to [[flow.apps]] or to [[apps]] in golem.toml",
+            app.name
+        )
+    })
 }
 
 /// An A504 error when the step's app no longer runs.
@@ -417,8 +426,9 @@ async fn app_exited(
     driver: &dyn PlatformDriver,
     step: &golem_parser::Step,
     apps: &[golem_parser::AppConfig],
+    platform: &str,
 ) -> Option<anyhow::Error> {
-    let bundle = step_bundle(step, apps)?;
+    let bundle = step_bundle(step, apps, platform)?;
     app_crashed(driver, bundle)
         .await
         .then(|| app_exited_error(bundle))
@@ -539,10 +549,11 @@ pub async fn execute_flow<'a>(
         default_timeout_ms * lifecycle_timeout_multiplier(ctx.dev),
     );
     let resets = matches!(lifecycle, golem_parser::AppLifecycle::Reset) && !apps.is_empty();
+    let platform = ctx.platform();
     match lifecycle {
         golem_parser::AppLifecycle::Reset => {
             for app in apps {
-                if let Some(bundle) = app.bundle.as_deref() {
+                if let Ok(Some(bundle)) = app.bundle_for(&platform) {
                     let _ = tokio::time::timeout(lifecycle_timeout, driver.stop_app(bundle)).await;
                 }
             }
@@ -553,10 +564,7 @@ pub async fn execute_flow<'a>(
                 apply_launch_permissions(driver, app, ctx).await?;
             }
             if let Some(app) = apps.first() {
-                let bundle = app.bundle.as_deref()
-                    .ok_or_else(|| anyhow::anyhow!(
-                        "app '{}' has no bundle id — add one to [[flow.apps]] or to [[apps]] in golem.toml",
-                        app.name))?;
+                let bundle = required_bundle(app, &platform)?;
                 launch_first_app(driver, bundle, lifecycle_timeout, "reset").await?;
             }
         }
@@ -565,10 +573,7 @@ pub async fn execute_flow<'a>(
                 apply_launch_permissions(driver, app, ctx).await?;
             }
             if let Some(app) = apps.first() {
-                let bundle = app.bundle.as_deref()
-                    .ok_or_else(|| anyhow::anyhow!(
-                        "app '{}' has no bundle id — add one to [[flow.apps]] or to [[apps]] in golem.toml",
-                        app.name))?;
+                let bundle = required_bundle(app, &platform)?;
                 launch_first_app(driver, bundle, lifecycle_timeout, "launch").await?;
             }
         }
@@ -1664,7 +1669,7 @@ async fn apply_launch_permissions(
     if app.permissions.is_empty() {
         return Ok(());
     }
-    let bundle = app.bundle.as_deref().ok_or_else(|| {
+    let bundle = app.bundle_for(&ctx.platform())?.ok_or_else(|| {
         anyhow::anyhow!(
             "app '{}' declares permissions but has no bundle id",
             app.name
@@ -1852,7 +1857,8 @@ fn compute_a11y_audit(params: A11yAuditParams) -> golem_report::A11yAudit {
                     .flow
                     .apps
                     .first()
-                    .and_then(|a| a.bundle.clone())
+                    .and_then(|a| a.bundle_for(&ctx.platform()).ok().flatten())
+                    .map(str::to_string)
                     .unwrap_or_default(),
                 device: ctx
                     .device
@@ -4678,13 +4684,60 @@ action = "screenshot"
     // Launch-time permissions (apply_launch_permissions)
     // ---------------------------------------------------------------
 
+    #[tokio::test]
+    async fn a_flow_launches_its_app_by_the_bundle_id_for_the_devices_platform() {
+        for (platform, want) in [
+            (golem_devices::Platform::Ios, "com.example.app"),
+            (golem_devices::Platform::Android, "com.example.app.android"),
+        ] {
+            let driver = MockPlatformDriver::new(empty_hierarchy());
+            let mut flow = make_flow(vec![make_block(Some("a"), vec![make_success_step()])]);
+            let mut app = app_with_permissions(None, &[]);
+            app.bundle = Some(golem_parser::BundleId::PerPlatform {
+                ios: Some("com.example.app".into()),
+                android: Some("com.example.app.android".into()),
+            });
+            flow.flow.apps = vec![app];
+            let device = device_info(platform, None);
+            let tmp = std::env::temp_dir();
+            let capture = crate::capture::CaptureConfig::default();
+            let mut ctx = ExecutionContext {
+                device: Some(&device),
+                ..ExecutionContext::new(&tmp, &tmp, &capture, "test")
+            };
+            let result = execute_flow(
+                &flow,
+                &driver,
+                &mut VariableStore::new(),
+                None,
+                10_000,
+                &mut ctx,
+                None,
+            )
+            .await
+            .expect("flow");
+            assert!(result.success, "{platform}");
+            let launched: Vec<String> = driver
+                .get_calls()
+                .into_iter()
+                .filter(|c| c.0 == "launch_app" || c.0 == "stop_app")
+                .flat_map(|c| c.1)
+                .collect();
+            assert!(!launched.is_empty(), "{platform}: no launch");
+            assert!(
+                launched.iter().all(|b| b == want),
+                "{platform} SHALL stop and launch {want}: {launched:?}"
+            );
+        }
+    }
+
     fn app_with_permissions(
         bundle: Option<&str>,
         perms: &[(&str, &str)],
     ) -> golem_parser::AppConfig {
         golem_parser::AppConfig {
             name: "app".to_string(),
-            bundle: bundle.map(str::to_string),
+            bundle: bundle.map(Into::into),
             devices: Vec::new(),
             install_script: None,
             install_timeout_ms: None,

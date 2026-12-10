@@ -9,7 +9,7 @@ script.sh <platform> <device_udid> <bundle_id>
 
 - `platform`: `"ios"` or `"android"`
 - `device_udid`: simulator UDID / emulator serial / physical device identifier
-- `bundle_id`: from `[[apps]]` or `[[flow.apps]]`
+- `bundle_id`: from `[[apps]]` or `[[flow.apps]]`; with a `{ ios, android }` table, the id for `platform`
 
 Exit 0 = success, golem launches the app. Nonzero = flow fails with the script's stderr captured; subsequent flows using the same `(device, bundle)` pair are skipped.
 

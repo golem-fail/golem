@@ -4,7 +4,8 @@ tags = ["cross-platform", "accessibility-id", "native"]
 
 [[flow.apps]]
 name = "app-b"
-bundle = "fail.golem.testb"
+# A table though the ids match, so e2e covers the per-platform form.
+bundle = { ios = "fail.golem.testb", android = "fail.golem.testb" }
 install_script = { ios = "scripts/install-app-b-ios.sh" , android = "scripts/install-app-b-android.sh" }
 
 [[flow.apps.devices]]

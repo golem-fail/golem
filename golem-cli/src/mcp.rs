@@ -251,8 +251,8 @@ pub struct FlowSetParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct AppsSetParams {
-    /// { "name": "app", "bundle": "com.acme", "devices": [{ "os": "ios:latest" }] };
-    /// also permissions, install_script. Same name replaces given fields.
+    /// { "name": "app", "bundle": "com.acme" or { "ios", "android" }, "devices": [{ "os": "ios:latest" }] };
+    /// also permissions, install_script. Same name replaces fields.
     pub app: serde_json::Map<String, serde_json::Value>,
 }
 

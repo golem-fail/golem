@@ -558,7 +558,7 @@ async fn run_with_policy(
                 driver,
                 tree.as_ref().map(|(_, root)| root),
                 step_started,
-                crate::executor::step_bundle(step, apps),
+                crate::executor::step_bundle(step, apps, &ctx.platform()),
             )
             .await,
         );

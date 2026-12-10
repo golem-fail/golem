@@ -1281,6 +1281,29 @@ steps = [{ action = "assert_visible", on_text = "Done" }]
     }
 
     #[test]
+    fn app_set_writes_a_bundle_table_that_parses_back() {
+        let (_dir, mut d) = draft_of(INLINE);
+        d.app_set(&obj(serde_json::json!({
+            "name": "web",
+            "bundle": { "ios": "com.example.app", "android": "com.example.app.android" },
+        })))
+        .expect("app_set");
+        let flow = golem_parser::parse_flow(&d.text()).expect("parse");
+        let app = flow
+            .flow
+            .apps
+            .iter()
+            .find(|a| a.name == "web")
+            .expect("web");
+        assert_eq!(
+            app.bundle_for("android").expect("android"),
+            Some("com.example.app.android"),
+            "{}",
+            d.text()
+        );
+    }
+
+    #[test]
     fn app_set_adds_an_app_after_the_others_and_replaces_by_name() {
         let (_dir, mut d) = draft_of(INLINE);
         d.app_set(&obj(serde_json::json!({

@@ -342,7 +342,7 @@ fn scaffold(ask: &Ask, args: &InstallScriptArgs, cwd: &Path) -> Result<()> {
     let dir_default = Some(".".to_string());
 
     let mut placeholders: Vec<(&'static str, String)> = Vec::new();
-    let mut bundle_default: Option<String> = None;
+    let mut bundle_default: Option<golem_parser::BundleId> = None;
 
     match framework {
         InstallFramework::NativeIos => {
@@ -672,15 +672,22 @@ fn scaffold(ask: &Ask, args: &InstallScriptArgs, cwd: &Path) -> Result<()> {
             if yes {
                 // Ask for bundle id only now — it's only needed when writing the
                 // [[apps]] entry. Leave blank if the entry already has one.
-                let bundle_input = ask.input(
-                    "Bundle id (optional — leave blank if already set in [[apps]])",
-                    Some(bundle_default.unwrap_or_default()),
-                    true,
-                )?;
-                let bundle_id = if bundle_input.trim().is_empty() {
-                    None
-                } else {
-                    Some(bundle_input)
+                // Two ids can't be typed into one prompt, so a table read from
+                // the app config is written as it is.
+                let bundle_id = match bundle_default {
+                    Some(table @ golem_parser::BundleId::PerPlatform { .. }) => {
+                        println!("  Bundle ids from the app config: {table}");
+                        Some(table)
+                    }
+                    single => {
+                        let bundle_input = ask.input(
+                            "Bundle id (optional — leave blank if already set in [[apps]])",
+                            Some(single.map(|b| b.to_string()).unwrap_or_default()),
+                            true,
+                        )?;
+                        let trimmed = bundle_input.trim();
+                        (!trimmed.is_empty()).then(|| golem_parser::BundleId::from(trimmed))
+                    }
                 };
 
                 let project_root = path.parent().unwrap_or(Path::new("."));
@@ -692,7 +699,7 @@ fn scaffold(ask: &Ask, args: &InstallScriptArgs, cwd: &Path) -> Result<()> {
                 update_golem_toml_install_script(
                     &path,
                     &app_name,
-                    bundle_id.as_deref(),
+                    bundle_id.as_ref(),
                     &rel_str,
                     platform_key,
                 )?;
@@ -730,9 +737,9 @@ fn scaffold(ask: &Ask, args: &InstallScriptArgs, cwd: &Path) -> Result<()> {
 }
 
 /// The bundle id an Expo project's `app.json` gives its iOS and Android
-/// apps, when they agree: `[[apps]]` has one bundle for both. A config in
+/// apps: one id when they agree, else a table of both. A config in
 /// `app.config.js`/`.ts` is code, and is not read.
-fn expo_bundle_id(project: &Path) -> Option<String> {
+fn expo_bundle_id(project: &Path) -> Option<golem_parser::BundleId> {
     let text = std::fs::read_to_string(project.join("app.json")).ok()?;
     let json: serde_json::Value = serde_json::from_str(&text).ok()?;
     let config = json.get("expo").unwrap_or(&json);
@@ -741,14 +748,11 @@ fn expo_bundle_id(project: &Path) -> Option<String> {
         .and_then(|v| v.as_str());
     let android = config.pointer("/android/package").and_then(|v| v.as_str());
     match (ios, android) {
-        (Some(i), Some(a)) if i != a => {
-            println!(
-                "  app.json gives iOS and Android different bundle ids ({i}, {a}): \
-                 [[apps]] takes one, so none is filled in"
-            );
-            None
-        }
-        (Some(id), _) | (None, Some(id)) => Some(id.to_string()),
+        (Some(i), Some(a)) if i != a => Some(golem_parser::BundleId::PerPlatform {
+            ios: Some(i.to_string()),
+            android: Some(a.to_string()),
+        }),
+        (Some(id), _) | (None, Some(id)) => Some(id.into()),
         (None, None) => None,
     }
 }
@@ -2210,16 +2214,25 @@ mod tests {
                 r#"{"ios":{"bundleIdentifier":"com.example.app"}}"#,
                 Some("com.example.app"),
             ),
-            (
-                r#"{"expo":{"ios":{"bundleIdentifier":"com.example.ios"},"android":{"package":"com.example.android"}}}"#,
-                None,
-            ),
             (r#"{"expo":{"name":"ClientApp"}}"#, None),
         ];
         for (json, want) in cases {
             std::fs::write(&app_json, json).expect("app.json");
-            assert_eq!(expo_bundle_id(tmp.path()).as_deref(), want, "{json}");
+            assert_eq!(expo_bundle_id(tmp.path()), want.map(Into::into), "{json}");
         }
+        std::fs::write(
+            &app_json,
+            r#"{"expo":{"ios":{"bundleIdentifier":"com.example.ios"},"android":{"package":"com.example.android"}}}"#,
+        )
+        .expect("app.json");
+        assert_eq!(
+            expo_bundle_id(tmp.path()),
+            Some(golem_parser::BundleId::PerPlatform {
+                ios: Some("com.example.ios".into()),
+                android: Some("com.example.android".into()),
+            }),
+            "ids that differ SHALL make a table"
+        );
         std::fs::remove_file(&app_json).expect("rm");
         assert_eq!(expo_bundle_id(tmp.path()), None, "no app.json");
     }

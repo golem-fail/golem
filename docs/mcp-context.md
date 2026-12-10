@@ -6,8 +6,8 @@ What an MCP client receives from `golem mcp`, on one page: the instructions, the
 | Text | Characters |
 |------|-----------:|
 | Instructions | 477 |
-| Tool list (32 tools, as `tools/list` JSON) | 13639 |
-| Both, kept in context by most clients | 14116 |
+| Tool list (32 tools, as `tools/list` JSON) | 13661 |
+| Both, kept in context by most clients | 14138 |
 
 ## Instructions
 
@@ -62,12 +62,12 @@ Add or replace a draft [[flow.apps]] entry. Session unchanged.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `app` (required) | object | { "name": "app", "bundle": "com.acme", "devices": [{ "os": "ios:latest" }] }; also permissions, install_script. Same name replaces given fields. |
+| `app` (required) | object | { "name": "app", "bundle": "com.acme" or { "ios", "android" }, "devices": [{ "os": "ios:latest" }] }; also permissions, install_script. Same name replaces fields. |
 
-<details><summary>As <code>tools/list</code> sends it · 391 chars</summary>
+<details><summary>As <code>tools/list</code> sends it · 413 chars</summary>
 
 ```json
-{"name":"apps_set","description":"Add or replace a draft [[flow.apps]] entry. Session unchanged.","inputSchema":{"properties":{"app":{"additionalProperties":true,"description":"{ \"name\": \"app\", \"bundle\": \"com.acme\", \"devices\": [{ \"os\": \"ios:latest\" }] }; also permissions, install_script. Same name replaces given fields.","type":"object"}},"required":["app"],"type":"object"}}
+{"name":"apps_set","description":"Add or replace a draft [[flow.apps]] entry. Session unchanged.","inputSchema":{"properties":{"app":{"additionalProperties":true,"description":"{ \"name\": \"app\", \"bundle\": \"com.acme\" or { \"ios\", \"android\" }, \"devices\": [{ \"os\": \"ios:latest\" }] }; also permissions, install_script. Same name replaces fields.","type":"object"}},"required":["app"],"type":"object"}}
 ```
 
 </details>
@@ -3821,7 +3821,7 @@ Emulators that golem boots on Android run headless — no window. To watch a dev
 
 </details>
 
-<details><summary><code>help("flow", "project-config")</code> · Project config (golem.toml) · 1616 chars</summary>
+<details><summary><code>help("flow", "project-config")</code> · Project config (golem.toml) · 1668 chars</summary>
 
 Source: [src/test-structure/130-project-config.md](src/test-structure/130-project-config.md)
 
@@ -3843,7 +3843,7 @@ max_device_wait = "30m"     # queue-wait cap; --max-device-wait beats it
 
 [[apps]]                    # app registry — flows reference by name
 name = "app"
-bundle = "com.example.myapp"
+bundle = "com.example.myapp"  # or { ios = "…", android = "…" } when they differ
 install_script = "scripts/install.sh"
 
 [[teardown]]                # appended to every flow's own teardown
@@ -3943,7 +3943,7 @@ An upgrade keeps the config block as it is, replaces the rest with this golem's 
 
 </details>
 
-<details><summary><code>help("install", "apps-registry")</code> · Project-level [[apps]] registry · 638 chars</summary>
+<details><summary><code>help("install", "apps-registry")</code> · Project-level [[apps]] registry · 1104 chars</summary>
 
 Source: [src/app-install/20-apps-registry.md](src/app-install/20-apps-registry.md)
 
@@ -3972,6 +3972,16 @@ type = "phone"
 ```
 
 Flow-level fields override project-level ones when both are set.
+
+When the iOS bundle id and the Android application id differ, `bundle` takes a table, like `install_script`:
+
+```toml
+[[apps]]
+name = "app"
+bundle = { ios = "com.example.app", android = "com.example.app.android" }
+```
+
+Flows, `golem tree --app app` and MCP sessions name the app once, and golem uses the id for the platform of the device it runs on. The install script gets that id too. A flow whose app runs on a platform the table has no id for fails validation.
 ````
 
 </details>
@@ -4000,7 +4010,7 @@ Golem picks the right entry for the target platform at run time.
 
 </details>
 
-<details><summary><code>help("install", "script-contract")</code> · Script contract · 1354 chars</summary>
+<details><summary><code>help("install", "script-contract")</code> · Script contract · 1410 chars</summary>
 
 Source: [src/app-install/40-script-contract.md](src/app-install/40-script-contract.md)
 
@@ -4015,7 +4025,7 @@ script.sh <platform> <device_udid> <bundle_id>
 
 - `platform`: `"ios"` or `"android"`
 - `device_udid`: simulator UDID / emulator serial / physical device identifier
-- `bundle_id`: from `[[apps]]` or `[[flow.apps]]`
+- `bundle_id`: from `[[apps]]` or `[[flow.apps]]`; with a `{ ios, android }` table, the id for `platform`
 
 Exit 0 = success, golem launches the app. Nonzero = flow fails with the script's stderr captured; subsequent flows using the same `(device, bundle)` pair are skipped.
 
@@ -4240,7 +4250,7 @@ The script installs only an artifact that the current build wrote. It fails if t
 
 </details>
 
-<details><summary><code>help("install", "expo")</code> · expo · 4611 chars</summary>
+<details><summary><code>help("install", "expo")</code> · expo · 4700 chars</summary>
 
 Source: [src/app-install/90-frameworks/40-expo.md](src/app-install/90-frameworks/40-expo.md)
 
@@ -4252,7 +4262,7 @@ Expo / React Native, one script for both platforms. `EXPO_BUILD_MODE` picks the 
 - `local` (default): `expo prebuild`, then a **Release** native build, then `simctl` or `adb` install. The build embeds the JS bundle, so the app runs without Metro. It needs no Expo account and no signing account on a simulator or emulator.
 - `eas`: an EAS cloud build, downloaded and installed. See **EAS builds** below.
 
-`golem install-script` picks the package manager from the nearest lockfile: in the app's folder, or a folder above it up to the repo root, where a workspace keeps it. It takes the bundle id from `app.json` and leaves `IOS_SCHEME` empty, so the script reads the scheme from the project that `expo prebuild` generates. The script reinstalls dependencies when any of those lockfiles changes.
+`golem install-script` picks the package manager from the nearest lockfile: in the app's folder, or a folder above it up to the repo root, where a workspace keeps it. It takes the bundle id from `app.json`, as a `{ ios, android }` table when `ios.bundleIdentifier` and `android.package` differ, and leaves `IOS_SCHEME` empty, so the script reads the scheme from the project that `expo prebuild` generates. The script reinstalls dependencies when any of those lockfiles changes.
 
 With no `SENTRY_AUTH_TOKEN`, the script sets `SENTRY_DISABLE_AUTO_UPLOAD=true`, so a Release build of an app that uses `@sentry/react-native` doesn't fail trying to upload source maps. Set `SENTRY_DISABLE_AUTO_UPLOAD=false` to upload with a token from `sentry.properties`.
 

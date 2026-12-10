@@ -127,7 +127,7 @@ pub struct AppConfig {
     /// project-level `[[apps]]` entry by name, if present. After
     /// project-merge, must be populated (validated elsewhere).
     #[serde(default)]
-    pub bundle: Option<String>,
+    pub bundle: Option<BundleId>,
     #[serde(default)]
     pub devices: Vec<DeviceConstraint>,
     /// Optional install script. Either a single path (cross-platform) or a
@@ -195,6 +195,137 @@ impl InstallScriptValue {
     }
 }
 
+/// An app's bundle id: one for every platform, or a table with one per
+/// platform, for an app whose iOS bundle id and Android application id
+/// differ: `{ ios = "com.example.app", android = "com.example.app.android" }`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BundleId {
+    Single(String),
+    PerPlatform {
+        ios: Option<String>,
+        android: Option<String>,
+    },
+}
+
+impl BundleId {
+    /// The id on `platform` (`"ios"` or `"android"`), or `None` when a
+    /// table has no key for it.
+    pub fn for_platform(&self, platform: &str) -> Option<&str> {
+        match self {
+            BundleId::Single(s) => Some(s),
+            BundleId::PerPlatform { ios, android } => match platform {
+                "ios" => ios.as_deref(),
+                "android" => android.as_deref(),
+                _ => None,
+            },
+        }
+    }
+
+    /// Every id it names, for a lookup that doesn't know the platform.
+    pub fn ids(&self) -> Vec<&str> {
+        match self {
+            BundleId::Single(s) => vec![s],
+            BundleId::PerPlatform { ios, android } => {
+                ios.iter().chain(android).map(String::as_str).collect()
+            }
+        }
+    }
+
+    /// Whether `id` is this app's id on any platform.
+    pub fn names(&self, id: &str) -> bool {
+        self.ids().contains(&id)
+    }
+}
+
+impl From<&str> for BundleId {
+    fn from(s: &str) -> Self {
+        BundleId::Single(s.to_string())
+    }
+}
+
+impl std::fmt::Display for BundleId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BundleId::Single(s) => f.write_str(s),
+            BundleId::PerPlatform { ios, android } => {
+                let mut parts = Vec::new();
+                if let Some(i) = ios {
+                    parts.push(format!("ios = \"{i}\""));
+                }
+                if let Some(a) = android {
+                    parts.push(format!("android = \"{a}\""));
+                }
+                write!(f, "{{ {} }}", parts.join(", "))
+            }
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for BundleId {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = BundleId;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str(
+                    "a bundle id, or a table of one per platform: { ios = \"…\", android = \"…\" }",
+                )
+            }
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<BundleId, E> {
+                Ok(BundleId::Single(v.to_string()))
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, map: A) -> Result<BundleId, A::Error> {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Table {
+                    ios: Option<String>,
+                    android: Option<String>,
+                }
+                let t = Table::deserialize(MapAccessDeserializer::new(map))?;
+                if t.ios.is_none() && t.android.is_none() {
+                    return Err(serde::de::Error::custom(
+                        "a bundle table needs an ios or android id",
+                    ));
+                }
+                Ok(BundleId::PerPlatform {
+                    ios: t.ios,
+                    android: t.android,
+                })
+            }
+        }
+        d.deserialize_any(V)
+    }
+}
+
+impl AppConfig {
+    /// The app's bundle id on `platform`: `Ok(None)` when it has none, and
+    /// an error when its table has no id for that platform.
+    pub fn bundle_for(&self, platform: &str) -> anyhow::Result<Option<&str>> {
+        bundle_for(&self.name, self.bundle.as_ref(), platform)
+    }
+}
+
+impl ProjectAppConfig {
+    /// See [`AppConfig::bundle_for`].
+    pub fn bundle_for(&self, platform: &str) -> anyhow::Result<Option<&str>> {
+        bundle_for(&self.name, self.bundle.as_ref(), platform)
+    }
+}
+
+fn bundle_for<'a>(
+    name: &str,
+    bundle: Option<&'a BundleId>,
+    platform: &str,
+) -> anyhow::Result<Option<&'a str>> {
+    let Some(bundle) = bundle else {
+        return Ok(None);
+    };
+    match bundle.for_platform(platform) {
+        Some(id) => Ok(Some(id)),
+        None => anyhow::bail!("app '{name}' has no {platform} id in its bundle table"),
+    }
+}
+
 /// Project-level app definition (`[[apps]]` in golem.toml).
 ///
 /// Lets a project declare each app once — name, bundle, install_script,
@@ -218,7 +349,7 @@ impl InstallScriptValue {
 #[derive(Deserialize, Debug, Clone)]
 pub struct ProjectAppConfig {
     pub name: String,
-    pub bundle: Option<String>,
+    pub bundle: Option<BundleId>,
     #[serde(default)]
     pub devices: Vec<DeviceConstraint>,
     pub install_script: Option<InstallScriptValue>,
@@ -852,7 +983,7 @@ on_text = "OK"
         let flow = parse_flow(toml_str).expect("minimal valid flow should parse");
         assert_eq!(flow.flow.name, "minimal test");
         assert_eq!(flow.flow.apps.len(), 1);
-        assert_eq!(flow.flow.apps[0].bundle.as_deref(), Some("com.example.app"));
+        assert_eq!(flow.flow.apps[0].bundle, Some("com.example.app".into()));
         assert_eq!(flow.flow.apps[0].devices.len(), 1);
         assert_eq!(flow.block.len(), 1);
         assert_eq!(flow.block[0].steps.len(), 1);
@@ -1073,9 +1204,9 @@ os = "ios:17"
         let flow = parse_flow(toml_str).expect("multiple apps should parse");
         assert_eq!(flow.flow.apps.len(), 2);
         assert_eq!(flow.flow.apps[0].name, "app1");
-        assert_eq!(flow.flow.apps[0].bundle.as_deref(), Some("com.example.one"));
+        assert_eq!(flow.flow.apps[0].bundle, Some("com.example.one".into()));
         assert_eq!(flow.flow.apps[1].name, "app2");
-        assert_eq!(flow.flow.apps[1].bundle.as_deref(), Some("com.example.two"));
+        assert_eq!(flow.flow.apps[1].bundle, Some("com.example.two".into()));
         assert_eq!(flow.flow.apps[0].devices.len(), 1);
         assert_eq!(flow.flow.apps[1].devices.len(), 1);
     }
@@ -2398,6 +2529,100 @@ action = "tap"
     // 45. ProjectAppConfig deserializes from [[apps]]-style table
     // ---------------------------------------------------------------
     #[test]
+    fn a_bundle_table_gives_each_platform_its_own_id() {
+        let cfg: ProjectAppConfig = toml::from_str(
+            r#"
+name = "app"
+bundle = { ios = "com.example.app", android = "com.example.app.android" }
+"#,
+        )
+        .expect("a bundle table SHALL parse");
+        assert_eq!(cfg.bundle_for("ios").expect("ios"), Some("com.example.app"));
+        assert_eq!(
+            cfg.bundle_for("android").expect("android"),
+            Some("com.example.app.android")
+        );
+        let flow = parse_flow(
+            r#"
+[flow]
+name = "t"
+
+[[flow.apps]]
+name = "app"
+bundle = { ios = "com.example.app", android = "com.example.app.android" }
+"#,
+        )
+        .expect("a bundle table SHALL parse in a flow");
+        assert_eq!(
+            flow.flow.apps[0].bundle_for("android").expect("android"),
+            Some("com.example.app.android")
+        );
+    }
+
+    #[test]
+    fn a_bundle_string_is_the_id_on_every_platform() {
+        let cfg: ProjectAppConfig =
+            toml::from_str("name = \"app\"\nbundle = \"com.example.app\"").expect("parse");
+        for platform in ["ios", "android"] {
+            assert_eq!(
+                cfg.bundle_for(platform).expect(platform),
+                Some("com.example.app")
+            );
+        }
+        let none: ProjectAppConfig = toml::from_str("name = \"app\"").expect("parse");
+        assert_eq!(none.bundle_for("ios").expect("no bundle"), None);
+    }
+
+    #[test]
+    fn a_bundle_table_without_the_platform_names_the_app_and_platform() {
+        let cfg: ProjectAppConfig =
+            toml::from_str("name = \"app\"\nbundle = { ios = \"com.example.app\" }")
+                .expect("parse");
+        let err = cfg
+            .bundle_for("android")
+            .expect_err("no android id SHALL error");
+        assert_eq!(
+            err.to_string(),
+            "app 'app' has no android id in its bundle table"
+        );
+    }
+
+    #[test]
+    fn a_bundle_table_refuses_unknown_keys_and_an_empty_table() {
+        for (toml_str, needle) in [
+            (
+                "name = \"app\"\nbundle = { ios = \"a\", web = \"b\" }",
+                "unknown field `web`",
+            ),
+            ("name = \"app\"\nbundle = {}", "needs an ios or android id"),
+            (
+                "name = \"app\"\nbundle = 3",
+                "a bundle id, or a table of one per platform",
+            ),
+        ] {
+            let err = toml::from_str::<ProjectAppConfig>(toml_str)
+                .expect_err("SHALL refuse")
+                .to_string();
+            assert!(err.contains(needle), "{needle:?} in: {err}");
+        }
+    }
+
+    #[test]
+    fn a_bundle_names_each_of_its_ids() {
+        let b = BundleId::PerPlatform {
+            ios: Some("com.example.app".into()),
+            android: Some("com.example.app.android".into()),
+        };
+        assert!(b.names("com.example.app") && b.names("com.example.app.android"));
+        assert!(!b.names("com.example.other"));
+        assert_eq!(
+            b.to_string(),
+            "{ ios = \"com.example.app\", android = \"com.example.app.android\" }"
+        );
+    }
+
+    // ---------------------------------------------------------------
+    #[test]
     fn project_app_config_deserializes() {
         let toml_str = r#"
 name = "app-b"
@@ -2411,7 +2636,7 @@ os = "android"
         let cfg: ProjectAppConfig =
             toml::from_str(toml_str).expect("ProjectAppConfig SHALL deserialize");
         assert_eq!(cfg.name, "app-b");
-        assert_eq!(cfg.bundle.as_deref(), Some("fail.golem.testb"));
+        assert_eq!(cfg.bundle, Some("fail.golem.testb".into()));
         assert_eq!(cfg.install_timeout_ms, Some(900_000));
         assert_eq!(cfg.devices.len(), 1);
         assert!(matches!(

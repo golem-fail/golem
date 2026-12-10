@@ -17,6 +17,7 @@ pub(crate) async fn handle_open_link(
     step: &Step,
     driver: &dyn PlatformDriver,
     apps: &[golem_parser::AppConfig],
+    platform: &str,
 ) -> Result<()> {
     let url = step
         .params
@@ -29,8 +30,12 @@ pub(crate) async fn handle_open_link(
             )
         })?;
     if step.app.is_some() {
-        let bundle =
-            crate::actions::app_lifecycle::resolve_app_bundle(step, apps, driver.browser_bundle())?;
+        let bundle = crate::actions::app_lifecycle::resolve_app_bundle(
+            step,
+            apps,
+            driver.browser_bundle(),
+            platform,
+        )?;
         return driver.open_url_in(url, bundle).await;
     }
     driver.open_url(url).await
@@ -902,7 +907,7 @@ mod tests {
             toml::Value::String("myapp://profile/123".to_string()),
         );
 
-        handle_open_link(&step, &driver, &[])
+        handle_open_link(&step, &driver, &[], "ios")
             .await
             .expect("open_link should succeed");
 
@@ -921,7 +926,7 @@ mod tests {
             toml::Value::String("https://example.com/".to_string()),
         );
         step.app = Some("browser".into());
-        handle_open_link(&step, &driver, &[])
+        handle_open_link(&step, &driver, &[], "ios")
             .await
             .expect("open_link SHALL succeed");
         let calls = driver.get_calls();
@@ -1343,7 +1348,7 @@ mod tests {
         let step = make_step("open_link");
         // No url param
 
-        let result = handle_open_link(&step, &driver, &[]).await;
+        let result = handle_open_link(&step, &driver, &[], "ios").await;
         assert!(result.is_err());
         let err_msg = format!("{}", result.expect_err("should be error"));
         assert!(

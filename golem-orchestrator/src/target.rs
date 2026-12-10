@@ -471,14 +471,17 @@ pub fn resolve_bundle(
                 names.join(", ")
             );
         };
-        return match &app.bundle {
-            Some(bundle) => Ok(bundle.clone()),
+        return match app.bundle_for(&platform.to_string())? {
+            Some(bundle) => Ok(bundle.to_string()),
             None if name == "browser" => Ok(browser()),
             None => bail!("app \"{name}\" in golem.toml has no bundle; set bundle instead"),
         };
     }
     match apps {
-        [only] => Ok(only.bundle.clone().unwrap_or_default()),
+        [only] => Ok(only
+            .bundle_for(&platform.to_string())?
+            .unwrap_or_default()
+            .to_string()),
         _ => Ok(String::new()),
     }
 }
@@ -1157,7 +1160,7 @@ mod tests {
     fn app(name: &str, bundle: Option<&str>) -> ProjectAppConfig {
         ProjectAppConfig {
             name: name.into(),
-            bundle: bundle.map(str::to_string),
+            bundle: bundle.map(Into::into),
             devices: Vec::new(),
             install_script: None,
             install_timeout_ms: None,
@@ -1167,13 +1170,42 @@ mod tests {
     }
 
     #[test]
+    fn an_app_with_a_bundle_table_resolves_to_the_devices_platform() {
+        let mut table = app("app", None);
+        table.bundle = Some(golem_parser::BundleId::PerPlatform {
+            ios: Some("com.example.app".into()),
+            android: None,
+        });
+        let apps = vec![table];
+        let q = TargetQuery {
+            app: Some("app".into()),
+            ..TargetQuery::default()
+        };
+        assert_eq!(
+            resolve_bundle(&q, &apps, Platform::Ios).expect("ios"),
+            "com.example.app"
+        );
+        let err = resolve_bundle(&q, &apps, Platform::Android).expect_err("no android id");
+        assert!(
+            err.to_string()
+                .contains("no android id in its bundle table"),
+            "{err}"
+        );
+        assert_eq!(
+            resolve_bundle(&TargetQuery::default(), &apps, Platform::Ios).expect("only app"),
+            "com.example.app",
+            "the registry's only app SHALL resolve for the platform too"
+        );
+    }
+
+    #[test]
     fn the_bundle_comes_from_the_request_then_the_registry() {
         let apps = vec![
             app("app", Some("fail.golem.test")),
             app("b", Some("fail.golem.testb")),
         ];
         let q = |bundle: Option<&str>, app: Option<&str>| TargetQuery {
-            bundle: bundle.map(str::to_string),
+            bundle: bundle.map(Into::into),
             app: app.map(str::to_string),
             ..TargetQuery::default()
         };

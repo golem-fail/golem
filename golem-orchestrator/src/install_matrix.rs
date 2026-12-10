@@ -67,7 +67,7 @@ pub fn build_install_matrix(
                 let Some(app) = pf.flow.flow.apps.iter().find(|a| &a.name == app_name) else {
                     continue;
                 };
-                let Some(bundle) = app.bundle.as_deref() else {
+                let Some(bundle) = app.bundle.as_ref() else {
                     continue;
                 };
                 for platform in &target_platforms {
@@ -76,6 +76,9 @@ pub fn build_install_matrix(
                         continue;
                     }
                     let platform_str = platform.to_string();
+                    let Some(bundle) = bundle.for_platform(&platform_str) else {
+                        continue;
+                    };
                     let Some(script) = app
                         .install_script
                         .as_ref()
@@ -406,6 +409,33 @@ mod tests {
         assert!(
             entries.is_empty(),
             "app missing a bundle SHALL produce no install entry"
+        );
+    }
+
+    #[test]
+    fn each_platform_installs_its_own_bundle_id() {
+        let toml = r#"
+            [flow]
+            name = "f"
+            [[flow.apps]]
+            name = "app"
+            bundle = { ios = "com.example.app", android = "com.example.app.android" }
+            install_script = "scripts/i.sh"
+        "#;
+        let flows = vec![parsed_flow(toml)];
+        let runs = vec![run_with_slot(0, slot(None, &["app"]))];
+        let mut got: Vec<(Platform, String)> =
+            build_install_matrix(&flows, &runs, Path::new("/root"))
+                .into_iter()
+                .map(|e| (e.platform, e.bundle_id))
+                .collect();
+        got.sort_by_key(|(p, _)| p.to_string());
+        assert_eq!(
+            got,
+            vec![
+                (Platform::Android, "com.example.app.android".to_string()),
+                (Platform::Ios, "com.example.app".to_string()),
+            ]
         );
     }
 
