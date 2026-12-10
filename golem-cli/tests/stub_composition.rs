@@ -84,7 +84,7 @@ fn trace_writes_a_step_sidecar_next_to_the_recording() {
     let files = result_files(&r);
 
     // The sidecar is what maps a step to its offset inside the block's
-    // recording — the thing a future `trace-extract` (#190) seeks with.
+    // recording.
     let sidecar = files
         .iter()
         .find(|f| f.contains("/recordings/") && f.ends_with("_steps.json"))
