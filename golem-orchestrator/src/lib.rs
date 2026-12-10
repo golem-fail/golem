@@ -24,6 +24,7 @@
 //! - Cross-process install cache dedup → `InstallCache` trait in
 //!   `golem-runner::installer` can grow a persistent backend
 
+pub mod check;
 pub mod companion_paths;
 pub mod companions;
 pub mod coverage;

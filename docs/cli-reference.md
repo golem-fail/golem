@@ -7,6 +7,7 @@
 ## Contents
 
 - [`golem run`](#golem-run)
+- [`golem check`](#golem-check)
 - [`golem tree`](#golem-tree)
 - [`golem probe`](#golem-probe)
 - [`golem mcp`](#golem-mcp)
@@ -93,6 +94,59 @@ golem run flows/ --tag "auth|login"
 
 # Verbose mode for debugging scroll behavior
 golem run flows/scroll.test.toml --verbose
+```
+
+## `golem check`
+
+Check that flows parse and validate, without a device, the daemon, a build or the network. It does what `golem run` does before it touches a device:
+
+- loads `golem.toml`
+- merges it into each flow and applies `--profile`
+- expands mixins
+- validates the flow: blocks that `next` or `branch` to a block that doesn't exist, unknown actions, and the rest
+- parses and validates each `run_flow` subflow and the subflows they call; `golem run` checks these before any device work too
+- collects the lint warnings `golem run` prints
+
+It selects flows as `golem run` does: the paths you give, with directories searched for `*.test.toml`, or the current directory, filtered by `--tag`. Fixtures, mixins and subflows are checked through the flows that use them. A flow file that doesn't parse is always checked, as golem can't read its tags.
+
+```bash
+golem check [FILES...] [OPTIONS]
+golem check e2e/
+golem check e2e/ --deny-warnings --output human --output github
+```
+
+| Option | Description |
+|---|---|
+| `--tag <TAG>` | Check only flows with this tag, as `golem run --tag` |
+| `--profile <NAME>` | Use the profile's app definitions, as `golem run --profile` |
+| `--deny-warnings` | Fail on lint warnings too |
+| `--output <FORMAT>` | `human` (the default, on stderr), `github` or `json` (both on stdout). Repeat it for more than one |
+
+Each finding names the file it is in, which for a broken mixin or subflow is that file, not the flow that uses it. A TOML syntax error also has its line and column.
+
+- **`human`**: `path:line:column: error: message`, then a count.
+- **`github`**: a GitHub Actions [workflow command](https://docs.github.com/en/actions/reference/workflow-commands-for-github-actions) per finding, `::error file=…,line=…,col=…::message`, which shows the finding on the pull request's diff. Run `golem check` from the repository root, so the paths match the diff.
+- **`json`**: `{"flows": [...], "errors": N, "warnings": N, "findings": [{"severity", "file", "line", "column", "message"}]}`, where `line` and `column` are `null` unless known.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | No errors (and, with `--deny-warnings`, no warnings) |
+| 1 | An error, or a warning with `--deny-warnings` |
+| 3 | No flow file matched the paths and tags |
+
+To check flows on each pull request, run it in a workflow on a Linux runner. [`setup-golem`](distribution.md#github-actions) installs golem; `check` needs no emulator or simulator:
+
+```yaml
+on:
+  pull_request:
+    paths: ["**/*.test.toml", "**/__mixins__/**", "golem.toml"]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: golem-fail/golem/setup-golem@vX.Y.Z   # a release that has `golem check`
+      - run: golem check --output human --output github
 ```
 
 ## `golem tree`

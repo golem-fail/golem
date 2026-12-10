@@ -182,7 +182,9 @@ pub async fn plan(
                 // Reported as a ParseFailure rather than aborting: one bad
                 // flow file fails on its own and the rest of the suite still
                 // runs, which is how an unparseable file already behaves.
-                let errors = flow_errors(&flow, path);
+                let mut errors = flow_errors(&flow, path);
+                let subflows = subflow_problems(&flow, path);
+                errors.extend(subflows.errors.iter().map(ToString::to_string));
                 if !errors.is_empty() {
                     let detail = errors.join("; ");
                     parse_failures.push(ParseFailure {
@@ -197,6 +199,7 @@ pub async fn plan(
                 }
                 lint_warnings.extend(profile_notes);
                 lint_warnings.extend(lint_warnings_for(path, &flow));
+                lint_warnings.extend(subflows.warnings.into_iter().map(|(_, w)| w));
                 flows.push(ParsedFlow {
                     path: path.clone(),
                     flow,
@@ -274,7 +277,7 @@ pub async fn plan(
 
 /// Read + parse + merge + mixin-expand one flow file. Returns an error for
 /// any of the three steps so `plan()` can bucket the failure.
-fn parse_one(
+pub(crate) fn parse_one(
     path: &Path,
     project_apps: &[ProjectAppConfig],
     project_defaults: Option<&golem_parser::config::ProjectConfig>,
@@ -327,10 +330,144 @@ fn prepare_flow(
     Ok((flow, profile_notes))
 }
 
+/// A problem found before any device work, in the file it is in: the flow,
+/// or a mixin or `run_flow` subflow it uses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FlowProblem {
+    pub file: PathBuf,
+    /// 1-based, for a TOML syntax error.
+    pub line: Option<usize>,
+    /// 1-based, for a TOML syntax error.
+    pub column: Option<usize>,
+    pub message: String,
+}
+
+impl FlowProblem {
+    pub fn new(file: &Path, message: impl Into<String>) -> Self {
+        Self {
+            file: file.to_path_buf(),
+            line: None,
+            column: None,
+            message: message.into(),
+        }
+    }
+
+    /// From an error loading `path`. Points at the innermost file the error
+    /// names (a mixin, say), and at the line and column of a TOML syntax
+    /// error.
+    pub fn from_load_error(path: &Path, e: &anyhow::Error) -> Self {
+        let (file, e) = match e.downcast_ref::<golem_parser::InFile>() {
+            Some(f) => (f.path.clone(), f.error()),
+            None => (path.to_path_buf(), e),
+        };
+        let Some(syntax) = e.chain().find_map(|c| c.downcast_ref::<toml::de::Error>()) else {
+            return Self::new(&file, format!("{e:#}"));
+        };
+        let position = syntax.span().and_then(|span| {
+            let text = std::fs::read_to_string(&file).ok()?;
+            Some(line_column(&text, span.start))
+        });
+        Self {
+            line: position.map(|p| p.0),
+            column: position.map(|p| p.1),
+            message: syntax.message().to_string(),
+            file,
+        }
+    }
+}
+
+impl std::fmt::Display for FlowProblem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match (self.line, self.column) {
+            (Some(line), Some(column)) => write!(
+                f,
+                "{}:{line}:{column}: {}",
+                self.file.display(),
+                self.message
+            ),
+            _ => write!(f, "{}: {}", self.file.display(), self.message),
+        }
+    }
+}
+
+/// 1-based line and column (in characters) of byte `offset` in `text`.
+fn line_column(text: &str, offset: usize) -> (usize, usize) {
+    let before = &text[..offset.min(text.len())];
+    let line = before.matches('\n').count() + 1;
+    let line_start = before.rfind('\n').map_or(0, |i| i + 1);
+    (line, before[line_start..].chars().count() + 1)
+}
+
+/// What the `run_flow` subflows of a flow hold, checked before any device
+/// work.
+#[derive(Debug, Default)]
+pub(crate) struct SubflowCheck {
+    pub errors: Vec<FlowProblem>,
+    /// Each lint with the subflow it is in.
+    pub warnings: Vec<(PathBuf, String)>,
+}
+
+/// Parse and validate each `run_flow` subflow of `flow` (at `path`), and
+/// theirs, as the executor loads them: the file alone, with no golem.toml
+/// merge or mixin expansion. Otherwise a broken subflow surfaces only when
+/// the run reaches its block. A missing file is `flow_errors`' to report,
+/// and a path with `${…}` is known only at run time, so both are skipped.
+/// Each subflow is checked once, which also ends a cycle.
+pub(crate) fn subflow_problems(flow: &FlowFile, path: &Path) -> SubflowCheck {
+    let mut out = SubflowCheck::default();
+    let mut seen = std::collections::HashSet::new();
+    seen.insert(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()));
+    check_subflows(flow, path, &mut seen, &mut out);
+    out
+}
+
+fn check_subflows(
+    flow: &FlowFile,
+    path: &Path,
+    seen: &mut std::collections::HashSet<PathBuf>,
+    out: &mut SubflowCheck,
+) {
+    let dir = path.parent().unwrap_or(Path::new("."));
+    for child in flow.block.iter().filter_map(|b| b.run_flow.as_deref()) {
+        let child_path = dir.join(child);
+        if child.contains("${") || !child_path.is_file() {
+            continue;
+        }
+        let key = child_path
+            .canonicalize()
+            .unwrap_or_else(|_| child_path.clone());
+        if !seen.insert(key) {
+            continue;
+        }
+        let parsed = std::fs::read_to_string(&child_path)
+            .with_context(|| format!("reading sub-flow {}", child_path.display()))
+            .and_then(|text| parse_flow(&text));
+        let child_flow = match parsed {
+            Ok(f) => f,
+            Err(e) => {
+                out.errors
+                    .push(FlowProblem::from_load_error(&child_path, &e));
+                continue;
+            }
+        };
+        out.errors.extend(
+            golem_parser::validation::validate_flow(&child_flow)
+                .into_iter()
+                .map(|e| FlowProblem::new(&child_path, e.message)),
+        );
+        out.warnings.extend(
+            lint_warnings_for(&child_path, &child_flow)
+                .into_iter()
+                .map(|w| (child_path.clone(), w)),
+        );
+        check_subflows(&child_flow, &child_path, seen, out);
+    }
+}
+
 /// What stops the flow at `path` from running: `validate_flow`'s errors,
 /// and each `run_flow` file that does not exist, which the executor would
 /// find only when it reaches the block.
-fn flow_errors(flow: &FlowFile, path: &Path) -> Vec<String> {
+pub(crate) fn flow_errors(flow: &FlowFile, path: &Path) -> Vec<String> {
     let dir = path.parent().unwrap_or(Path::new("."));
     golem_parser::validation::validate_flow(flow)
         .into_iter()
@@ -373,10 +510,10 @@ pub fn check_flow_text(text: &str, path: &Path, project_root: &Path) -> Result<V
         .collect())
 }
 
-/// Soft lints — warnings but not failures. A future `--validate` mode
-/// would promote these to hard errors. Today they are surfaced through
-/// the `SuiteLint` event so remote clients see them too.
-fn lint_warnings_for(path: &Path, flow: &FlowFile) -> Vec<String> {
+/// Soft lints — warnings but not failures, except under `golem check
+/// --deny-warnings`. A run surfaces them through the `SuiteLint` event so
+/// remote clients see them too.
+pub(crate) fn lint_warnings_for(path: &Path, flow: &FlowFile) -> Vec<String> {
     let mut warnings: Vec<String> = golem_parser::validation::lint_within_no_op(flow)
         .into_iter()
         .map(|issue| {
