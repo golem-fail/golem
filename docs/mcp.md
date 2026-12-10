@@ -48,6 +48,8 @@ Each client starts the command `golem` with the argument `mcp` on the machine th
 
 **Devices.** `session_open` uses a running simulator, emulator or connected device that fits. If none runs, golem boots one, as `golem run` does. Booting takes up to a few minutes, and the open answers `pending` meanwhile. Tell the LLM which device to use with the flow syntax, for example `os = "ios:26"` and `type = "tablet"`, or name one device with `device`. The [CLI reference](cli-reference.md#golem-mcp) has the rules.
 
+**The app.** When the app is not on the device and `golem.toml` gives it an `install_script`, `session_open` runs the script first, so a fresh clone needs no `golem run` before the first session. A build can take minutes; the open answers `pending` meanwhile. An app that is on the device is left as it is, with its data, and the result says when golem installed it from other source than the working tree. `install = "always"` rebuilds it, and `install = "never"` uses the device as it is.
+
 **Apps that do not get your shell `PATH`.** An editor or desktop app that starts from the Dock or a launcher may not get your shell `PATH`. Then it cannot find `golem`, and golem cannot find `adb` or `xcrun`. In such a client, set `command` to the output of `which golem`, and set `PATH` and `ANDROID_HOME` in the server's `env` (see [Claude Desktop](#claude-desktop)). `--print-config desktop` and `--print-config zed` write these values for you.
 
 ### Terminal agents

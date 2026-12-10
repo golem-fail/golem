@@ -27,6 +27,7 @@ pub async fn run(args: &SessionArgs) -> Result<i32> {
                     "bundle": a.bundle,
                     "app": a.app,
                 },
+                "install": a.install,
                 "boot": !a.no_boot,
                 "project_root": project_root.display().to_string(),
                 "idle_timeout_s": a.idle_timeout,
@@ -284,6 +285,9 @@ pub(crate) fn note_text(reply: &serde_json::Value) -> Option<String> {
                 .map(|s| format!(" · seed {s}"))
                 .unwrap_or_default(),
         );
+        if let Some(install) = r["install"].as_str() {
+            out.push_str(&format!("install: {install}\n"));
+        }
         if let Some(flow) = r["flow"].as_str() {
             out.push_str(flow);
         }
@@ -354,6 +358,23 @@ fn absolute(path: &std::path::Path) -> std::path::PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_open_says_what_it_did_about_installing() {
+        let reply = serde_json::json!({ "result": {
+            "opened": true,
+            "device": "ios/iPhone 17",
+            "udid": "U",
+            "bundle": "com.example.app",
+            "seed": 1,
+            "install": "installed app",
+        }});
+        let text = note_text(&reply).expect("opened");
+        assert!(text.contains("\ninstall: installed app\n"), "{text}");
+        let mut quiet = reply.clone();
+        quiet["result"]["install"] = serde_json::Value::Null;
+        assert!(!note_text(&quiet).expect("opened").contains("install:"));
+    }
 
     #[test]
     fn list_text_shows_each_session() {

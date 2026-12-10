@@ -189,6 +189,9 @@ pub struct OpenParams {
     pub vars: Option<std::collections::BTreeMap<String, String>>,
     /// Fake data seed, as golem run --seed: replays a run's data.
     pub seed: Option<u64>,
+    /// "auto" (default): install the app if missing, never over one there.
+    /// "always": rebuild a stale build. "never": skip.
+    pub install: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema, Default)]
@@ -629,7 +632,7 @@ impl GolemMcp {
     }
 
     #[tool(
-        description = "Open a session on one device and app, and bring the app to the front. Prefers a running device that fits; else boots one. Ends at session_close, server stop, or idle_timeout_s."
+        description = "Open a session on one device and app, and bring the app to the front. Prefers a running device that fits; else boots one. Runs the app's golem.toml install_script when the app is missing (a build can take minutes); an installed app is left as it is. Ends at session_close, server stop, or idle_timeout_s."
     )]
     async fn session_open(
         &self,
@@ -660,6 +663,7 @@ impl GolemMcp {
             "teardown": p.teardown,
             "vars": p.vars,
             "seed": p.seed,
+            "install": p.install,
             "wait_ms": self.soft_timeout().as_millis() as u64,
         });
         // Read on each open, so a change with golem mcp-config applies to
