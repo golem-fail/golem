@@ -38,6 +38,15 @@ git config user.email test@example.com
 git config user.name "Release Notes Test"
 git config commit.gpgsign false
 
+# These commits have no "(#N)", so the script would ask GitHub which PR owns
+# each one: a network round trip per commit, for fake SHAs, that made this
+# test take seconds and time out under a loaded `cargo t`. No case here needs
+# a PR, so every `gh` call fails, as it would offline.
+mkdir -p "$TMP/bin"
+printf '#!/bin/sh\nexit 1\n' > "$TMP/bin/gh"
+chmod +x "$TMP/bin/gh"
+export PATH="$TMP/bin:$PATH"
+
 # ── fixtures at v0.0.1 ──────────────────────────────────────────────────────
 # A catalog under companions/ (ships in the binary → runtime) and a build.gradle
 # declaring one of the same coordinates literally, so the dedupe is exercised.

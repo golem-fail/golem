@@ -1073,6 +1073,15 @@ mod tests {
         BrowserPool::new(PoolConfig::default())
     }
 
+    /// Await `fut`, or panic naming `what` after `secs`. A live test that
+    /// hung under a loaded `cargo t` was killed by nextest with no clue which
+    /// call stuck (#590); this names it and fails sooner.
+    async fn within<T>(what: &str, secs: u64, fut: impl std::future::Future<Output = T>) -> T {
+        tokio::time::timeout(std::time::Duration::from_secs(secs), fut)
+            .await
+            .unwrap_or_else(|_| panic!("{what} did not finish within {secs}s"))
+    }
+
     /// Skip when the host has no browser — a dev box without Chrome shouldn't
     /// fail the suite. The live tests below drive a real one, so they run long
     /// (nextest SLOW) by nature and are feature-gated besides.
@@ -1175,11 +1184,14 @@ mod tests {
     /// page rather than served, so the tests need no localhost server: the
     /// e2e flow in #107 is where a real server earns its keep.
     async fn page_with(pool: &mut BrowserPool, html: &str) -> Page {
-        let page = pool
-            .get_or_create_session(None)
+        // Past the pool's own 60s launch timeout, so a slow launch reports
+        // that error rather than this one.
+        let page = within("opening the session", 70, pool.get_or_create_session(None))
             .await
             .expect("session SHALL open");
-        page.set_content(html).await.expect("content SHALL load");
+        within("loading the page", 20, page.set_content(html))
+            .await
+            .expect("content SHALL load");
         page
     }
 
@@ -1194,14 +1206,19 @@ mod tests {
         v: &mut VariableStore,
         dir: &Path,
     ) -> Result<()> {
-        execute_browser_action(
-            pool,
-            s,
-            v,
-            ScriptPaths {
-                flow_dir: dir,
-                project_root: dir,
-            },
+        let what = format!("step {:?}", s.action);
+        within(
+            &what,
+            30,
+            execute_browser_action(
+                pool,
+                s,
+                v,
+                ScriptPaths {
+                    flow_dir: dir,
+                    project_root: dir,
+                },
+            ),
         )
         .await
     }

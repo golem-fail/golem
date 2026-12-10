@@ -28,6 +28,16 @@ slow-timeout = { period = "2s", terminate-after = 5 }
 filter = 'test(/installer::tests::(script_timeout_kills_process|timeout_is_coded_install_timeout)/)'
 slow-timeout = { period = "2s", terminate-after = 15 }
 
+# The release-notes harnesses (`golem-cli/tests/release_notes.rs`) build a git
+# repo and run the real generator over it: a few seconds of short-lived git,
+# awk and sed processes, and nothing else. Under a full parallel run those
+# processes queue for a CPU, which pushed one past the 10s kill above (#590)
+# while it passed alone in under 4s. Nothing in them can hang (no network:
+# `gh` is stubbed), so the longer kill only absorbs contention.
+[[profile.default.overrides]]
+filter = 'binary(release_notes)'
+slow-timeout = { period = "2s", terminate-after = 15 }
+
 # Tests that drive a real Chrome (named `live_*`, in golem-browser). Each one
 # launches a browser, so they are legitimately slow and — more importantly —
 # expensive in parallel: a CI runner with two cores cannot start eight Chromes
