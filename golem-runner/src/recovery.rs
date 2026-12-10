@@ -170,6 +170,8 @@ pub struct WitnessDriver<'a> {
     inner: &'a dyn PlatformDriver,
     state: Mutex<MutationState>,
     terminal: Mutex<TerminalMutation>,
+    /// The step's terminal mutation was sent and has not answered yet.
+    in_flight: std::sync::atomic::AtomicBool,
 }
 
 impl<'a> WitnessDriver<'a> {
@@ -180,6 +182,28 @@ impl<'a> WitnessDriver<'a> {
             // Default: every mutation is decisive. The step loop narrows this
             // per step via `set_terminal` for composite / read-decided actions.
             terminal: Mutex::new(TerminalMutation::Any),
+            in_flight: std::sync::atomic::AtomicBool::new(false),
+        }
+    }
+
+    /// Whether the step's terminal mutation is waiting on its answer.
+    pub fn in_flight(&self) -> bool {
+        self.in_flight.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn is_terminal(&self, method: &'static str) -> bool {
+        match *self.terminal.lock().expect("witness terminal poisoned") {
+            TerminalMutation::Any => true,
+            TerminalMutation::Only(m) => m == method,
+            TerminalMutation::Never => false,
+        }
+    }
+
+    /// Called as a mutation is sent: the terminal one is now in flight.
+    fn send(&self, method: &'static str) {
+        if self.is_terminal(method) {
+            self.in_flight
+                .store(true, std::sync::atomic::Ordering::SeqCst);
         }
     }
 
@@ -188,6 +212,8 @@ impl<'a> WitnessDriver<'a> {
     /// the same step's decisive-mutation rule.
     pub fn reset(&self) {
         *self.state.lock().expect("witness state poisoned") = MutationState::None;
+        self.in_flight
+            .store(false, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Set which mutation commits the current step (see [`TerminalMutation`]).
@@ -217,15 +243,11 @@ impl<'a> WitnessDriver<'a> {
     /// landed); any other error is left alone (a non-death failure must not
     /// reclassify an earlier real mutation).
     fn note_mutation<T>(&self, method: &'static str, result: &anyhow::Result<T>) {
+        self.in_flight
+            .store(false, std::sync::atomic::Ordering::SeqCst);
         let next = match result {
             Ok(_) => {
-                let terminal = *self.terminal.lock().expect("witness terminal poisoned");
-                let is_terminal = match terminal {
-                    TerminalMutation::Any => true,
-                    TerminalMutation::Only(m) => m == method,
-                    TerminalMutation::Never => false,
-                };
-                if is_terminal {
+                if self.is_terminal(method) {
                     Some(MutationState::Committed)
                 } else {
                     // Navigation mutation landed but the decisive one hasn't
@@ -253,6 +275,8 @@ impl<'a> WitnessDriver<'a> {
         method: &'static str,
         result: &anyhow::Result<golem_driver::SystemAlertAnswer>,
     ) {
+        self.in_flight
+            .store(false, std::sync::atomic::Ordering::SeqCst);
         if matches!(
             result,
             Err(_) | Ok(golem_driver::SystemAlertAnswer::Tapped(_))
@@ -275,24 +299,28 @@ impl PlatformDriver for WitnessDriver<'_> {
 
     // ── mutations (commit points): record state from the result ──
     async fn tap(&self, x: i32, y: i32) -> anyhow::Result<()> {
+        self.send("tap");
         let r = self.inner.tap(x, y).await;
         self.note_mutation("tap", &r);
         r
     }
 
     async fn long_press(&self, x: i32, y: i32, duration_ms: u64) -> anyhow::Result<()> {
+        self.send("long_press");
         let r = self.inner.long_press(x, y, duration_ms).await;
         self.note_mutation("long_press", &r);
         r
     }
 
     async fn type_text(&self, text: &str) -> anyhow::Result<Option<bool>> {
+        self.send("type_text");
         let r = self.inner.type_text(text).await;
         self.note_mutation("type_text", &r);
         r
     }
 
     async fn backspace(&self, count: u32) -> anyhow::Result<Option<bool>> {
+        self.send("backspace");
         let r = self.inner.backspace(count).await;
         self.note_mutation("backspace", &r);
         r
@@ -305,24 +333,28 @@ impl PlatformDriver for WitnessDriver<'_> {
         to_x: i32,
         to_y: i32,
     ) -> anyhow::Result<()> {
+        self.send("swipe_coords");
         let r = self.inner.swipe_coords(from_x, from_y, to_x, to_y).await;
         self.note_mutation("swipe_coords", &r);
         r
     }
 
     async fn pinch(&self, x: i32, y: i32, scale: f64, velocity: f64) -> anyhow::Result<()> {
+        self.send("pinch");
         let r = self.inner.pinch(x, y, scale, velocity).await;
         self.note_mutation("pinch", &r);
         r
     }
 
     async fn gesture(&self, fingers: Vec<GestureFinger>) -> anyhow::Result<()> {
+        self.send("gesture");
         let r = self.inner.gesture(fingers).await;
         self.note_mutation("gesture", &r);
         r
     }
 
     async fn press_button(&self, button: &str) -> anyhow::Result<()> {
+        self.send("press_button");
         let r = self.inner.press_button(button).await;
         self.note_mutation("press_button", &r);
         r
@@ -440,6 +472,7 @@ impl PlatformDriver for WitnessDriver<'_> {
         &self,
         labels: &[String],
     ) -> anyhow::Result<golem_driver::SystemAlertAnswer> {
+        self.send("accept_system_alert");
         let r = self.inner.accept_system_alert(labels).await;
         self.note_alert_answer("accept_system_alert", &r);
         r
@@ -449,6 +482,7 @@ impl PlatformDriver for WitnessDriver<'_> {
         &self,
         labels: &[String],
     ) -> anyhow::Result<golem_driver::SystemAlertAnswer> {
+        self.send("dismiss_system_alert");
         let r = self.inner.dismiss_system_alert(labels).await;
         self.note_alert_answer("dismiss_system_alert", &r);
         r

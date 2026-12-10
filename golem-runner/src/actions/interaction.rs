@@ -15,9 +15,9 @@ mod gesture;
 pub(crate) use gesture::*;
 
 /// Minimum delay after a tap to prevent the OS interpreting sequential taps
-/// as a double-tap. The settle check runs concurrently but we enforce at
-/// least this floor.
-const TAP_COOLDOWN: Duration = Duration::from_millis(300);
+/// as a double-tap. The step loop waits it out after the step's timeout,
+/// overlapping the post-action settle.
+pub(crate) const TAP_COOLDOWN: Duration = Duration::from_millis(300);
 const DOUBLE_TAP_INTERVAL: Duration = Duration::from_millis(40);
 
 /// If an element is partially off-screen, do a small swipe to bring more of
@@ -214,7 +214,6 @@ pub(crate) async fn handle_tap(
         }),
     });
     tap_at(driver, x, y).await?;
-    sleep(TAP_COOLDOWN).await;
     Ok(())
 }
 
@@ -237,7 +236,6 @@ pub(crate) async fn handle_double_tap(
         sleep(DOUBLE_TAP_INTERVAL - elapsed).await;
     }
     tap_at(driver, x, y).await?;
-    sleep(TAP_COOLDOWN).await;
     Ok(())
 }
 
