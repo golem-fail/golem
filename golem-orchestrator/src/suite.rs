@@ -2510,10 +2510,15 @@ async fn preinstall_for_device_scoped(
                 CacheVerdict::Miss { reason, on_device } => {
                     // The daemon outlives a run, so its outcome for this
                     // device can say "installed" for an app removed since.
-                    if !on_device {
-                        install_cache
-                            .forget(&(device.udid.clone(), entry.bundle_id.clone()))
-                            .await;
+                    let key = (device.udid.clone(), entry.bundle_id.clone());
+                    if !on_device
+                        && golem_runner::installed_state::queryable(device)
+                        && matches!(
+                            install_cache.get(&key).await,
+                            Some(golem_runner::installer::InstallOutcome::Succeeded)
+                        )
+                    {
+                        install_cache.forget(&key).await;
                     }
                     // Skip the noisy "no prior cache entry" message — that's
                     // the normal first-run case, not a cache invalidation.

@@ -40,6 +40,12 @@ impl DeviceInstallInfo {
     }
 }
 
+/// Whether [`query`] can tell an installed bundle from a missing one on
+/// `device`. On a physical iPhone it reports every bundle as missing.
+pub fn queryable(device: &DeviceInfo) -> bool {
+    !(device.platform == Platform::Ios && device.physical)
+}
+
 /// Query the device for the bundle's installed state. Never errors — any
 /// underlying tool failure (adb missing, simctl error, parse failure)
 /// degrades to "not installed", so the cache misses safely and the
@@ -210,6 +216,38 @@ fn system_time_to_utc(t: SystemTime) -> DateTime<Utc> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_physical_iphone_cannot_be_queried() {
+        let dev = |platform, physical| DeviceInfo {
+            platform,
+            physical,
+            ..any_device()
+        };
+        assert!(queryable(&dev(Platform::Ios, false)));
+        assert!(queryable(&dev(Platform::Android, true)));
+        assert!(!queryable(&dev(Platform::Ios, true)));
+    }
+
+    fn any_device() -> DeviceInfo {
+        DeviceInfo {
+            name: "d".into(),
+            udid: "u".into(),
+            platform: Platform::Ios,
+            device_type: golem_devices::DeviceType::Phone,
+            os_major: 18,
+            os_version: "18".into(),
+            state: golem_devices::DeviceState::Booted,
+            physical: false,
+            playstore: false,
+            screen_width: None,
+            screen_height: None,
+            screen_scale: None,
+            last_booted: None,
+            runtime_id: None,
+            device_type_id: None,
+        }
+    }
 
     #[test]
     fn parse_dumpsys_extracts_version_and_time() {
