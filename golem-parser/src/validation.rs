@@ -245,7 +245,7 @@ pub(crate) fn validate_step(step: &Step) -> Vec<ValidationError> {
         });
     }
 
-    // 13. `secret` tags what the step saves.
+    // 13. `secret` tags what the step saves, or what `load_fixture` loads.
     if let Some(secret) = step.params.get("secret") {
         let shape_ok = match secret {
             toml::Value::Boolean(_) => true,
@@ -260,7 +260,7 @@ pub(crate) fn validate_step(step: &Step) -> Vec<ValidationError> {
                 ),
                 kind: ValidationErrorKind::InvalidSecret,
             });
-        } else if step.save_to.is_none() {
+        } else if step.save_to.is_none() && step.action != "load_fixture" {
             errors.push(ValidationError {
                 message: format!(
                     "{}: secret tags the value that save_to saves, and the step has no save_to",
@@ -1085,7 +1085,7 @@ steps = [
     }
 
     #[test]
-    fn a_secret_must_be_true_or_paths_and_needs_save_to() {
+    fn a_secret_must_be_true_or_paths_and_needs_save_to_or_load_fixture() {
         let toml_str = r#"
 [flow]
 name = "secret"
@@ -1096,6 +1096,8 @@ steps = [
   { action = "get_http", url = "https://x.test", save_to = "b", secret = ["token", "user.refresh"] },
   { action = "bash", run = "echo x", secret = true },
   { action = "bash", run = "echo x", save_to = "c", secret = "token" },
+  { action = "load_fixture", fixture = "/config/staging.json", as = "env", secret = ["api.token"] },
+  { action = "load_fixture", fixture = "qa", as = "qa", secret = "token" },
 ]
 "#;
         let flow = parse_flow(toml_str).expect("should parse");
@@ -1109,6 +1111,7 @@ steps = [
             [
                 "bash: secret tags the value that save_to saves, and the step has no save_to",
                 "bash: secret must be true or a list of paths, such as [\"token\"]",
+                "load_fixture: secret must be true or a list of paths, such as [\"token\"]",
             ]
         );
     }

@@ -117,9 +117,21 @@ fn interp_str(text: &str, ctx: &InterpolationContext) -> Result<Option<String>> 
         return Ok(None);
     }
     let resolved = interpolate(text, ctx).map_err(|e| {
+        let loaded_from = match &e {
+            golem_vars::VarError::PropertyNotFound { object, .. } => {
+                let root = object.split('.').next().unwrap_or(object);
+                ctx.store
+                    .source_of(root)
+                    .map(|file| format!(" (`{root}` was loaded from {})", file.display()))
+            }
+            _ => None,
+        };
         golem_events::coded(
             golem_events::FailureCode::ParseVariable,
-            anyhow::anyhow!("interpolating \"{text}\": {e}"),
+            anyhow::anyhow!(
+                "interpolating \"{text}\": {e}{}",
+                loaded_from.unwrap_or_default()
+            ),
         )
     })?;
     Ok(Some(resolved))
@@ -190,6 +202,48 @@ mod tests {
         }
         store.push_scope(scope);
         store
+    }
+
+    #[test]
+    fn a_key_missing_from_a_loaded_file_names_the_key_and_the_file() {
+        let mut store = VariableStore::new();
+        store.set_in_scope(
+            ScopeLevel::Fixture,
+            "t",
+            VarValue::object(vec![("auth", VarValue::Object(Default::default()))]),
+        );
+        store.set_source("t", "src/locale/ja.json");
+        let ctx = InterpolationContext::new(&store);
+        let step = Step {
+            action: "tap".into(),
+            on_text: Some("${t.auth.signupCta}".into()),
+            ..Default::default()
+        };
+        let err = interpolate_step(&step, &ctx).expect_err("missing key");
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("\"signupCta\"") && msg.contains("src/locale/ja.json"),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn a_load_fixture_path_interpolates_per_locale() {
+        let store = store_with(&[("locale", "ja")]);
+        let ctx = InterpolationContext::new(&store);
+        let mut step = Step {
+            action: "load_fixture".into(),
+            ..Default::default()
+        };
+        step.params.insert(
+            "fixture".into(),
+            toml::Value::String("/src/locale/${locale}.json".into()),
+        );
+        let out = interpolate_step(&step, &ctx).expect("ok");
+        assert_eq!(
+            out.params.get("fixture").and_then(|v| v.as_str()),
+            Some("/src/locale/ja.json")
+        );
     }
 
     #[test]
