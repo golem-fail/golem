@@ -439,9 +439,8 @@ pub struct TraceMeta<'a> {
 
 /// Sidecar JSON describing trace boundaries within one block recording.
 ///
-/// Lives at `recordings/{block}_{iter}_steps.json` so that
-/// `golem trace-extract` (future) can pull a video frame at the right
-/// offset using ffmpeg.
+/// Lives at `recordings/{block}_{iter}_steps.json`, so a reader can find
+/// each step in the block's recording by its offset from the start.
 #[derive(serde::Serialize, Debug, Clone)]
 pub struct TraceSidecar {
     pub flow: String,
