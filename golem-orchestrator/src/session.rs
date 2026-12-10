@@ -53,6 +53,34 @@ pub struct OpenRequest {
     /// Open on the device-free stub driver. Debug builds only, for the
     /// tests of session clients.
     pub stub: bool,
+    /// Whether the open runs the app's `install_script`.
+    pub install: InstallMode,
+}
+
+/// Whether a session open installs its app.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum InstallMode {
+    /// Install an app that is not on the device; leave one that is, since
+    /// it may hold state the user set up.
+    #[default]
+    Auto,
+    /// Make sure the build on the device is the working tree's: the install
+    /// cache decides whether to build and install.
+    Always,
+    /// Use the device as it is.
+    Never,
+}
+
+impl std::str::FromStr for InstallMode {
+    type Err = anyhow::Error;
+    fn from_str(s: &str) -> Result<Self> {
+        match s {
+            "auto" => Ok(InstallMode::Auto),
+            "always" => Ok(InstallMode::Always),
+            "never" => Ok(InstallMode::Never),
+            other => anyhow::bail!("install is \"auto\", \"always\" or \"never\", not {other:?}"),
+        }
+    }
 }
 
 /// The daemon-wide cap on the devices that sessions hold.
@@ -451,6 +479,9 @@ pub enum OpResult {
         flow: Option<String>,
         /// The fake data's seed: pass it to `seed` to replay this session.
         seed: u64,
+        /// What the open did about installing the app, or why the build
+        /// on the device may be old.
+        install: Option<String>,
     },
     /// The operation could not run, or the driver failed under it.
     Failed(String),
@@ -1178,14 +1209,16 @@ async fn open(
     #[cfg(not(debug_assertions))]
     let stubbed: Option<Work> = None;
     let result = match stubbed {
-        Some(work) => Ok((work, None)),
+        Some(work) => Ok((work, None, None)),
         None => match req.flow.clone() {
-            None => open_device(&req, &resource_mgr, &status).await,
-            Some(f) => open_flow(&req, f, resource_mgr, install_cache, &status).await,
+            None => open_device(&req, &resource_mgr, &install_cache, &status).await,
+            Some(f) => open_flow(&req, f, resource_mgr, install_cache, &status)
+                .await
+                .map(|(work, report)| (work, report, None)),
         },
     };
     match result {
-        Ok((mut work, flow_report)) => {
+        Ok((mut work, flow_report, install)) => {
             work.policy = req.policy.clone();
             if req.flow.is_none() {
                 work.rng = golem_vars::seed::FakeRng::from_optional_seed(req.seed);
@@ -1214,6 +1247,7 @@ async fn open(
                 bundle: bundle.clone(),
                 flow: flow_report,
                 seed: work.rng.seed(),
+                install,
             };
             held.hold(format!("{} ({})", work.device.name, work.device.udid));
             work.slot = Some(held);
@@ -1253,8 +1287,9 @@ const BRING_TO_FRONT_TIMEOUT: Duration = Duration::from_secs(60);
 async fn open_device(
     req: &OpenRequest,
     resource_mgr: &Arc<ResourceManager>,
+    install_cache: &golem_runner::installer::InstallCache,
     status: &Arc<Mutex<Status>>,
-) -> Result<(Work, Option<String>)> {
+) -> Result<(Work, Option<String>, Option<String>)> {
     let (project, _) = crate::project::ProjectConfig::load_from(&req.project_root)?;
     let selection = target::select_for_session(
         &req.query,
@@ -1265,6 +1300,17 @@ async fn open_device(
     )
     .await?;
     let lease = crate::interactive::lease(resource_mgr, &selection.device)?;
+    // Before the companion starts: installing the app can end a running
+    // XCTest session.
+    let install = install_on_open(
+        req,
+        &project.apps,
+        &selection.device,
+        &selection.bundle,
+        install_cache,
+        status,
+    )
+    .await?;
     let target = target::connect(selection).await?;
     let mut apps = crate::interactive::app_configs(&project.apps);
     // The app the session targets first, so its bundle is the one reported.
@@ -1295,7 +1341,162 @@ async fn open_device(
             child_env: req.child_env.clone(),
         }),
         None,
+        install,
     ))
+}
+
+/// Install the session's app as `req.install` says, when golem.toml gives
+/// it an install script for the device's platform. Returns what to tell the
+/// caller: that it installed the app, or that the build on the device was
+/// made from other source. Fails, before any companion starts, for an app
+/// that is not on the device when nothing will install it.
+async fn install_on_open(
+    req: &OpenRequest,
+    apps: &[golem_parser::ProjectAppConfig],
+    device: &golem_devices::DeviceInfo,
+    bundle: &str,
+    install_cache: &golem_runner::installer::InstallCache,
+    status: &Arc<Mutex<Status>>,
+) -> Result<Option<String>> {
+    if bundle.is_empty() {
+        return Ok(None);
+    }
+    let platform = device.platform.to_string();
+    let app = apps
+        .iter()
+        .find(|a| a.bundle_for(&platform).ok().flatten() == Some(bundle));
+    let script = app.and_then(|a| {
+        a.install_script
+            .as_ref()
+            .and_then(|s| s.for_platform(&platform))
+    });
+    let installs = script.is_some() && req.install != InstallMode::Never;
+    let on_device = if golem_runner::installed_state::queryable(device)
+        && !(installs && req.install == InstallMode::Always)
+    {
+        Some(
+            golem_runner::installed_state::query(device, bundle)
+                .await
+                .installed,
+        )
+    } else {
+        None
+    };
+    let (Some(app), Some(script), true) = (app, script, installs) else {
+        if on_device == Some(false) {
+            let fix = if script.is_some() {
+                "open with install \"auto\" to install it"
+            } else {
+                "give it an install_script in golem.toml (golem install-script writes one), \
+                 or install it yourself"
+            };
+            return Err(golem_events::coded(
+                golem_events::FailureCode::AppInstallScriptNotFound,
+                anyhow::anyhow!(
+                    "{bundle} is not installed on {} ({}); {fix}",
+                    device.name,
+                    device.udid
+                ),
+            ));
+        }
+        return Ok(None);
+    };
+    let root = req.project_root.clone();
+    let fingerprint =
+        tokio::task::spawn_blocking(move || golem_runner::fingerprint::Fingerprint::compute(&root))
+            .await?;
+    // A broken cache file reads as empty: every gate misses, so the
+    // install runs, as `golem run` does.
+    let _ = install_cache
+        .load_persistent(req.project_root.join(".golem/install-cache.json"))
+        .await;
+    let built_from = install_cache
+        .get_persistent(&device.udid, bundle)
+        .await
+        .map(|e| e.fingerprint);
+    match install_step(req.install, on_device, built_from.as_ref(), &fingerprint) {
+        InstallStep::Leave => return Ok(None),
+        InstallStep::LeaveStale => {
+            return Ok(Some(format!(
+                "{} on the device was built from other source than the working tree; \
+                 open with install \"always\" to rebuild it (golem's install templates \
+                 keep the app's data)",
+                app.name
+            )))
+        }
+        InstallStep::Install => {}
+    }
+    if let Ok(mut s) = status.lock() {
+        if let Status::Busy(r) = &mut *s {
+            r.phase = format!("installing {} (a build can take minutes)", app.name);
+        }
+    }
+    install_cache.begin_run(&fingerprint, false).await;
+    let mut install_env: Vec<(String, String)> = app
+        .install_env
+        .iter()
+        .flatten()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    install_env.sort();
+    let entry = crate::InstallEntry {
+        platform: device.platform,
+        app_name: app.name.clone(),
+        bundle_id: bundle.to_string(),
+        script_path: req.project_root.join(script),
+        timeout_ms: app
+            .install_timeout_ms
+            .unwrap_or(golem_runner::installer::DEFAULT_INSTALL_TIMEOUT_MS),
+        device_constraints: Vec::new(),
+        install_env,
+    };
+    let (events, _subs) = golem_events::channel::event_channel();
+    crate::suite::install_app(
+        device,
+        entry,
+        install_cache,
+        &req.project_root,
+        &fingerprint,
+        &req.vars,
+        req.child_env.as_ref(),
+        &events,
+    )
+    .await?;
+    Ok(Some(format!("installed {}", app.name)))
+}
+
+/// What a session open does about an app that has an install script.
+#[derive(Debug, PartialEq, Eq)]
+enum InstallStep {
+    Leave,
+    /// Leave it, and say its build came from other source.
+    LeaveStale,
+    /// Install it, unless the install cache finds its build current.
+    Install,
+}
+
+/// `on_device`: whether the app is on the device, `None` where golem can't
+/// tell (a physical iPhone), which leaves it. `built_from`: the source the
+/// install cache recorded for the build there, when golem installed it.
+fn install_step(
+    mode: InstallMode,
+    on_device: Option<bool>,
+    built_from: Option<&golem_runner::fingerprint::Fingerprint>,
+    current: &golem_runner::fingerprint::Fingerprint,
+) -> InstallStep {
+    match (mode, on_device) {
+        (InstallMode::Never, _) | (InstallMode::Auto, None) => InstallStep::Leave,
+        (InstallMode::Always, _) | (InstallMode::Auto, Some(false)) => InstallStep::Install,
+        (InstallMode::Auto, Some(true)) => {
+            let stale =
+                current.is_some() && built_from.is_some_and(|b| b.is_some() && b != current);
+            if stale {
+                InstallStep::LeaveStale
+            } else {
+                InstallStep::Leave
+            }
+        }
+    }
 }
 
 fn bundle_app(bundle: &str) -> golem_parser::AppConfig {
@@ -1387,6 +1588,7 @@ async fn open_flow(
             break_on_failure: f.break_on_failure,
             pin_udid,
         }),
+        no_build: req.install == InstallMode::Never,
         ..crate::suite::SuiteConfig::default()
     };
     let (events, subs) = golem_events::channel::event_channel();
@@ -4024,6 +4226,7 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
                 seed: None,
                 vars: Vec::new(),
                 stub: false,
+                install: InstallMode::Auto,
             },
             Arc::new(ResourceManager::new(
                 golem_devices::concurrency::ConcurrencyConfig::default(),
@@ -4031,6 +4234,200 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
             golem_runner::installer::InstallCache::new(),
             Arc::new(Slots::new(DEFAULT_MAX_SESSION_DEVICES)),
         )
+    }
+
+    #[test]
+    fn an_open_installs_a_missing_app_and_leaves_an_installed_one() {
+        use golem_runner::fingerprint::Fingerprint;
+        let git = |rev: &str| Fingerprint::Git {
+            rev: rev.into(),
+            porcelain: String::new(),
+        };
+        let (now, old) = (git("b"), git("a"));
+        let step = |mode, on_device, built_from: Option<&Fingerprint>| {
+            install_step(mode, on_device, built_from, &now)
+        };
+        use InstallMode::{Always, Auto, Never};
+        assert_eq!(step(Auto, Some(false), None), InstallStep::Install);
+        assert_eq!(step(Auto, Some(true), None), InstallStep::Leave);
+        assert_eq!(step(Auto, Some(true), Some(&now)), InstallStep::Leave);
+        assert_eq!(
+            step(Auto, Some(true), Some(&old)),
+            InstallStep::LeaveStale,
+            "a build from other source SHALL be left, and named"
+        );
+        assert_eq!(
+            step(Auto, None, None),
+            InstallStep::Leave,
+            "where golem can't tell (a physical iPhone), auto SHALL leave the app"
+        );
+        assert_eq!(
+            step(Auto, Some(true), Some(&Fingerprint::None)),
+            InstallStep::Leave,
+            "an unknown recorded source SHALL NOT be called stale"
+        );
+        assert_eq!(
+            install_step(Auto, Some(true), Some(&old), &Fingerprint::None),
+            InstallStep::Leave,
+            "with no current fingerprint nothing SHALL be called stale"
+        );
+        for on_device in [None, Some(false), Some(true)] {
+            assert_eq!(step(Always, on_device, Some(&now)), InstallStep::Install);
+            assert_eq!(step(Never, on_device, None), InstallStep::Leave);
+        }
+    }
+
+    fn install_req(install: InstallMode) -> OpenRequest {
+        OpenRequest {
+            query: TargetQuery::default(),
+            project_root: empty_project(),
+            child_env: None,
+            idle_timeout: DEFAULT_IDLE_TIMEOUT,
+            policy: None,
+            flow: None,
+            boot: false,
+            seed: None,
+            vars: Vec::new(),
+            stub: false,
+            install,
+        }
+    }
+
+    fn registry_app(script: Option<&str>) -> golem_parser::ProjectAppConfig {
+        golem_parser::ProjectAppConfig {
+            name: "app".into(),
+            bundle: Some("com.example.app".into()),
+            devices: Vec::new(),
+            install_script: script.map(|s| golem_parser::InstallScriptValue::Single(s.into())),
+            install_timeout_ms: None,
+            install_env: None,
+            profile: None,
+        }
+    }
+
+    fn install_device(
+        platform: golem_devices::Platform,
+        physical: bool,
+    ) -> golem_devices::DeviceInfo {
+        golem_devices::DeviceInfo {
+            name: "dev".into(),
+            udid: "emulator-5554".into(),
+            platform,
+            device_type: golem_devices::DeviceType::Phone,
+            os_major: 15,
+            os_version: "15".into(),
+            state: golem_devices::DeviceState::Booted,
+            physical,
+            playstore: false,
+            screen_width: None,
+            screen_height: None,
+            screen_scale: None,
+            last_booted: None,
+            runtime_id: None,
+            device_type_id: None,
+        }
+    }
+
+    async fn open_install(
+        install: InstallMode,
+        app: golem_parser::ProjectAppConfig,
+        device: &golem_devices::DeviceInfo,
+    ) -> Result<Option<String>> {
+        let status = Arc::new(Mutex::new(Status::Ended(String::new())));
+        install_on_open(
+            &install_req(install),
+            &[app],
+            device,
+            "com.example.app",
+            &golem_runner::installer::InstallCache::new(),
+            &status,
+        )
+        .await
+    }
+
+    /// adb answers that `com.example.app` is not installed.
+    fn app_missing() -> golem_common::command::TestRunnerGuard {
+        use golem_common::command::{set_test_runner, Canned, FakeCommandRunner};
+        let fake = Arc::new(FakeCommandRunner::new());
+        fake.expect(
+            &[
+                "adb",
+                "-s",
+                "emulator-5554",
+                "shell",
+                "pm",
+                "path",
+                "com.example.app",
+            ],
+            Canned::exit(1, "", ""),
+        );
+        set_test_runner(fake)
+    }
+
+    #[tokio::test]
+    async fn a_missing_app_with_no_install_script_fails_before_the_companion_starts() {
+        let _g = app_missing();
+        let android = install_device(golem_devices::Platform::Android, false);
+        let err = open_install(InstallMode::Auto, registry_app(None), &android)
+            .await
+            .expect_err("a missing app nothing installs SHALL fail");
+        assert_eq!(
+            golem_events::extract_code(&err),
+            Some(golem_events::FailureCode::AppInstallScriptNotFound)
+        );
+        let text = format!("{err:#}");
+        assert!(
+            text.contains("com.example.app is not installed on dev")
+                && text.contains("golem install-script"),
+            "{text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn install_never_on_a_missing_app_points_at_auto() {
+        let _g = app_missing();
+        let android = install_device(golem_devices::Platform::Android, false);
+        let err = open_install(InstallMode::Never, registry_app(Some("i.sh")), &android)
+            .await
+            .expect_err("never on a missing app SHALL fail");
+        assert!(format!("{err:#}").contains("install \"auto\""), "{err:#}");
+    }
+
+    #[tokio::test]
+    async fn auto_leaves_an_app_on_a_physical_iphone_it_cannot_check() {
+        // No fake runner expectations: a query or a build would fail the test.
+        let _g = golem_common::command::set_test_runner(Arc::new(
+            golem_common::command::FakeCommandRunner::new(),
+        ));
+        let iphone = install_device(golem_devices::Platform::Ios, true);
+        assert_eq!(
+            open_install(InstallMode::Auto, registry_app(Some("i.sh")), &iphone)
+                .await
+                .expect("SHALL leave it"),
+            None
+        );
+    }
+
+    #[test]
+    fn the_install_mode_parses_its_three_names() {
+        assert_eq!(
+            "auto".parse::<InstallMode>().expect("auto"),
+            InstallMode::Auto
+        );
+        assert_eq!(
+            "always".parse::<InstallMode>().expect("always"),
+            InstallMode::Always
+        );
+        assert_eq!(
+            "never".parse::<InstallMode>().expect("never"),
+            InstallMode::Never
+        );
+        let err = "sometimes".parse::<InstallMode>().expect_err("unknown");
+        assert!(
+            err.to_string()
+                .contains("\"auto\", \"always\" or \"never\""),
+            "{err}"
+        );
     }
 
     /// A stub session that takes its slot from `slots`.
@@ -4051,6 +4448,7 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
                 seed: Some(42),
                 vars,
                 stub: true,
+                install: InstallMode::Auto,
             },
             Arc::new(ResourceManager::new(
                 golem_devices::concurrency::ConcurrencyConfig::default(),

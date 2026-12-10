@@ -309,6 +309,10 @@ async fn open(msg: &serde_json::Value, home: &Home, resources: &Resources) -> se
         .as_u64()
         .map_or(DEFAULT_WAIT, Duration::from_millis);
     let stub = cfg!(debug_assertions) && msg["stub"].as_bool() == Some(true) && flow.is_none();
+    let install = match msg["install"].as_str().map(str::parse).transpose() {
+        Ok(mode) => mode.unwrap_or_default(),
+        Err(e) => return error(&format!("{e:#}")),
+    };
     let session = Arc::new(Session::start(
         OpenRequest {
             query,
@@ -339,6 +343,7 @@ async fn open(msg: &serde_json::Value, home: &Home, resources: &Resources) -> se
                 })
                 .unwrap_or_default(),
             stub,
+            install,
         },
         resource_mgr.clone(),
         install_cache.clone(),
@@ -625,6 +630,7 @@ pub(crate) fn outcome_json(o: &Outcome) -> serde_json::Value {
             bundle,
             flow,
             seed,
+            install,
         } => serde_json::json!({
             "opened": true,
             "device": device,
@@ -632,6 +638,7 @@ pub(crate) fn outcome_json(o: &Outcome) -> serde_json::Value {
             "bundle": bundle,
             "flow": flow,
             "seed": seed,
+            "install": install,
         }),
         OpResult::Draft(text) => serde_json::json!({ "draft": text }),
         OpResult::Edited(text) => serde_json::json!({ "edited": text }),

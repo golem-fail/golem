@@ -325,6 +325,12 @@ pub struct SessionStartArgs {
     #[arg(long, default_value_t = 1800)]
     pub idle_timeout: u64,
 
+    /// Run the app's install_script: auto installs it only when it is not
+    /// on the device; always rebuilds a build older than the working tree;
+    /// never uses the device as it is
+    #[arg(long, value_parser = ["auto", "always", "never"], default_value = "auto")]
+    pub install: String,
+
     /// Open the session on the device-free stub driver (debug builds; tests)
     #[arg(long, hide = true)]
     pub stub: bool,

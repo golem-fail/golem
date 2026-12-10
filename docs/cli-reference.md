@@ -263,7 +263,7 @@ The server starts without device work.
 | Tool | Description |
 |------|-------------|
 | `devices(os?)` | Every device in any state, with the port of a live companion. `os` filters as in `session_open` |
-| `session_open(os?, type?, device?, boot?, bundle?, app?, project?, idle_timeout_s?, flow?, stop_at?, run?, break_on_failure?, teardown?, vars?)` | Open a session on one device and app; see "The device" below. It ends after `idle_timeout_s` (default 1800) with no operation. With `flow`, golem first runs that flow as `golem run` would (install, apps, launch, steps) and opens the session where it stops; see below |
+| `session_open(os?, type?, device?, boot?, bundle?, app?, project?, idle_timeout_s?, flow?, stop_at?, run?, break_on_failure?, teardown?, vars?, install?)` | Open a session on one device and app; see "The device" below. It ends after `idle_timeout_s` (default 1800) with no operation. With `flow`, golem first runs that flow as `golem run` would (install, apps, launch, steps) and opens the session where it stops; see below. `install` says whether the open runs the app's `install_script`; see "Installing the app" below |
 | `session_close(teardown?)` | Close the session and release the device. For a session opened from a flow, the flow's `[[teardown]]` runs unless `teardown = false` |
 | `act(step, comment?, tree?, format?, run?)` | Run one step, with the same element resolution, auto-scroll, settle and timeout as a step in a flow. `tree = true` adds the visible tree after the step. A step that passes in half its timeout or more gets a warning with a suggested `timeout`. `run = false` records the step without running it, marked `# unverified`, for a path the session does not take |
 | `probe(selector, timeout_ms?, format?)` | As `golem probe` |
@@ -297,6 +297,7 @@ The server starts without device work.
 - `stop_at = "block"` or `"block:step"` stops before that step (steps count from 1). Without it, the session opens where the flow ends.
 - `break_on_failure = true` opens the session at a failed step. Without it, a failed flow ends as `golem run` would, teardown included, and no session opens.
 - `run = false` installs and sets up, but runs no steps: the session opens before the first step of the start block. It does not combine with `stop_at`.
+- **Installing the app.** `install = "auto"` (the default) runs the app's `install_script` from `golem.toml` only when the app is not on the device, so a fresh clone gets the app without a `golem run` first. An app that is on the device is left as it is, with its data. When golem installed that build from other source than the working tree, the result says so, and `install = "always"` rebuilds it. `"always"` builds and installs unless the install cache finds the build on the device current; golem's install templates reinstall over the app and keep its data. `"never"` uses the device as it is, and with `flow` skips the build as `golem run --no-build` does. Without `flow`, `auto` and `always` act only on an app that has an `install_script`, and an app that is not on the device when nothing will install it fails the open with `A404`. With `flow`, `auto` and `always` both install as `golem run` does. On a physical iPhone golem can't tell whether the app is installed, so `auto` leaves it.
 - The flow's `[[teardown]]` runs only on `session_close`. A dropped connection or the idle timeout skips it, and `teardown = false` skips it on every end.
 - The flow must run once on one device: a flow that expands to several runs or devices is refused, and so is a `stop_at` in a `for_each` block.
 
@@ -345,7 +346,7 @@ golem session list
 
 | Command | Description |
 |---------|-------------|
-| `start` | Open a session. `--os`, `--type`, `--device`, `--no-boot`, `--bundle` and `--app` work as the `session_open` arguments of [`golem mcp`](#golem-mcp). `--idle-timeout <SECS>` defaults to 1800. With `--flow`, golem first runs that flow as `golem run` would and opens the session where it stops; `--stop-at`, `--break-on-failure`, `--no-teardown` and `--var KEY=VALUE` work as in the MCP `session_open` |
+| `start` | Open a session. `--os`, `--type`, `--device`, `--no-boot`, `--bundle` and `--app` work as the `session_open` arguments of [`golem mcp`](#golem-mcp). `--idle-timeout <SECS>` defaults to 1800, and `--install auto|always|never` works as `install`. With `--flow`, golem first runs that flow as `golem run` would and opens the session where it stops; `--stop-at`, `--break-on-failure`, `--no-teardown` and `--var KEY=VALUE` work as in the MCP `session_open` |
 | `do` | Run one step, with the session's variables, as a step in a flow runs. A step that passes goes into the draft, with `--comment` above it. The exit code is 1 when the step fails |
 | `probe`, `tree` | As `golem probe` and `golem tree`, on the session's device |
 | `screenshot` | Write the screen to a PNG file |

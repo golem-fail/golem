@@ -6,8 +6,8 @@ What an MCP client receives from `golem mcp`, on one page: the instructions, the
 | Text | Characters |
 |------|-----------:|
 | Instructions | 477 |
-| Tool list (32 tools, as `tools/list` JSON) | 13661 |
-| Both, kept in context by most clients | 14138 |
+| Tool list (32 tools, as `tools/list` JSON) | 13955 |
+| Both, kept in context by most clients | 14432 |
 
 ## Instructions
 
@@ -402,7 +402,7 @@ Close session; release device.
 
 ### `session_open`
 
-Open a session on one device and app, and bring the app to the front. Prefers a running device that fits; else boots one. Ends at session_close, server stop, or idle_timeout_s.
+Open a session on one device and app, and bring the app to the front. Prefers a running device that fits; else boots one. Runs the app's golem.toml install_script when the app is missing (a build can take minutes); an installed app is left as it is. Ends at session_close, server stop, or idle_timeout_s.
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
@@ -413,6 +413,7 @@ Open a session on one device and app, and bring the app to the front. Prefers a 
 | `device` | string | UDID, serial, name, or part of one. |
 | `flow` | string | Run this .test.toml first, as golem run does; session opens where it stops. Its [[teardown]] runs at session_close. |
 | `idle_timeout_s` | integer | Idle seconds before the session ends. Default 1800. |
+| `install` | string | "auto" (default): install the app if missing, never over one there. "always": rebuild a stale build. "never": skip. |
 | `os` | string | "ios", "android", "ios:26", "ios:26+" or "ios:latest". Default: any. |
 | `project` | string | Dir with golem.toml. Default: server's project. |
 | `run` | boolean | With flow: false = setup only, no steps. |
@@ -422,10 +423,10 @@ Open a session on one device and app, and bring the app to the front. Prefers a 
 | `type` | string | "phone" or "tablet". |
 | `vars` | object | As golem run --var; act resolves ${name}. |
 
-<details><summary>As <code>tools/list</code> sends it · 1722 chars</summary>
+<details><summary>As <code>tools/list</code> sends it · 2016 chars</summary>
 
 ```json
-{"name":"session_open","description":"Open a session on one device and app, and bring the app to the front. Prefers a running device that fits; else boots one. Ends at session_close, server stop, or idle_timeout_s.","inputSchema":{"properties":{"app":{"description":"App name in golem.toml [[apps]].","type":"string"},"boot":{"description":"Boot a device if no running one fits. Default true.","type":"boolean"},"break_on_failure":{"description":"With flow: open at a failed step instead of ending.","type":"boolean"},"bundle":{"description":"App bundle id.","type":"string"},"device":{"description":"UDID, serial, name, or part of one.","type":"string"},"flow":{"description":"Run this .test.toml first, as golem run does; session opens where it stops. Its [[teardown]] runs at session_close.","type":"string"},"idle_timeout_s":{"description":"Idle seconds before the session ends. Default 1800.","minimum":0,"type":"integer"},"os":{"description":"\"ios\", \"android\", \"ios:26\", \"ios:26+\" or \"ios:latest\". Default: any.","type":"string"},"project":{"description":"Dir with golem.toml. Default: server's project.","type":"string"},"run":{"description":"With flow: false = setup only, no steps.","type":"boolean"},"seed":{"description":"Fake data seed, as golem run --seed: replays a run's data.","minimum":0,"type":"integer"},"stop_at":{"description":"With flow: stop before block or block:step.","type":"string"},"teardown":{"description":"With flow: false = never run its [[teardown]].","type":"boolean"},"type":{"description":"\"phone\" or \"tablet\".","type":"string"},"vars":{"additionalProperties":{"type":"string"},"description":"As golem run --var; act resolves ${name}.","type":"object"}},"type":"object"}}
+{"name":"session_open","description":"Open a session on one device and app, and bring the app to the front. Prefers a running device that fits; else boots one. Runs the app's golem.toml install_script when the app is missing (a build can take minutes); an installed app is left as it is. Ends at session_close, server stop, or idle_timeout_s.","inputSchema":{"properties":{"app":{"description":"App name in golem.toml [[apps]].","type":"string"},"boot":{"description":"Boot a device if no running one fits. Default true.","type":"boolean"},"break_on_failure":{"description":"With flow: open at a failed step instead of ending.","type":"boolean"},"bundle":{"description":"App bundle id.","type":"string"},"device":{"description":"UDID, serial, name, or part of one.","type":"string"},"flow":{"description":"Run this .test.toml first, as golem run does; session opens where it stops. Its [[teardown]] runs at session_close.","type":"string"},"idle_timeout_s":{"description":"Idle seconds before the session ends. Default 1800.","minimum":0,"type":"integer"},"install":{"description":"\"auto\" (default): install the app if missing, never over one there. \"always\": rebuild a stale build. \"never\": skip.","type":"string"},"os":{"description":"\"ios\", \"android\", \"ios:26\", \"ios:26+\" or \"ios:latest\". Default: any.","type":"string"},"project":{"description":"Dir with golem.toml. Default: server's project.","type":"string"},"run":{"description":"With flow: false = setup only, no steps.","type":"boolean"},"seed":{"description":"Fake data seed, as golem run --seed: replays a run's data.","minimum":0,"type":"integer"},"stop_at":{"description":"With flow: stop before block or block:step.","type":"string"},"teardown":{"description":"With flow: false = never run its [[teardown]].","type":"boolean"},"type":{"description":"\"phone\" or \"tablet\".","type":"string"},"vars":{"additionalProperties":{"type":"string"},"description":"As golem run --var; act resolves ${name}.","type":"object"}},"type":"object"}}
 ```
 
 </details>

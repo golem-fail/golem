@@ -2333,6 +2333,47 @@ fn missing_dev_build_message(bundle_id: &str, device_name: &str, platform: &str)
     )
 }
 
+/// Install one app on `device` as a run installs it: the install cache's
+/// gates decide whether the build on the device is current, and the script
+/// runs only when it is not.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn install_app(
+    device: &DeviceInfo,
+    entry: InstallEntry,
+    install_cache: &golem_runner::installer::InstallCache,
+    project_root: &Path,
+    fingerprint: &golem_runner::fingerprint::Fingerprint,
+    cli_vars: &[(String, String)],
+    child_env: Option<&golem_common::command::ChildEnv>,
+    event_tx: &golem_events::channel::EventSender,
+) -> anyhow::Result<()> {
+    use golem_runner::installer::InstallOutcome;
+    let key = (device.udid.clone(), entry.bundle_id.clone());
+    let ctx = PreinstallCtx {
+        install_cache,
+        event_tx,
+        project_root,
+        fingerprint,
+        rebuild: false,
+        no_build: false,
+        dev: false,
+        cli_vars,
+        child_env,
+    };
+    preinstall_for_device_scoped(device, device.platform, std::slice::from_ref(&entry), &ctx).await;
+    match install_cache.get(&key).await {
+        Some(InstallOutcome::Succeeded) => Ok(()),
+        Some(InstallOutcome::FailedScript(e)) => Err(golem_events::coded(
+            golem_events::FailureCode::AppInstallFailed,
+            anyhow::anyhow!("install_script failed for {}: {e}", entry.bundle_id),
+        )),
+        Some(InstallOutcome::FailedNoScript) | None => Err(golem_events::coded(
+            golem_events::FailureCode::AppInstallFailed,
+            anyhow::anyhow!("{} was not installed", entry.bundle_id),
+        )),
+    }
+}
+
 /// Shared config for installing matrix entries onto one device.
 #[derive(Clone, Copy)]
 struct PreinstallCtx<'a> {
@@ -2466,7 +2507,19 @@ async fn preinstall_for_device_scoped(
                         .await;
                     continue;
                 }
-                CacheVerdict::Miss { reason } => {
+                CacheVerdict::Miss { reason, on_device } => {
+                    // The daemon outlives a run, so its outcome for this
+                    // device can say "installed" for an app removed since.
+                    let key = (device.udid.clone(), entry.bundle_id.clone());
+                    if !on_device
+                        && golem_runner::installed_state::queryable(device)
+                        && matches!(
+                            install_cache.get(&key).await,
+                            Some(golem_runner::installer::InstallOutcome::Succeeded)
+                        )
+                    {
+                        install_cache.forget(&key).await;
+                    }
                     // Skip the noisy "no prior cache entry" message — that's
                     // the normal first-run case, not a cache invalidation.
                     if !reason.starts_with("no prior cache entry") {
