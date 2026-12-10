@@ -6,8 +6,12 @@
   "build": {
     "preview": {
       "distribution": "internal",
+      "developmentClient": false,
       "ios": {
         "simulator": true
+      },
+      "android": {
+        "buildType": "apk"
       }
     },
     "production": {
