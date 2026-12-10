@@ -13,7 +13,8 @@
 #        or empty for full build+install (default).
 #
 # Environment:
-#   Template config (you set these — via [[apps]] install_env or the shell):
+#   Template config (set via [[apps]] install_env, the shell, or the
+#   golem:config block below):
 #     EXPO_BUILD_MODE = "local" (default) | "eas"
 #         local: `expo prebuild` + a Release native build (embeds the JS bundle,
 #                so the app runs offline with no Metro). Fully local, no account.
@@ -47,11 +48,15 @@ DEVICE_ID="${2:?device id required}"
 BUNDLE_ID="${3:?bundle id required}"
 MODE="${4:-}"   # empty | install-only
 
-# ── Project config — edit these ─────────────────────────────────────
+# Project config — yours to edit. `golem install-script --upgrade` keeps the
+# lines between the golem:config markers and replaces the rest of this file
+# with the current template; the settings below the block read the environment.
+# >>> golem:config
 EXPO_DIR="{{EXPO_DIR}}"           # path to the Expo project (contains app.json)
 PM_RUNNER="{{PM_RUNNER}}"         # expo CLI runner: npx expo | yarn expo | pnpm expo | bunx expo
 PM_INSTALL="{{PM_INSTALL}}"       # dependency install: npm install | yarn | pnpm install | bun install
 IOS_SCHEME="{{IOS_SCHEME}}"       # iOS scheme; empty: read from the prebuilt project
+# <<< golem:config
 
 BUILD_MODE="${EXPO_BUILD_MODE:-local}"
 EAS_PROFILE="${EAS_PROFILE:-preview}"

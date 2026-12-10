@@ -399,8 +399,12 @@ Scaffold an install script for an app in your project. In a terminal, golem asks
 | `--template <framework>` | Ask nothing: each value that no flag gives is its prompt's default. |
 | `--app <name>` | With `--template`: the app's name in `[[apps]]` (default `app`). |
 | `--path <dir>` | With `--template`: the app's project directory. For `native-ios`, the `.xcodeproj` or `.xcworkspace`, or a directory that has one. |
+| `--upgrade [<path>]` | Rewrite a script from this golem's template, keeping the lines between its `golem:config` markers. With no path, every `install_script` in `golem.toml`. |
+| `--force` | With `--upgrade`: also replace a script that was changed outside its config block (add `--template <framework>` when its stamp line is gone). When scaffolding: overwrite an existing file. |
 
 In a monorepo, run `--template` once for each app, with its own `--app` and `--path`.
+
+A script that already exists is not overwritten: in a terminal, golem offers to upgrade it instead; otherwise use `--upgrade`, or `--force` to overwrite it. See [Upgrading a script](app-install.md#upgrading-a-script).
 
 Without a terminal and without `--print` or `--template`, the command fails at once, and names the forms that work without one.
 
@@ -458,6 +462,9 @@ device.
 - for each `[[apps]]` entry, an `install_script` that exists and is executable.
   Each missing part is a warning that names its fix (`golem install-script --app
   <name>`, `chmod +x <script>`). A project warning does not fail doctor.
+- each scaffolded script against this golem's template: a warning when an older
+  golem rendered it (`golem install-script --upgrade <script>`), or when it was
+  changed outside its config block. golem still runs either.
 
 **Build** (`--build`) — the contributor / release-box path:
 

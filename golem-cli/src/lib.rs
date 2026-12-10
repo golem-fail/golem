@@ -7,6 +7,7 @@ pub mod discovery;
 pub mod doctor;
 mod help;
 pub mod install_script_cmd;
+pub mod install_stamp;
 pub mod mcp;
 #[cfg(test)]
 mod mcp_context;

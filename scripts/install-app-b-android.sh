@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# golem-install-script: native-android 3e5d9244482c0765
 # SPDX-License-Identifier: MIT-0
 # golem install script — native Android
 #
@@ -33,9 +34,13 @@ DEVICE_SERIAL="${2:?device serial required}"
 BUNDLE_ID="${3:?bundle id required}"
 MODE="${4:-}"   # empty | install-only
 
-# ── Project config — edit these ─────────────────────────────────────
+# Project config — yours to edit. `golem install-script --upgrade` keeps the
+# lines between the golem:config markers and replaces the rest of this file
+# with the current template; the settings below the block read the environment.
+# >>> golem:config
 GRADLE_ROOT="test-app-b/android"           # directory containing settings.gradle (cd'd before gradle)
 MODULE_NAME="app"           # gradle submodule (e.g. app)
+# <<< golem:config
 
 BUILD_TYPE="${BUILD_TYPE:-debug}"
 FLAVOR="${FLAVOR:-}"

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# golem-install-script: native-ios 1373d1e0b39fdd12
 # SPDX-License-Identifier: MIT-0
 # golem install script — native iOS (simulator + physical)
 #
@@ -37,10 +38,15 @@ DEVICE_UDID="${2:?device UDID required}"
 BUNDLE_ID="${3:?bundle id required}"
 MODE="${4:-}"   # empty | install-only
 
-# ── Project config — edit these ─────────────────────────────────────
+# Project config — yours to edit. `golem install-script --upgrade` keeps the
+# lines between the golem:config markers and replaces the rest of this file
+# with the current template; the settings below the block read the environment.
+# >>> golem:config
 XCODE_PROJECT="test-app-b/ios/GolemTestB.xcodeproj"       # e.g. MyApp.xcodeproj or MyApp.xcworkspace
 XCODE_SCHEME="${XCODE_SCHEME:-GolemTestB}"         # Xcode scheme name
 CONFIGURATION="${CONFIGURATION:-Debug}"        # Debug or Release
+# <<< golem:config
+
 XCCONFIG="${XCCONFIG:-}"
 DEVELOPMENT_TEAM="${DEVELOPMENT_TEAM:-}"
 DERIVED_DATA="${DERIVED_DATA:-./build/DerivedData}"

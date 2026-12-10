@@ -267,15 +267,13 @@ fn render_template(template: &str, placeholders: &[(&str, &str)]) -> String {
 }
 
 /// Render `framework`'s install script: partials spliced, then placeholders
-/// filled. The result is standalone bash.
+/// filled, then stamped. The result is standalone bash.
 pub fn render_install_script(
     framework: InstallFramework,
     placeholders: &[(&str, &str)],
 ) -> Result<String> {
-    Ok(render_template(
-        &resolve_partials(framework.template())?,
-        placeholders,
-    ))
+    let rendered = render_template(&resolve_partials(framework.template())?, placeholders);
+    Ok(crate::install_stamp::stamp(&rendered, framework))
 }
 
 /// Write a rendered install-script template to `output_path`. Creates
