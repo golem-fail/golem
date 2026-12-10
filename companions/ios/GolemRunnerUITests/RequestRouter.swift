@@ -284,7 +284,7 @@ final class RequestRouter {
         return .json([
             "status": ready ? "ok" : "warming_up",
             "platform": "ios",
-            "version": "0.20.1",
+            "version": "0.20.3",
             "device_name": device.name,
             "device_model": device.model,
             "os_version": device.systemVersion,

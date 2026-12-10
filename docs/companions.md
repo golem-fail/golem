@@ -113,7 +113,14 @@ ASCII text takes the `/type` (`input text`) path: its key events reach the field
 the user's keyboard (Gboard) would autocorrect them. `input text` is ASCII-only, so other text
 goes to the IME by ordered broadcast (base64-UTF-8 payload), and the service writes it through the
 standard `InputConnection.commitText`, which works for native `EditText`s *and* WebView inputs.
-The IME never shows a keyboard view.
+Its keyboard view is a keyboard-sized area with no keys (29% of the screen's height in portrait,
+half in landscape), so a flow still sees a keyboard cover the bottom of the screen. Its label
+reads "golem is typing…" while text arrives. Two buttons are for a person who finds golem's
+keyboard still selected, say after a crash on a physical device. **Switch to <keyboard>** goes
+back to the keyboard golem's replaced: Android keeps no previous keyboard for one chosen by
+`ime set`, so the host tells the IME (`PREVIOUS_IME` broadcast) and the IME keeps it in its
+preferences. With none known it names the first other enabled keyboard (voice input skipped),
+and with none at all it reads **Keyboard settings** and opens them. **Hide** closes the area.
 
 `method.xml` declares a single generic subtype so `ime enable` / `ime set` can target it on all
 API levels, and `AndroidManifest.xml` declares the service with the

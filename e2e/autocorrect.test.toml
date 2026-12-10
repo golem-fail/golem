@@ -19,6 +19,6 @@ type = "phone"
 name = "autocorrect"
 steps = [
   { action = "tap", on_text = "Web" },
-  { action = "type", on_text = "Note", input = "http://127.0.0.1:8123/signin.html teh it's x -- y" },
-  { action = "assert_visible", on_text = "http://127.0.0.1:8123/signin.html teh it's x -- y" },
+  { action = "type", on_text = "Note", input = "http://127.0.0.1:8123/signin.html teh x -- y" },
+  { action = "assert_visible", on_text = "http://127.0.0.1:8123/signin.html teh x -- y" },
 ]

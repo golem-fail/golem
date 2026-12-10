@@ -1,6 +1,6 @@
 //! Host-side lifecycle for golem's input IME (Android only).
 //!
-//! Every `type` runs under a headless IME bundled in the companion's main
+//! Every `type` runs under an IME with no keys, bundled in the companion's main
 //! app (see `GolemImeService`). It passes `adb shell input text` key events
 //! to the field untouched, where the user's keyboard would autocorrect
 //! them, and commits the text `input text` can't type (non-ASCII), sent to
@@ -35,6 +35,28 @@ pub fn golem_ime_id() -> &'static str {
 
 /// Broadcast action the IME's receiver listens on.
 const ACTION_INPUT: &str = "fail.golem.companion.INPUT_TEXT";
+
+/// Broadcast action telling the IME which keyboard it replaced, for its
+/// switch-back button.
+const ACTION_PREVIOUS: &str = "fail.golem.companion.PREVIOUS_IME";
+
+/// `adb` args (after `-s <serial>`) that tell golem's IME the keyboard it
+/// replaced. Android keeps no "previous keyboard" for one selected by
+/// `ime set`, so the IME can only learn it from the host.
+fn previous_keyboard_args(original: &str) -> Vec<&str> {
+    vec![
+        "shell",
+        "am",
+        "broadcast",
+        "-p",
+        "fail.golem.companion",
+        "-a",
+        ACTION_PREVIOUS,
+        "--es",
+        "id",
+        original,
+    ]
+}
 
 /// Process-global map of `device serial → original default IME` for
 /// every device whose keyboard this process switched and has not yet
@@ -176,6 +198,10 @@ pub async fn ensure_active(serial: &str, flag: &AtomicBool) -> Result<()> {
     adb(serial, &["shell", "ime", "enable", golem]).await?;
     adb(serial, &["shell", "ime", "set", golem]).await?;
     tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+    if let Some(original) = current.as_deref().filter(|c| *c != golem) {
+        // Best effort: without it the button falls back to another keyboard.
+        let _ = adb(serial, &previous_keyboard_args(original)).await;
+    }
     flag.store(true, Ordering::Relaxed);
     Ok(())
 }
@@ -407,6 +433,26 @@ mod tests {
         assert_eq!(
             base64_encode("こんにちは".as_bytes()),
             "44GT44KT44Gr44Gh44Gv"
+        );
+    }
+
+    #[test]
+    fn the_ime_is_told_which_keyboard_it_replaced() {
+        let gboard = "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME";
+        assert_eq!(
+            previous_keyboard_args(gboard),
+            [
+                "shell",
+                "am",
+                "broadcast",
+                "-p",
+                "fail.golem.companion",
+                "-a",
+                "fail.golem.companion.PREVIOUS_IME",
+                "--es",
+                "id",
+                gboard,
+            ]
         );
     }
 

@@ -992,11 +992,6 @@ impl PlatformDriver for AndroidDriver {
     }
 
     async fn hide_keyboard(&self) -> Result<()> {
-        // golem's IME draws no keyboard, yet `dumpsys input_method` reports
-        // it shown, so the companion's BACK would reach the app instead.
-        if self.ime_active.load(std::sync::atomic::Ordering::Relaxed) {
-            return Ok(());
-        }
         // A Pixel-class companion under multi-flow load can wedge on the
         // `dumpsys input_method` walk. The companion now caps that with an
         // internal deadline and replies `{"status":"ok","wedged":true}`
