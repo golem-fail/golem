@@ -36,8 +36,8 @@ pub struct AndroidDriver {
     /// in `stop_recording` before the flush+pull latency. Read via
     /// `last_recording_end` to anchor frame extraction.
     last_rec_end: std::sync::Mutex<Option<std::time::Instant>>,
-    /// Set once the golem Unicode IME has been activated on this device
-    /// (lazily, the first time a flow types non-ASCII). Fast-path guard
+    /// Set once the golem IME has been activated on this device
+    /// (lazily, the first time a flow types). Fast-path guard
     /// so later types in the same flow skip the `ime enable`/`ime set`
     /// roundtrips. The cross-process record lives in `.golem/` (see
     /// `ime` module).
@@ -926,28 +926,22 @@ impl PlatformDriver for AndroidDriver {
         Ok(())
     }
 
-    async fn prepare_type(&self, text: &str) -> Result<()> {
-        // `input text` is ASCII-only. When the text has non-ASCII, switch
-        // to golem's Unicode IME BEFORE the runner taps the field, so the
-        // field's input connection binds to it. ASCII stays on the fast
-        // `input text` path (works regardless of the active IME).
-        if first_untypeable_char(text).is_some() {
-            crate::ime::ensure_active(&self.device_serial, &self.ime_active).await?;
-        }
-        Ok(())
+    async fn prepare_type(&self, _text: &str) -> Result<()> {
+        // Not only for non-ASCII text: under the user's keyboard, `input
+        // text` key events pass through its autocorrect ("signin." becomes
+        // "signing."), and golem's IME passes them to the field untouched.
+        crate::ime::ensure_active(&self.device_serial, &self.ime_active).await
     }
 
     async fn type_text(&self, text: &str) -> Result<Option<bool>> {
-        // Non-ASCII text routes through the golem IME (activated in
-        // `prepare_type`); the IME commits any text, so once active it
-        // handles ASCII lines too. ASCII-only text keeps the faster
-        // `input text` companion path.
+        // prepare_type activates the IME; this guards a caller that types
+        // without the prepare hook.
+        crate::ime::ensure_active(&self.device_serial, &self.ime_active).await?;
+        // `input text` is ASCII-only, so other text is committed by the IME.
+        // ASCII keeps `input text`: an app that listens for key presses
+        // still sees them, and the companion reports whether the field
+        // changed.
         if first_untypeable_char(text).is_some() {
-            if !self.ime_active.load(std::sync::atomic::Ordering::Relaxed) {
-                // prepare_type should have activated it; guard in case a
-                // caller types non-ASCII without the prepare hook.
-                crate::ime::ensure_active(&self.device_serial, &self.ime_active).await?;
-            }
             crate::ime::commit_text(&self.device_serial, text).await?;
             // The IME commit path bypasses the /type verify — no signal.
             return Ok(None);

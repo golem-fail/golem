@@ -161,6 +161,8 @@ private struct SignInRow: View {
     @ObservedObject private var result = SignInResult.shared
     @State private var session: ASWebAuthenticationSession?
 
+    @State private var note = ""
+
     var body: some View {
         VStack(alignment: .leading) {
             HStack {
@@ -172,6 +174,10 @@ private struct SignInRow: View {
                     .frame(minWidth: 44, minHeight: 44)
             }
             Text("signin:\(result.code)")
+            // The keyboard's default autocorrect, which `type` must not let
+            // apply (autocorrect.test.toml).
+            TextField("Note", text: $note)
+                .frame(minHeight: 44)
         }
         .padding()
     }

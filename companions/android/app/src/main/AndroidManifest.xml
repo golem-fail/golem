@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Lets GolemImeService see the other keyboards, to switch back to one. -->
+    <queries>
+        <intent>
+            <action android:name="android.view.InputMethod" />
+        </intent>
+    </queries>
     <application
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
@@ -14,8 +20,8 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <!-- Headless IME for Unicode text entry (see GolemImeService).
-             Activated by the host only when a flow types non-ASCII. -->
+        <!-- The keyboard golem types through (see GolemImeService).
+             Selected by the host for each `type`, and put back after the run. -->
         <service
             android:name=".GolemImeService"
             android:label="Golem IME"

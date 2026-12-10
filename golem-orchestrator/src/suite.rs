@@ -1124,10 +1124,10 @@ impl SuiteRunner {
             let _ = h.await;
         }
 
-        // Restore the original keyboard on this suite's devices where golem
-        // switched to its Unicode IME (primary in-session restore; self-heal
-        // at next init is the crash fallback). Only this suite's: another
-        // client of the daemon may be typing on its own device right now.
+        // Restore the original keyboard and the `[device_settings]` golem
+        // changed on this suite's devices (primary in-session restore;
+        // self-heal at next init is the crash fallback). Only this suite's:
+        // another client of the daemon may be typing on its own device now.
         let handed: Option<String> = self.config.handoff.as_ref().and_then(|h| {
             h.slot
                 .lock()
@@ -1144,6 +1144,7 @@ impl SuiteRunner {
             })
             .unwrap_or_default();
         golem_driver::ime::restore(&used).await;
+        golem_devices::settings::restore(&used).await;
 
         // Ask each Android companion to exit cleanly so its `am instrument`
         // parent tears down with it. A companion left running after golem
@@ -2185,7 +2186,7 @@ async fn setup_slot(
                     );
                 }
 
-                // Next-run self-heal: if a prior run left golem's Unicode IME
+                // Next-run self-heal: if a prior run left golem's IME
                 // active on this device (e.g. crash / Ctrl-C before restore),
                 // put the original keyboard back now. No-op unless golem's IME
                 // is the current default.

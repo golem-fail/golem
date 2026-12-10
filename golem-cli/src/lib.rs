@@ -43,13 +43,15 @@ pub async fn run_cli(cli: Cli) -> anyhow::Result<i32> {
             };
             // Ctrl-C ends this client, which closes its socket: the daemon
             // cancels the run, releases its devices and restores the device
-            // keyboards it swapped for golem's Unicode IME. The restore here
-            // covers an in-process daemon (`GOLEM_DAEMON_IN_PROCESS`), whose
-            // IME registry lives in this process and dies with it.
+            // keyboards it swapped for golem's IME and the device settings it
+            // changed. The restore here covers an in-process daemon
+            // (`GOLEM_DAEMON_IN_PROCESS`), whose registries live in this
+            // process and die with it.
             tokio::spawn(async {
                 if tokio::signal::ctrl_c().await.is_ok() {
                     eprintln!("\n  interrupted — cancelling the run");
                     golem_driver::ime::restore_all().await;
+                    golem_devices::settings::restore_all().await;
                     std::process::exit(130);
                 }
             });

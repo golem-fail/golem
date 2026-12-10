@@ -1,0 +1,24 @@
+[flow]
+name = "type leaves exactly its input under an autocorrecting keyboard"
+tags = ["cross-platform", "native", "keyboard", "text-input"]
+
+# test-app-b's "Note" field keeps the keyboard's default autocorrect and smart
+# punctuation. On Android golem types through its own input method, so the
+# keyboard's corrections never apply: under Gboard the URL came out as
+# ".../signing.html" in most runs (the "." after "signin" commits the
+# correction). XCUITest's typing on iOS isn't corrected either.
+[[flow.apps]]
+name = "app-b"
+bundle = "fail.golem.testb"
+install_script = { ios = "scripts/install-app-b-ios.sh", android = "scripts/install-app-b-android.sh" }
+[[flow.apps.devices]]
+os = ["ios:latest", "android:latest"]
+type = "phone"
+
+[[block]]
+name = "autocorrect"
+steps = [
+  { action = "tap", on_text = "Web" },
+  { action = "type", on_text = "Note", input = "http://127.0.0.1:8123/signin.html teh x -- y" },
+  { action = "assert_visible", on_text = "http://127.0.0.1:8123/signin.html teh x -- y" },
+]

@@ -28,8 +28,8 @@ const GOLEM_TOML_TEMPLATE: &str = r#"# GOLEM project configuration
 # Per-platform device settings applied once per session before any
 # flow runs. Useful for suppressing OS-level interruptions that bias
 # test results — system pop-ups, first-run sheets, gesture tutorials.
-# Idempotent across runs; survives emulator wipes (re-applied next
-# `golem run`).
+# Each setting is put back to its previous value when the run ends,
+# and re-applied by the next `golem run`.
 #
 # [device_settings.android]
 # # Suppress Android 14+ stylus handwriting overlay (otherwise a

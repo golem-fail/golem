@@ -4,12 +4,28 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.res.Configuration;
+import android.graphics.Color;
 import android.inputmethodservice.InputMethodService;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Base64;
+import android.util.DisplayMetrics;
 import android.util.Log;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputMethodInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.FrameLayout;
+import android.widget.TextView;
 
 import java.nio.charset.StandardCharsets;
 
@@ -22,9 +38,12 @@ import java.nio.charset.StandardCharsets;
  * {@link InputConnection#commitText}, so native EditTexts and WebView
  * inputs both receive it.
  *
- * No input view: {@link #onCreateInputView} returns null and the view
- * is never shown, so the keyboard is invisible — it never covers the
- * screen or animates. Text arrives via broadcast, not taps.
+ * Its input view is a keyboard-sized area with no keys, so a flow sees
+ * the keyboard cover the bottom of the screen as it would with the user's
+ * keyboard. Text arrives as `input text` key events, which the service
+ * passes to the field untouched, or by broadcast; never through taps.
+ * The area's two buttons are for a person: one switches back to their
+ * own keyboard, in case golem left its own selected, and one hides it.
  */
 public class GolemImeService extends InputMethodService {
 
@@ -38,10 +57,26 @@ public class GolemImeService extends InputMethodService {
      *  fallback for manual testing. */
     static final String EXTRA_B64 = "msg_b64";
     static final String EXTRA_PLAIN = "msg";
+    /** Broadcast action carrying, in extra `id`, the keyboard golem's
+     *  replaced: Android keeps no previous keyboard for one chosen by
+     *  `ime set`, so only the host knows it. Kept in preferences, so the
+     *  switch-back button still knows it after a crash or a reboot. */
+    static final String ACTION_PREVIOUS = "fail.golem.companion.PREVIOUS_IME";
+    private static final String PREFS = "golem_ime";
+    private static final String PREF_PREVIOUS = "previous";
 
     private final BroadcastReceiver inputReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
+            if (ACTION_PREVIOUS.equals(intent.getAction())) {
+                String id = intent.getStringExtra("id");
+                if (id != null) {
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                            .putString(PREF_PREVIOUS, id).apply();
+                    labelSwitchButton();
+                }
+                return;
+            }
             String text = decode(intent);
             if (text == null) {
                 setResult(1, "no text extra");
@@ -57,6 +92,7 @@ public class GolemImeService extends InputMethodService {
                 return;
             }
             ic.commitText(text, 1);
+            showTyping();
             setResult(0, "ok");
         }
 
@@ -80,6 +116,7 @@ public class GolemImeService extends InputMethodService {
     public void onCreate() {
         super.onCreate();
         IntentFilter filter = new IntentFilter(ACTION_INPUT);
+        filter.addAction(ACTION_PREVIOUS);
         // API 33+ requires an explicit export flag for runtime receivers.
         // The host (adb shell) is an external sender, so it must be exported.
         if (Build.VERSION.SDK_INT >= 33) {
@@ -92,6 +129,7 @@ public class GolemImeService extends InputMethodService {
 
     @Override
     public void onDestroy() {
+        handler.removeCallbacks(showIdle);
         try {
             unregisterReceiver(inputReceiver);
         } catch (IllegalArgumentException ignored) {
@@ -100,16 +138,163 @@ public class GolemImeService extends InputMethodService {
         super.onDestroy();
     }
 
-    /** Invisible keyboard: no input view to inflate. */
-    @Override
-    public View onCreateInputView() {
-        return null;
+    /** Share of the screen's height the area takes: about Gboard's keys
+     *  (measured on a Pixel 8 Pro, API 36: 863 of 2992 px, above the bar
+     *  the system adds under any IME). */
+    private static final float PORTRAIT_SHARE = 0.29f;
+    private static final float LANDSCAPE_SHARE = 0.5f;
+
+    private static final String IDLE = "golem keyboard";
+    private static final String TYPING = "golem is typing\u2026";
+    /** How long after the last key or commit the label goes back to idle. */
+    private static final long TYPING_SHOWN_MS = 1000;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable showIdle = () -> setLabel(IDLE);
+    private TextView label;
+    private Button switchButton;
+
+    private void setLabel(String text) {
+        if (label != null) {
+            label.setText(text);
+        }
     }
 
-    /** Never show an input area — text comes from broadcasts. */
+    private void showTyping() {
+        setLabel(TYPING);
+        handler.removeCallbacks(showIdle);
+        handler.postDelayed(showIdle, TYPING_SHOWN_MS);
+    }
+
+    /** `input text` key events reach the IME before the field. They are
+     *  only noted here, then passed on untouched. */
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode != KeyEvent.KEYCODE_BACK) {
+            showTyping();
+        }
+        return super.onKeyDown(keyCode, event);
+    }
+
+    /** The keyboard the switch-back button goes to: the one golem's
+     *  replaced, else the first other enabled keyboard, else null. */
+    private InputMethodInfo switchTarget() {
+        InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+        if (imm == null) {
+            return null;
+        }
+        String previous = getSharedPreferences(PREFS, MODE_PRIVATE).getString(PREF_PREVIOUS, null);
+        InputMethodInfo other = null;
+        for (InputMethodInfo info : imm.getEnabledInputMethodList()) {
+            if (info.getId().equals(previous)) {
+                return info;
+            }
+            if (other == null && !info.getPackageName().equals(getPackageName())
+                    && !voiceOnly(info)) {
+                other = info;
+            }
+        }
+        return other;
+    }
+
+    /** For someone left with golem's keyboard selected: switches to their
+     *  own, or opens the keyboard settings when there is none to switch
+     *  to (or, before API 28, no way for an IME to switch). */
+    private void switchBack() {
+        InputMethodInfo target = switchTarget();
+        if (target != null && Build.VERSION.SDK_INT >= 28) {
+            switchInputMethod(target.getId());
+            return;
+        }
+        Intent settings = new Intent(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS);
+        settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(settings);
+    }
+
+    private void labelSwitchButton() {
+        if (switchButton == null) {
+            return;
+        }
+        InputMethodInfo target = Build.VERSION.SDK_INT >= 28 ? switchTarget() : null;
+        switchButton.setText(target == null
+                ? "Keyboard settings"
+                : "Switch to " + target.loadLabel(getPackageManager()));
+    }
+
+    @Override
+    public void onStartInputView(EditorInfo info, boolean restarting) {
+        super.onStartInputView(info, restarting);
+        labelSwitchButton();
+    }
+
+    /** Voice input methods are enabled on many devices and aren't
+     *  keyboards; a keyboard can declare no subtypes (Gboard adds its own
+     *  at run time), so a method counts as voice only when all it
+     *  declares are voice. */
+    private static boolean voiceOnly(InputMethodInfo info) {
+        int count = info.getSubtypeCount();
+        for (int i = 0; i < count; i++) {
+            if (!"voice".equals(info.getSubtypeAt(i).getMode())) {
+                return false;
+            }
+        }
+        return count > 0;
+    }
+
+    @Override
+    public View onCreateInputView() {
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        Configuration config = getResources().getConfiguration();
+        boolean landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE;
+        boolean dark = (config.uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        int height = Math.round(dm.heightPixels * (landscape ? LANDSCAPE_SHARE : PORTRAIT_SHARE));
+        int textColor = dark ? Color.rgb(0x9A, 0xA0, 0xA6) : Color.rgb(0x5F, 0x63, 0x68);
+
+        FrameLayout area = new FrameLayout(this);
+        area.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, height));
+        area.setMinimumHeight(height);
+        area.setBackgroundColor(dark ? Color.rgb(0x20, 0x21, 0x24) : Color.rgb(0xE8, 0xEA, 0xED));
+
+        label = new TextView(this);
+        label.setText(IDLE);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        label.setTextColor(textColor);
+        area.addView(label, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER));
+
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(LinearLayout.HORIZONTAL);
+        switchButton = button("Switch keyboard", textColor, v -> switchBack());
+        labelSwitchButton();
+        buttons.addView(switchButton);
+        buttons.addView(button("Hide", textColor, v -> requestHideSelf(0)));
+        area.addView(buttons, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP | Gravity.END));
+        return area;
+    }
+
+    private Button button(String text, int color, View.OnClickListener onClick) {
+        Button b = new Button(this, null, android.R.attr.borderlessButtonStyle);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextColor(color);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        b.setOnClickListener(onClick);
+        return b;
+    }
+
+    /** Shown even when the device reports a hardware keyboard, as emulators
+     *  often do: the framework's default would hide the area there. */
     @Override
     public boolean onEvaluateInputViewShown() {
-        return false;
+        super.onEvaluateInputViewShown();
+        return true;
     }
 
     @Override

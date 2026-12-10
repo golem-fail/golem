@@ -860,6 +860,7 @@ impl Session {
         if let Some(work) = slot.as_mut() {
             notes = finish_work(work, run_teardown).await;
             golem_driver::ime::restore(std::slice::from_ref(&work.device.udid)).await;
+            golem_devices::settings::restore(std::slice::from_ref(&work.device.udid)).await;
         }
         *slot = None;
         notes

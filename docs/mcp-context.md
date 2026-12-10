@@ -3795,7 +3795,7 @@ Emulators that golem boots on Android run headless — no window. To watch a dev
 
 </details>
 
-<details><summary><code>help("flow", "project-config")</code> · Project config (golem.toml) · 1544 chars</summary>
+<details><summary><code>help("flow", "project-config")</code> · Project config (golem.toml) · 1616 chars</summary>
 
 Source: [src/test-structure/130-project-config.md](src/test-structure/130-project-config.md)
 
@@ -3825,7 +3825,7 @@ steps = [
   { action = "bash", run = "scripts/cleanup.sh" },
 ]
 
-[device_settings]           # OS-level tweaks applied once per device session
+[device_settings]           # OS-level tweaks for each device session, put back after the run
 android = { "secure.long_press_timeout" = "400" }
 ```
 
@@ -3835,7 +3835,7 @@ android = { "secure.long_press_timeout" = "400" }
 | `[options]` | Per field: a flow's `[flow.options]` value wins, others fall through |
 | `[[apps]]` | Flows inherit `bundle` / `install_script` / `install_timeout_ms` / `devices` by app name |
 | `[[teardown]]` | Runs after the flow's own teardown, and runs even when the flow failed |
-| `[device_settings]` | Applied to the device before any flow runs — not a flow-level concept |
+| `[device_settings]` | Applied to the device before any flow runs and put back to their previous values when the run ends — not a flow-level concept |
 
 CLI flags beat both: `--var` overrides a project or flow var, and the
 recording flags override `record` at every level.
