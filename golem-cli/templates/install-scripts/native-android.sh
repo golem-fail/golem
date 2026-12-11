@@ -48,7 +48,10 @@ FLAVOR="${FLAVOR:-}"
 
 {{>android}}
 
+if [[ "$MODE" != "install-only" ]]; then golem_hook pre_build; fi
 golem_android_build_install "$GRADLE_ROOT" "$MODULE_NAME" "$FLAVOR" "$BUILD_TYPE" \
   "$DEVICE_SERIAL" "$BUNDLE_ID" "$MODE"
+
+golem_hook post_install
 
 echo "installed $BUNDLE_ID on $DEVICE_SERIAL" >&2

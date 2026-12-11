@@ -1296,6 +1296,36 @@ install_script = "scripts/old.sh"
     }
 
     #[test]
+    fn every_template_calls_both_hooks_and_skips_pre_build_for_install_only() {
+        for fw in InstallFramework::ALL {
+            let script = render_install_script(fw, &[]).expect("render");
+            let label = fw.label();
+            assert!(
+                script.contains("golem_hook post_install\n"),
+                "{label} SHALL call post_install"
+            );
+            let lines: Vec<&str> = script.lines().collect();
+            let pre: Vec<usize> = (0..lines.len())
+                .filter(|&i| lines[i].contains("golem_hook pre_build"))
+                .collect();
+            assert!(!pre.is_empty(), "{label} SHALL call pre_build");
+            for i in pre {
+                let guarded = lines[i].contains("!= \"install-only\"")
+                    || lines[..i]
+                        .iter()
+                        .rev()
+                        .take(3)
+                        .any(|l| l.contains("if [[ \"$MODE\" != \"install-only\" ]]; then"));
+                assert!(
+                    guarded,
+                    "{label}: pre_build at line {} SHALL skip install-only",
+                    i + 1
+                );
+            }
+        }
+    }
+
+    #[test]
     fn all_templates_render_without_leftover_placeholders() {
         let tmp = TempDir::new().expect("tempdir");
         let placeholders = [

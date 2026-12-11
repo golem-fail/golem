@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# golem-install-script: native-android 3e5d9244482c0765
+# golem-install-script: native-android 716393c98c82b3c0
 # SPDX-License-Identifier: MIT-0
 # golem install script — native Android
 #
@@ -46,6 +46,18 @@ BUILD_TYPE="${BUILD_TYPE:-debug}"
 FLAVOR="${FLAVOR:-}"
 
 # ── shared helpers (spliced in by `golem install-script`) ───────────
+
+# Hooks: functions the config block may define. golem_pre_build runs after
+# the dependencies install and before the app builds (not for install-only);
+# golem_post_install runs after the app is installed. Each gets the script's
+# arguments. A failing hook fails the install: `set -e` applies inside it.
+GOLEM_SCRIPT_ARGS=("$@")
+golem_hook() {
+  local hook="golem_$1"
+  declare -F "$hook" >/dev/null || return 0
+  echo "$hook..." >&2
+  "$hook" "${GOLEM_SCRIPT_ARGS[@]}" 1>&2
+}
 
 # Seconds-since-epoch mtime of a path. BSD and GNU `stat` disagree on the
 # flag, and a stale-artifact guard is useless if the call aborts — which is
@@ -206,7 +218,10 @@ golem_android_build_install() {
   adb -s "$serial" install -r "$apk" 1>&2 || return 1
 }
 
+if [[ "$MODE" != "install-only" ]]; then golem_hook pre_build; fi
 golem_android_build_install "$GRADLE_ROOT" "$MODULE_NAME" "$FLAVOR" "$BUILD_TYPE" \
   "$DEVICE_SERIAL" "$BUNDLE_ID" "$MODE"
+
+golem_hook post_install
 
 echo "installed $BUNDLE_ID on $DEVICE_SERIAL" >&2

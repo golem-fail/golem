@@ -72,6 +72,7 @@ cd "$TAURI_DIR"
 # nothing for fresh dependencies to feed into.
 if [[ "$MODE" != "install-only" ]]; then
   golem_ensure_deps "$PM_INSTALL"
+  golem_hook pre_build
 fi
 
 case "$PLATFORM" in
@@ -261,5 +262,7 @@ case "$PLATFORM" in
     exit 1
     ;;
 esac
+
+golem_hook post_install
 
 echo "installed $BUNDLE_ID on $DEVICE_ID" >&2
