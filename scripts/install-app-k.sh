@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# golem-install-script: kmp 0d1798bf7a60e378
+# golem-install-script: kmp bdaa33868dc4f3c0
 # SPDX-License-Identifier: MIT-0
 # golem install script — Kotlin Multiplatform (Compose Multiplatform)
 #
@@ -69,6 +69,18 @@ esac
 cd "$KMP_DIR"
 
 # ── shared helpers (spliced in by `golem install-script`) ───────────
+
+# Hooks: functions the config block may define. golem_pre_build runs after
+# the dependencies install and before the app builds (not for install-only);
+# golem_post_install runs after the app is installed. Each gets the script's
+# arguments. A failing hook fails the install: `set -e` applies inside it.
+GOLEM_SCRIPT_ARGS=("$@")
+golem_hook() {
+  local hook="golem_$1"
+  declare -F "$hook" >/dev/null || return 0
+  echo "$hook..." >&2
+  "$hook" "${GOLEM_SCRIPT_ARGS[@]}" 1>&2
+}
 
 # Seconds-since-epoch mtime of a path. BSD and GNU `stat` disagree on the
 # flag, and a stale-artifact guard is useless if the call aborts — which is
@@ -327,6 +339,8 @@ golem_ios_build_install() {
   golem_ios_install_app "$7" "$app"
 }
 
+if [[ "$MODE" != "install-only" ]]; then golem_hook pre_build; fi
+
 case "$PLATFORM" in
   android)
     golem_android_build_install . "$ANDROID_MODULE" "$FLAVOR" "$BUILD_TYPE" \
@@ -377,5 +391,7 @@ case "$PLATFORM" in
     exit 1
     ;;
 esac
+
+golem_hook post_install
 
 echo "installed $BUNDLE_ID on $DEVICE_ID" >&2

@@ -32,6 +32,8 @@ struct Outcome {
     stderr: String,
     gradle_task: String,
     adb_args: String,
+    /// What the config block's hooks recorded, one line each.
+    hooks: String,
 }
 
 fn write_exe(path: &Path, body: &str) {
@@ -41,6 +43,12 @@ fn write_exe(path: &Path, body: &str) {
 }
 
 fn fixture() -> Fixture {
+    fixture_with("")
+}
+
+/// `config` goes at the end of the script's golem:config block, as a
+/// project's own lines would.
+fn fixture_with(config: &str) -> Fixture {
     let tmp = TempDir::new().expect("tempdir");
     let root = tmp.path().to_path_buf();
 
@@ -77,15 +85,13 @@ esac
     );
 
     let script = root.join("install.sh");
-    fs::write(
-        &script,
-        render_install_script(
-            InstallFramework::NativeAndroid,
-            &[("GRADLE_ROOT", "android"), ("MODULE_NAME", "app")],
-        )
-        .expect("render"),
+    let rendered = render_install_script(
+        InstallFramework::NativeAndroid,
+        &[("GRADLE_ROOT", "android"), ("MODULE_NAME", "app")],
     )
-    .expect("write script");
+    .expect("render")
+    .replace("# <<< golem:config", &format!("{config}# <<< golem:config"));
+    fs::write(&script, rendered).expect("write script");
 
     Fixture {
         _tmp: tmp,
@@ -97,9 +103,15 @@ esac
 
 impl Fixture {
     fn run(&self, env: &[(&str, &str)], with_sdk: bool) -> Outcome {
+        self.run_mode("", env, with_sdk)
+    }
+
+    fn run_mode(&self, mode: &str, env: &[(&str, &str)], with_sdk: bool) -> Outcome {
         let rec = self.root.join("rec");
         let _ = fs::remove_dir_all(&rec);
-        let _ = fs::remove_dir_all(self.root.join("android/app"));
+        if mode != "install-only" {
+            let _ = fs::remove_dir_all(self.root.join("android/app"));
+        }
         fs::create_dir_all(&rec).expect("rec dir");
 
         let path = format!(
@@ -110,6 +122,7 @@ impl Fixture {
         let mut cmd = Command::new("bash");
         cmd.arg(&self.script)
             .args(["android", "emulator-5554", "com.example.app"])
+            .args((!mode.is_empty()).then_some(mode))
             .current_dir(&self.root)
             .env("PATH", path)
             .env("REC", &rec)
@@ -136,6 +149,7 @@ impl Fixture {
             stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
             gradle_task: read("gradle"),
             adb_args: read("adb"),
+            hooks: read("hooks"),
         }
     }
 }
@@ -207,4 +221,64 @@ fn native_android_builds_the_variant_and_installs_only_the_apk_it_wrote() {
         "without SDK build-tools the id check SHALL be skipped, not fail:\n{}",
         o.stderr
     );
+}
+
+/// Hooks that record when they ran relative to the build and the install,
+/// and fail when `HOOK_FAIL` names them.
+const HOOKS: &str = r#"golem_pre_build() {
+  [[ -e "$REC/gradle" ]] && echo "pre_build after the build" >> "$REC/hooks"
+  echo "pre_build $*" >> "$REC/hooks"
+  if [[ "${HOOK_FAIL:-}" == pre_build ]]; then echo "codegen failed" >&2; false; fi
+  echo "unreached" >> "$REC/hooks"
+}
+golem_post_install() {
+  [[ -e "$REC/adb" ]] || echo "post_install before the install" >> "$REC/hooks"
+  echo "post_install $*" >> "$REC/hooks"
+  if [[ "${HOOK_FAIL:-}" == post_install ]]; then echo "seeding failed" >&2; false; fi
+}
+"#;
+
+#[test]
+fn the_pre_build_hook_runs_before_the_build_with_the_scripts_arguments() {
+    let fx = fixture_with(HOOKS);
+    let o = fx.run(&[], true);
+    assert!(o.ok, "{}", o.stderr);
+    assert_eq!(
+        o.hooks,
+        "pre_build android emulator-5554 com.example.app\nunreached\n\
+         post_install android emulator-5554 com.example.app"
+    );
+
+    let o = fx.run_mode("install-only", &[], true);
+    assert!(o.ok, "{}", o.stderr);
+    assert_eq!(
+        o.hooks, "post_install android emulator-5554 com.example.app install-only",
+        "install-only builds nothing, so pre_build SHALL NOT run"
+    );
+}
+
+#[test]
+fn a_failing_hook_fails_the_install_and_shows_its_stderr() {
+    let fx = fixture_with(HOOKS);
+    let o = fx.run(&[("HOOK_FAIL", "pre_build")], true);
+    assert!(!o.ok, "a failing pre_build SHALL fail the install");
+    assert!(o.stderr.contains("codegen failed"), "{}", o.stderr);
+    assert!(
+        !o.hooks.contains("unreached"),
+        "the hook SHALL stop at its failing command: {}",
+        o.hooks
+    );
+    assert_eq!(o.gradle_task, "", "nothing SHALL be built");
+
+    let o = fx.run(&[("HOOK_FAIL", "post_install")], true);
+    assert!(!o.ok, "a failing post_install SHALL fail the install");
+    assert!(o.stderr.contains("seeding failed"), "{}", o.stderr);
+}
+
+#[test]
+fn a_script_without_hooks_runs_none() {
+    let o = fixture().run(&[], true);
+    assert!(o.ok, "{}", o.stderr);
+    assert_eq!(o.hooks, "");
+    assert!(!o.stderr.contains("golem_pre_build"), "{}", o.stderr);
 }

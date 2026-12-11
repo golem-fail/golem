@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# golem-install-script: native-ios 1373d1e0b39fdd12
+# golem-install-script: native-ios 5bca14e4ccc2f0b2
 # SPDX-License-Identifier: MIT-0
 # golem install script — native iOS (simulator + physical)
 #
@@ -52,6 +52,18 @@ DEVELOPMENT_TEAM="${DEVELOPMENT_TEAM:-}"
 DERIVED_DATA="${DERIVED_DATA:-./build/DerivedData}"
 
 # ── shared helpers (spliced in by `golem install-script`) ───────────
+
+# Hooks: functions the config block may define. golem_pre_build runs after
+# the dependencies install and before the app builds (not for install-only);
+# golem_post_install runs after the app is installed. Each gets the script's
+# arguments. A failing hook fails the install: `set -e` applies inside it.
+GOLEM_SCRIPT_ARGS=("$@")
+golem_hook() {
+  local hook="golem_$1"
+  declare -F "$hook" >/dev/null || return 0
+  echo "$hook..." >&2
+  "$hook" "${GOLEM_SCRIPT_ARGS[@]}" 1>&2
+}
 
 # Seconds-since-epoch mtime of a path. BSD and GNU `stat` disagree on the
 # flag, and a stale-artifact guard is useless if the call aborts — which is
@@ -240,7 +252,10 @@ golem_ios_build_install() {
   golem_ios_install_app "$7" "$app"
 }
 
+if [[ "$MODE" != "install-only" ]]; then golem_hook pre_build; fi
 golem_ios_build_install "$XCODE_PROJECT" "$XCODE_SCHEME" "$CONFIGURATION" "$XCCONFIG" \
   "$DEVELOPMENT_TEAM" "$DERIVED_DATA" "$DEVICE_UDID" "$MODE"
+
+golem_hook post_install
 
 echo "installed $BUNDLE_ID on $DEVICE_UDID" >&2

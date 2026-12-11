@@ -78,6 +78,7 @@ case "$PLATFORM" in
     APK_ROOT="platforms/android/app/build/outputs/apk"
     if [[ "$MODE" != "install-only" ]]; then
       golem_ensure_deps "$PM_INSTALL"
+      golem_hook pre_build
       BUILD_START_TS=$(date +%s)
       # An up-to-date build leaves the APK unwritten, which the freshness
       # guard cannot tell from a stale one. With the APK gone, `ns build`
@@ -115,6 +116,7 @@ case "$PLATFORM" in
     PRODUCTS_DIRS=("platforms/ios/build/$CONFIGURATION-$SDK" "platforms/ios/Build/$CONFIGURATION-$SDK")
     if [[ "$MODE" != "install-only" ]]; then
       golem_ensure_deps "$PM_INSTALL"
+      golem_hook pre_build
       BUILD_START_TS=$(date +%s)
       for d in "${PRODUCTS_DIRS[@]}"; do rm -rf "$d"/*.app; done
       echo "ns build ios ($BUILD_TYPE, $SDK)..." >&2
@@ -140,5 +142,7 @@ case "$PLATFORM" in
     exit 1
     ;;
 esac
+
+golem_hook post_install
 
 echo "installed $BUNDLE_ID on $DEVICE_ID" >&2

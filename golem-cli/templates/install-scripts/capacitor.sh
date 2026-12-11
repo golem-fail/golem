@@ -90,6 +90,7 @@ fi
 
 if [[ "$MODE" != "install-only" ]]; then
   golem_ensure_deps "$PM_INSTALL"
+  golem_hook pre_build
 
   if [[ -n "$WEB_BUILD" ]]; then
     WEB_BUILD_START=$(date +%s)
@@ -123,5 +124,7 @@ case "$PLATFORM" in
       "$DEVELOPMENT_TEAM" "$DERIVED_DATA" "$DEVICE_ID" "$MODE"
     ;;
 esac
+
+golem_hook post_install
 
 echo "installed $BUNDLE_ID on $DEVICE_ID" >&2

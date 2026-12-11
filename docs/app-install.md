@@ -13,6 +13,7 @@ golem runs the script with four arguments: `$1` platform, `$2` device id, `$3` b
 
 - [Quick start](#quick-start)
   - [Upgrading a script](#upgrading-a-script)
+  - [Hooks](#hooks)
 - [Project-level `[[apps]]` registry](#project-level-apps-registry)
 - [`install_script` forms](#install_script-forms)
 - [Script contract](#script-contract)
@@ -71,6 +72,25 @@ golem install-script --upgrade scripts/install-mobile.sh  # one script
 An upgrade keeps the config block as it is, replaces the rest with this golem's template, and lists any settings the new template reads that the old one didn't. Your version control holds the old copy.
 
 `golem doctor` warns when a script came from an older golem's template, and when it was changed outside its config block. golem runs the script either way. Upgrading a script changed outside its block needs `--force`, which replaces those changes. A script that kept its config block but lost its stamp line counts as changed too, and needs `--template <framework>` as well, since the stamp named it. A script with neither (written by hand, or scaffolded before stamps) has nothing to keep: scaffold a new one with `--force` and copy your settings across.
+
+### Hooks
+
+For a step of your own around the build, define a hook function in the config block instead of editing golem's part, so the script still upgrades:
+
+```bash
+# >>> golem:config
+EXPO_DIR="./mobile"
+golem_pre_build() { pnpm codegen; }
+golem_post_install() { ./scripts/seed-app.sh "$2"; }
+# <<< golem:config
+```
+
+| Hook | When it runs |
+|---|---|
+| `golem_pre_build` | After the script installs the project's dependencies, before it builds the app. Not in `install-only` mode, which builds nothing, nor when the Expo script reuses an EAS build. |
+| `golem_post_install` | After the app is installed on the device. |
+
+A hook runs in the folder the script works in: the app's folder set in the config block (`EXPO_DIR`, `CAP_DIR`, `FLUTTER_DIR` and so on), or the project root for the native iOS and Android scripts. It gets the script's arguments: platform, device id, bundle id and mode. Its output goes to the install log. The script runs under `set -e`, so a command in a hook that fails fails the install, and golem shows its stderr. An undefined hook is skipped.
 
 ## Project-level `[[apps]]` registry
 <!-- summary: Declare each app once in golem.toml [[apps]]; flows inherit it -->

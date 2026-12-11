@@ -54,7 +54,10 @@ DERIVED_DATA="${DERIVED_DATA:-./build/DerivedData}"
 
 {{>ios}}
 
+if [[ "$MODE" != "install-only" ]]; then golem_hook pre_build; fi
 golem_ios_build_install "$XCODE_PROJECT" "$XCODE_SCHEME" "$CONFIGURATION" "$XCCONFIG" \
   "$DEVELOPMENT_TEAM" "$DERIVED_DATA" "$DEVICE_UDID" "$MODE"
+
+golem_hook post_install
 
 echo "installed $BUNDLE_ID on $DEVICE_UDID" >&2

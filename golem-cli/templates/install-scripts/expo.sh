@@ -146,6 +146,7 @@ build_local() {
       fi
       if [[ "$MODE" != "install-only" ]]; then
         golem_ensure_deps "$PM_INSTALL"
+        golem_hook pre_build
         ensure_prebuild ios
         local proj
         local ws
@@ -191,6 +192,7 @@ build_local() {
     android)
       if [[ "$MODE" != "install-only" ]]; then
         golem_ensure_deps "$PM_INSTALL"
+        golem_hook pre_build
         ensure_prebuild android
         echo "building Android (release)..." >&2
         ( cd android && ./gradlew :app:assembleRelease ) 1>&2
@@ -339,5 +341,7 @@ case "$BUILD_MODE" in
     exit 1
     ;;
 esac
+
+golem_hook post_install
 
 echo "installed $BUNDLE_ID on $DEVICE_ID" >&2

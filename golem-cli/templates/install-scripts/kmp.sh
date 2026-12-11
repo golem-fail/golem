@@ -73,6 +73,8 @@ cd "$KMP_DIR"
 
 {{>ios}}
 
+if [[ "$MODE" != "install-only" ]]; then golem_hook pre_build; fi
+
 case "$PLATFORM" in
   android)
     golem_android_build_install . "$ANDROID_MODULE" "$FLAVOR" "$BUILD_TYPE" \
@@ -123,5 +125,7 @@ case "$PLATFORM" in
     exit 1
     ;;
 esac
+
+golem_hook post_install
 
 echo "installed $BUNDLE_ID on $DEVICE_ID" >&2
