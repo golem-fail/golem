@@ -9,7 +9,7 @@ Declare each app once in `golem.toml`. Flows reference by `name` and inherit eve
 name = "app"
 bundle = "com.example.app"
 install_script = { ios = "scripts/install-app-ios.sh", android = "scripts/install-app-android.sh" }
-install_timeout_ms = 900000   # optional override (default 600000 = 10 min)
+install_timeout_ms = 2400000  # optional override (default 1800000 = 30 min)
 ```
 
 ```toml

@@ -23,11 +23,26 @@ use tokio::sync::Mutex;
 use crate::fingerprint::Fingerprint;
 
 /// Default install script timeout if none is configured.
-pub const DEFAULT_INSTALL_TIMEOUT_MS: u64 = 600_000; // 10 min
+pub const DEFAULT_INSTALL_TIMEOUT_MS: u64 = 1_800_000; // 30 min
 
 /// Max stderr lines retained for the error-message tail when an install
 /// script fails or times out.
 const STDERR_TAIL_MAX_LINES: usize = 100;
+
+/// How long a timed-out install waits, after the kill, for the last stderr
+/// lines to arrive.
+const STDERR_DRAIN_AFTER_KILL: Duration = Duration::from_secs(2);
+
+/// `ms` as a person reads a timeout: `30 min`, `90 s` or `200 ms`.
+fn timeout_text(ms: u64) -> String {
+    if ms >= 60_000 && ms.is_multiple_of(60_000) {
+        format!("{} min", ms / 60_000)
+    } else if ms >= 1_000 && ms.is_multiple_of(1_000) {
+        format!("{} s", ms / 1_000)
+    } else {
+        format!("{ms} ms")
+    }
+}
 
 /// Cache key: `(device_udid, bundle_id)`.
 pub type InstallKey = (String, String);
@@ -504,8 +519,12 @@ pub async fn run_install_script(
     // is still running, rather than after it exits.
     let emitter_for_task: Option<DeviceEmitter> = emitter.cloned();
     let app_name_for_task = app_name.to_string();
+    // Shared rather than returned by the task: on a timeout, a grandchild
+    // (a Gradle daemon, say) can hold stderr open after the script is killed,
+    // so the task may never end and the tail must be readable without it.
+    let tail: Arc<std::sync::Mutex<std::collections::VecDeque<String>>> = Arc::default();
+    let tail_for_task = Arc::clone(&tail);
     let stderr_task = tokio::spawn(async move {
-        let mut tail: Vec<String> = Vec::new();
         while let Some(line) = stderr_lines.recv().await {
             if let Some(ref em) = emitter_for_task {
                 em.emit(EventKind::InstallOutput {
@@ -513,19 +532,23 @@ pub async fn run_install_script(
                     line: line.clone(),
                 });
             }
-            tail.push(line);
+            let mut tail = tail_for_task.lock().unwrap_or_else(|e| e.into_inner());
+            tail.push_back(line);
             if tail.len() > STDERR_TAIL_MAX_LINES {
-                tail.remove(0);
+                tail.pop_front();
             }
         }
-        tail
     });
+    let tail_text = || {
+        let tail = tail.lock().unwrap_or_else(|e| e.into_inner());
+        tail.iter().cloned().collect::<Vec<_>>().join("\n")
+    };
 
     let wait_result = tokio::time::timeout(Duration::from_millis(timeout_ms), child.wait()).await;
 
     let (success, exit_code, error_msg, fail_code) = match wait_result {
         Ok(Ok(status)) => {
-            let tail = stderr_task.await.unwrap_or_default();
+            let _ = stderr_task.await;
             if status.success {
                 (
                     true,
@@ -534,7 +557,7 @@ pub async fn run_install_script(
                     golem_events::FailureCode::AppInstallFailed,
                 )
             } else {
-                let tail_str = tail.join("\n");
+                let tail_str = tail_text();
                 let code = status.code;
                 let msg = format!(
                     "install script exited {} for {app_name} on {device_udid}:\n{tail_str}",
@@ -560,13 +583,15 @@ pub async fn run_install_script(
         }
         Err(_elapsed) => {
             let _ = child.kill().await;
-            let _ = stderr_task.await;
+            let _ = tokio::time::timeout(STDERR_DRAIN_AFTER_KILL, stderr_task).await;
             (
                 false,
                 None,
                 Some(format!(
-                    "install script timed out after {}ms for {app_name} on {device_udid}",
-                    timeout_ms
+                    "install script timed out after {} for {app_name} on {device_udid}; \
+                     set install_timeout_ms on the app to allow longer:\n{}",
+                    timeout_text(timeout_ms),
+                    tail_text()
                 )),
                 golem_events::FailureCode::AppInstallTimeout,
             )
@@ -973,13 +998,43 @@ mod tests {
 
         let err = result.expect_err("a child that never exits SHALL time out");
         assert!(
-            format!("{err}").contains("timed out"),
+            format!("{err}").contains("timed out after 200 ms"),
             "SHALL report a timeout: {err}"
         );
         assert!(
             fake.stream_was_killed(),
             "the timed-out child SHALL be killed, not left running"
         );
+    }
+
+    #[tokio::test]
+    async fn a_timeout_names_the_setting_and_keeps_the_stderr_tail() {
+        let script = std::path::Path::new("/does/not/need/to/exist.sh");
+        let key = stream_key(script);
+        let fake = Arc::new(golem_common::command::FakeCommandRunner::new());
+        fake.expect_stream(
+            &key.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+            &["Waiting for build to complete", "build queued"],
+            None,
+        );
+        let _guard = golem_common::command::set_test_runner(Arc::clone(&fake) as Arc<_>);
+
+        let err = run_install_script(&spec(script, &[]), &target(), 200, None)
+            .await
+            .expect_err("a child that never exits SHALL time out");
+        let msg = format!("{err}");
+        assert!(msg.contains("install_timeout_ms"), "{msg}");
+        assert!(
+            msg.contains("Waiting for build to complete\nbuild queued"),
+            "the timeout SHALL carry the stderr tail: {msg}"
+        );
+    }
+
+    #[test]
+    fn a_timeout_reads_in_the_largest_whole_unit() {
+        assert_eq!(timeout_text(DEFAULT_INSTALL_TIMEOUT_MS), "30 min");
+        assert_eq!(timeout_text(90_000), "90 s");
+        assert_eq!(timeout_text(200), "200 ms");
     }
 
     fn spec<'a>(script: &'a std::path::Path, env: &'a [(String, String)]) -> InstallScriptSpec<'a> {
