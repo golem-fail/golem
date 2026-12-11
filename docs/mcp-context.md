@@ -3963,7 +3963,7 @@ A hook runs in the folder the script works in: the app's folder set in the confi
 
 </details>
 
-<details><summary><code>help("install", "apps-registry")</code> · Project-level [[apps]] registry · 1104 chars</summary>
+<details><summary><code>help("install", "apps-registry")</code> · Project-level [[apps]] registry · 1105 chars</summary>
 
 Source: [src/app-install/20-apps-registry.md](src/app-install/20-apps-registry.md)
 
@@ -3978,7 +3978,7 @@ Declare each app once in `golem.toml`. Flows reference by `name` and inherit eve
 name = "app"
 bundle = "com.example.app"
 install_script = { ios = "scripts/install-app-ios.sh", android = "scripts/install-app-android.sh" }
-install_timeout_ms = 900000   # optional override (default 600000 = 10 min)
+install_timeout_ms = 2400000  # optional override (default 1800000 = 30 min)
 ```
 
 ```toml

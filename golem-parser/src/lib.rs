@@ -338,7 +338,7 @@ fn bundle_for<'a>(
 /// name = "app-b"
 /// bundle = "fail.golem.testb"
 /// install_script = { ios = "scripts/install-app-b-ios.sh", android = "scripts/install-app-b-android.sh" }
-/// install_timeout_ms = 900000   # 15 min
+/// install_timeout_ms = 2400000  # 40 min
 ///
 /// # flow.toml
 /// [[flow.apps]]
