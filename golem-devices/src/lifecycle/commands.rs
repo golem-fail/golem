@@ -21,8 +21,10 @@ pub(crate) fn find_xctestrun(dir: &Path) -> Option<String> {
 // Command construction
 // ---------------------------------------------------------------------------
 
-/// Construct the command to boot a device/emulator.
-pub fn boot_command(device: &DeviceInfo) -> Vec<String> {
+/// Construct the command to boot a device/emulator. `headed` gives an
+/// Android emulator a window; a simulator's window is Simulator.app's, which
+/// [`show_simulator_command`] opens.
+pub fn boot_command(device: &DeviceInfo, headed: bool) -> Vec<String> {
     match device.platform {
         Platform::Ios => vec![
             "xcrun".into(),
@@ -30,18 +32,36 @@ pub fn boot_command(device: &DeviceInfo) -> Vec<String> {
             "boot".into(),
             device.udid.clone(),
         ],
-        Platform::Android => vec![
-            "emulator".into(),
-            "-avd".into(),
-            // `emulator -avd` expects the on-disk AVD identifier (no
-            // spaces / parens). For shutdown AVDs, `udid` carries that
-            // value; `name` is the human display name from
-            // `avd.ini.displayname` and may contain spaces.
-            device.udid.clone(),
-            "-no-window".into(),
-            "-no-audio".into(),
-        ],
+        Platform::Android => {
+            let mut cmd: Vec<String> = vec![
+                "emulator".into(),
+                "-avd".into(),
+                // `emulator -avd` expects the on-disk AVD identifier (no
+                // spaces / parens). For shutdown AVDs, `udid` carries that
+                // value; `name` is the human display name from
+                // `avd.ini.displayname` and may contain spaces.
+                device.udid.clone(),
+            ];
+            if !headed {
+                cmd.push("-no-window".into());
+            }
+            cmd.push("-no-audio".into());
+            cmd
+        }
     }
+}
+
+/// Construct the command that opens Simulator.app on a booted simulator, so
+/// it has a window.
+pub fn show_simulator_command(udid: &str) -> Vec<String> {
+    vec![
+        "open".into(),
+        "-a".into(),
+        "Simulator".into(),
+        "--args".into(),
+        "-CurrentDeviceUDID".into(),
+        udid.into(),
+    ]
 }
 
 /// Construct the command to shut down a device/emulator.

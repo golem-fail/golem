@@ -572,18 +572,28 @@ pub fn choose_for_session<'a>(
 
 /// The device and app for a session: [`choose_for_session`], then a boot
 /// when the choice needs one and `boot` allows it. A device golem boots is
-/// marked so that the daemon shuts it down when it exits.
+/// marked so that the daemon shuts it down when it exits. `headed` gives the
+/// device a window: one golem boots gets one, and a booted simulator is
+/// shown in Simulator.app.
 pub async fn select_for_session(
     query: &TargetQuery,
     apps: &[ProjectAppConfig],
     resource_mgr: &golem_devices::resource_manager::ResourceManager,
     boot: bool,
+    headed: bool,
     on_boot: &(dyn Fn(&DeviceInfo) + Send + Sync),
 ) -> Result<Selection> {
     let devices = discover_devices(query.platform()).await;
     let in_use = |d: &DeviceInfo| resource_mgr.port_for(&d.udid).is_some();
     let device = match choose_for_session(&devices, query, &in_use)? {
-        Choice::Ready(d) => d.clone(),
+        Choice::Ready(d) => {
+            // An emulator started with -no-window cannot gain one, so only
+            // a simulator is shown here.
+            if headed && d.platform == golem_devices::Platform::Ios {
+                golem_devices::lifecycle::show_simulator(d).await?;
+            }
+            d.clone()
+        }
         Choice::Boot(d) if !boot => bail!(
             "{} ({}) is shut down and booting is turned off; boot it first",
             d.name,
@@ -591,7 +601,7 @@ pub async fn select_for_session(
         ),
         Choice::Boot(d) => {
             on_boot(d);
-            let booted = golem_devices::lifecycle::boot_device(d).await?;
+            let booted = golem_devices::lifecycle::boot_device(d, headed).await?;
             resource_mgr.mark_golem_booted(booted.clone());
             booted
         }

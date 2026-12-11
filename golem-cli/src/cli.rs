@@ -234,6 +234,12 @@ pub enum McpConfigCommand {
         /// allow, ask or deny
         mode: String,
     },
+    /// Show the device and the browser of each session_open in windows (on)
+    /// or run them hidden (off, the default)
+    Headed {
+        /// on or off
+        state: String,
+    },
 }
 
 #[derive(clap::Args, Debug)]
@@ -292,6 +298,11 @@ pub struct SessionStartArgs {
     /// Use only a device that is already running: never boot one
     #[arg(long)]
     pub no_boot: bool,
+
+    /// Show the device and the browser in windows. An emulator that is
+    /// already running without one stays hidden
+    #[arg(long)]
+    pub headed: bool,
 
     /// The bundle ID of the app
     #[arg(long, conflicts_with = "app")]

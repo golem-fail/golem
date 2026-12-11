@@ -673,6 +673,10 @@ impl GolemMcp {
             Err(e) => return tool_error(format!("{e:#}")),
         };
         msg["policy"] = serde_json::to_value(&policy).unwrap_or_default();
+        msg["headed"] = match self.options.policy.headed() {
+            Ok(on) => serde_json::json!(on),
+            Err(e) => return tool_error(format!("{e:#}")),
+        };
         if self.options.stub {
             msg["stub"] = serde_json::json!(true);
         }
