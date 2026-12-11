@@ -148,7 +148,7 @@ async fn auto_create_ios(
     };
 
     golem_common::diag::info(format!("[devices] Booting {name}..."));
-    boot_device(&device).await
+    boot_device(&device, false).await
 }
 
 async fn auto_create_android(
@@ -235,5 +235,5 @@ async fn auto_create_android(
     };
 
     golem_common::diag::info(format!("[devices] Booting {name}..."));
-    boot_device(&device).await
+    boot_device(&device, false).await
 }

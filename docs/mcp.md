@@ -23,6 +23,7 @@ The tool list and each tool's arguments are in the [CLI reference](cli-reference
   - [Timeouts](#timeouts)
   - [When the client drops the instructions](#when-the-client-drops-the-instructions)
 - [What the LLM may run](#what-the-llm-may-run)
+- [Watching a session](#watching-a-session)
 - [The step notation](#the-step-notation)
 - [The visible tree decides](#the-visible-tree-decides)
 - [Sessions](#sessions)
@@ -401,6 +402,22 @@ delete_http = "deny"
 ```
 
 A project `golem.toml` can have an `[mcp.policy]` too, and `golem mcp --deny shell` or `--ask http` sets one for a client. Both can only make the policy stricter, so a cloned repository cannot allow `bash` for itself. The `session_open` result ends with the policy, for example `policy: http ask, shell ask`.
+
+## Watching a session
+
+golem runs a session's devices and browser without windows. To watch one, for a demo or to see what the LLM does, turn on `headed` for your machine:
+
+```bash
+golem mcp-config headed on
+```
+
+That writes `[mcp] headed = true` in `~/.golem/config.toml`. The setting belongs to the machine, not to the project or to the LLM: a project's `golem.toml` cannot set it, and the tools do not mention it. golem reads it on each `session_open`, so it applies from the next session, with no restart. Then:
+
+- An Android emulator that golem boots has a window.
+- A simulator opens in Simulator.app, also when it was already booted.
+- The browser for `browse_*` steps has a window.
+
+An emulator that is already running without a window stays hidden. Before the session opens, stop it so that golem boots it with a window, or start it yourself from Android Studio. `golem run`, CI and other clients of the daemon keep running hidden.
 
 ## The step notation
 

@@ -12,7 +12,7 @@ use golem_events::CodeExt;
 use super::commands::{
     boot_command, build_companion_command, clear_app_data_commands, create_device_command,
     find_xctestrun, install_app_command, install_companion_command, list_processes_command,
-    port_forward_command, shutdown_command, stale_ios_companion_pids,
+    port_forward_command, show_simulator_command, shutdown_command, stale_ios_companion_pids,
     start_companion_command_with_reg,
 };
 
@@ -103,15 +103,34 @@ async fn run_commands(commands: &[Vec<String>], context: &str) -> Result<()> {
 ///   identifier (`Pixel_3a_3GB_API_34`) to the dynamic emulator serial
 ///   (`emulator-5554`) so subsequent `adb -s <udid>` calls work.
 ///   Timeout 180s — well above typical cold-boot times (~60-120s).
-pub async fn boot_device(device: &DeviceInfo) -> Result<DeviceInfo> {
-    match device.platform {
-        Platform::Ios => boot_ios_and_wait(device).await,
-        Platform::Android => boot_android_and_wait(device).await,
+///
+/// `headed` gives the device a window: an emulator without `-no-window`, a
+/// simulator shown in Simulator.app.
+pub async fn boot_device(device: &DeviceInfo, headed: bool) -> Result<DeviceInfo> {
+    let booted = match device.platform {
+        Platform::Ios => boot_ios_and_wait(device).await?,
+        Platform::Android => boot_android_and_wait(device, headed).await?,
+    };
+    if headed && device.platform == Platform::Ios {
+        show_simulator(&booted).await?;
     }
+    Ok(booted)
+}
+
+/// Open Simulator.app on a booted simulator. Simulator.app shows a
+/// simulator `simctl` booted at any time, so this also works on one that
+/// was booted without a window.
+pub async fn show_simulator(device: &DeviceInfo) -> Result<()> {
+    run_command(
+        &show_simulator_command(&device.udid),
+        &format!("show {} in Simulator.app", device.name),
+    )
+    .await
+    .map(|_| ())
 }
 
 async fn boot_ios_and_wait(device: &DeviceInfo) -> Result<DeviceInfo> {
-    let args = boot_command(device);
+    let args = boot_command(device, false);
     // Older simctl treated `boot` on an already-booted device as a no-op.
     // Recent versions (Xcode 26 / iOS 26) error out with
     // `Unable to boot device in current state: Booted` — which races
@@ -152,7 +171,7 @@ const ANDROID_SERIAL_POLL_INTERVAL_MS: u64 = 500;
 /// on a booting Android emulator, in seconds.
 const ANDROID_BOOT_COMPLETED_POLL_INTERVAL_SECS: u64 = 1;
 
-async fn boot_android_and_wait(device: &DeviceInfo) -> Result<DeviceInfo> {
+async fn boot_android_and_wait(device: &DeviceInfo, headed: bool) -> Result<DeviceInfo> {
     // Snapshot serials *before* spawning so we can identify the new emulator
     // afterwards. Multiple emulators booting in parallel would otherwise
     // race for the same `emulator-NNNN` slot.
@@ -161,7 +180,7 @@ async fn boot_android_and_wait(device: &DeviceInfo) -> Result<DeviceInfo> {
     // `emulator -avd` runs as long as the emulator does, so we spawn it
     // detached. Stdout/stderr are discarded; user-facing diagnostics come
     // from the readiness probes below.
-    let args = boot_command(device);
+    let args = boot_command(device, headed);
     let Some((program, arguments)) = args.split_first() else {
         bail!("boot {}: empty command", device.name);
     };

@@ -16,13 +16,13 @@ mod exec;
 pub use auto_create::auto_create_device;
 pub use commands::{
     boot_command, build_companion_command, clear_app_data_commands, create_device_command,
-    install_app_command, install_companion_command, port_forward_command, shutdown_command,
-    start_companion_command, start_companion_command_with_reg,
+    install_app_command, install_companion_command, port_forward_command, show_simulator_command,
+    shutdown_command, start_companion_command, start_companion_command_with_reg,
 };
 pub use exec::{
     boot_device, build_companion, clear_app_data, create_simulator, install_android_companion,
     install_android_companion_with_main, install_app, run_command_public, setup_adb_reverse,
-    shutdown_device, spawn_companion_with_reg,
+    show_simulator, shutdown_device, spawn_companion_with_reg,
 };
 
 // Re-imported so the inline test module below (which reaches everything via
@@ -92,7 +92,7 @@ mod tests {
     #[test]
     fn ios_boot_command_is_correct() {
         let d = ios_device();
-        let cmd = boot_command(&d);
+        let cmd = boot_command(&d, false);
         assert_eq!(cmd, vec!["xcrun", "simctl", "boot", "AAAA-BBBB-CCCC"]);
     }
 
@@ -106,7 +106,7 @@ mod tests {
             state: DeviceState::Shutdown,
             ..android_device()
         };
-        let cmd = boot_command(&d);
+        let cmd = boot_command(&d, false);
         assert_eq!(
             cmd,
             vec![
@@ -116,6 +116,27 @@ mod tests {
                 "-no-window",
                 "-no-audio"
             ]
+        );
+    }
+
+    #[test]
+    fn headed_android_boot_has_a_window() {
+        let d = DeviceInfo {
+            udid: "Pixel_8_API_34".into(),
+            state: DeviceState::Shutdown,
+            ..android_device()
+        };
+        assert_eq!(
+            boot_command(&d, true),
+            vec!["emulator", "-avd", "Pixel_8_API_34", "-no-audio"]
+        );
+    }
+
+    #[test]
+    fn headed_ios_boot_is_the_same_simctl_boot() {
+        assert_eq!(
+            boot_command(&ios_device(), true),
+            boot_command(&ios_device(), false)
         );
     }
 
@@ -612,7 +633,9 @@ mod tests {
         );
         let _g = set_test_runner(fake.clone());
 
-        let booted = boot_device(&device).await.expect("boot SHALL succeed");
+        let booted = boot_device(&device, false)
+            .await
+            .expect("boot SHALL succeed");
         assert_eq!(booted.state, DeviceState::Booted);
         assert_eq!(booted.udid, device.udid, "iOS keeps its static udid");
         assert_eq!(
@@ -636,6 +659,42 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn headed_ios_boot_opens_simulator_app_once_booted() {
+        let device = ios_device();
+        let fake = std::sync::Arc::new(FakeCommandRunner::new());
+        fake.expect(
+            &["xcrun", "simctl", "boot", "AAAA-BBBB-CCCC"],
+            Canned::ok_stdout(""),
+        );
+        fake.expect(
+            &["xcrun", "simctl", "bootstatus", "AAAA-BBBB-CCCC", "-b"],
+            Canned::ok_stdout(""),
+        );
+        fake.expect(
+            &[
+                "open",
+                "-a",
+                "Simulator",
+                "--args",
+                "-CurrentDeviceUDID",
+                "AAAA-BBBB-CCCC",
+            ],
+            Canned::ok_stdout(""),
+        );
+        let _g = set_test_runner(fake.clone());
+
+        boot_device(&device, true)
+            .await
+            .expect("boot SHALL succeed");
+        let recorded = fake.recorded();
+        assert_eq!(recorded.len(), 3, "{recorded:?}");
+        assert_eq!(
+            recorded[2][0], "open",
+            "Simulator.app opens after bootstatus"
+        );
+    }
+
     // 28b. The "already Booted" (code=405) race — two slots booting the same
     //      shared sim — is treated as success; bootstatus still confirms ready.
     #[tokio::test]
@@ -656,7 +715,7 @@ mod tests {
         );
         let _g = set_test_runner(fake);
 
-        let booted = boot_device(&device)
+        let booted = boot_device(&device, false)
             .await
             .expect("the already-booted race SHALL be treated as success");
         assert_eq!(booted.state, DeviceState::Booted);
@@ -674,7 +733,7 @@ mod tests {
         );
         let _g = set_test_runner(fake.clone());
 
-        let err = boot_device(&device)
+        let err = boot_device(&device, false)
             .await
             .expect_err("a real boot error SHALL propagate");
         assert!(format!("{err:#}").contains("Invalid device"));
@@ -700,7 +759,7 @@ mod tests {
         );
         let _g = set_test_runner(fake);
 
-        let err = boot_device(&device)
+        let err = boot_device(&device, false)
             .await
             .expect_err("bootstatus failure SHALL propagate");
         assert!(format!("{err:#}").contains("bootstatus"));
@@ -744,7 +803,7 @@ mod tests {
         fake.expect(&getprop, Canned::ok_stdout("1\n"));
         let _g = set_test_runner(fake);
 
-        let booted = boot_device(&device)
+        let booted = boot_device(&device, false)
             .await
             .expect("android boot SHALL succeed");
         assert_eq!(booted.state, DeviceState::Booted);

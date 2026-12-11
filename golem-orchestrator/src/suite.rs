@@ -4613,7 +4613,7 @@ async fn find_available_device(
         // Returned DeviceInfo carries the post-boot udid (Android: real
         // emulator-NNNN serial, not the AVD identifier). Subsequent
         // adb-based operations need that to address the device.
-        let booted_device = golem_devices::lifecycle::boot_device(best).await?;
+        let booted_device = golem_devices::lifecycle::boot_device(best, false).await?;
         event_tx.emit(
             golem_events::DeviceId("suite".into()),
             golem_events::EventKind::DeviceAutoBootFinished {

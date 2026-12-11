@@ -55,6 +55,8 @@ pub struct OpenRequest {
     pub stub: bool,
     /// Whether the open runs the app's `install_script`.
     pub install: InstallMode,
+    /// Show the device and the browser in windows, for someone watching.
+    pub headed: bool,
 }
 
 /// Whether a session open installs its app.
@@ -1296,6 +1298,7 @@ async fn open_device(
         &project.apps,
         resource_mgr,
         req.boot,
+        req.headed,
         &boot_phase(status),
     )
     .await?;
@@ -1330,19 +1333,22 @@ async fn open_device(
             .map_err(|_| anyhow::anyhow!("bringing {} to the front timed out", target.bundle))?
             .with_context(|| format!("could not bring {} to the front", target.bundle))?;
     }
-    Ok((
-        Work::from_parts(Parts {
-            device: target.device,
-            bundle: target.bundle,
-            driver,
-            lease: Some(lease),
-            project_root: req.project_root.clone(),
-            apps,
-            child_env: req.child_env.clone(),
+    let mut work = Work::from_parts(Parts {
+        device: target.device,
+        bundle: target.bundle,
+        driver,
+        lease: Some(lease),
+        project_root: req.project_root.clone(),
+        apps,
+        child_env: req.child_env.clone(),
+    });
+    work.browser = Arc::new(tokio::sync::Mutex::new(
+        golem_runner::browser::BrowserSlot::new(golem_runner::browser::BrowserOptions {
+            headless: !req.headed,
+            ..Default::default()
         }),
-        None,
-        install,
-    ))
+    ));
+    Ok((work, None, install))
 }
 
 /// Install the session's app as `req.install` says, when golem.toml gives
@@ -1559,6 +1565,7 @@ async fn open_flow(
             &project.apps,
             &resource_mgr,
             req.boot,
+            req.headed,
             &boot_phase(status),
         )
         .await?;
@@ -1589,6 +1596,7 @@ async fn open_flow(
             pin_udid,
         }),
         no_build: req.install == InstallMode::Never,
+        browser_headed: req.headed,
         ..crate::suite::SuiteConfig::default()
     };
     let (events, subs) = golem_events::channel::event_channel();
@@ -4227,6 +4235,7 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
                 vars: Vec::new(),
                 stub: false,
                 install: InstallMode::Auto,
+                headed: false,
             },
             Arc::new(ResourceManager::new(
                 golem_devices::concurrency::ConcurrencyConfig::default(),
@@ -4290,6 +4299,7 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
             vars: Vec::new(),
             stub: false,
             install,
+            headed: false,
         }
     }
 
@@ -4449,6 +4459,7 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
                 vars,
                 stub: true,
                 install: InstallMode::Auto,
+                headed: false,
             },
             Arc::new(ResourceManager::new(
                 golem_devices::concurrency::ConcurrencyConfig::default(),

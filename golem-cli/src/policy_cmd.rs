@@ -38,6 +38,15 @@ impl PolicySource {
         Ok(policy)
     }
 
+    /// The user config's `[mcp] headed`: show the device and the browser in
+    /// windows. Off with no user config.
+    pub fn headed(&self) -> Result<bool> {
+        match &self.user_config {
+            Some(path) => read_headed(path),
+            None => Ok(false),
+        }
+    }
+
     fn arguments(&self) -> Result<PolicyConfig> {
         let mut config = PolicyConfig::default();
         for (names, mode) in [(&self.ask, Mode::Ask), (&self.deny, Mode::Deny)] {
@@ -66,6 +75,53 @@ fn read_config(path: &Path) -> Result<PolicyConfig> {
             .with_context(|| format!("reading the policy in {}", path.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(PolicyConfig::default()),
         Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
+    }
+}
+
+/// The `[mcp] headed` of the file at `path`; off when there is no file.
+fn read_headed(path: &Path) -> Result<bool> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", path.display())),
+    };
+    let doc: toml::Table = text
+        .parse()
+        .with_context(|| format!("reading {}", path.display()))?;
+    match doc.get("mcp").and_then(|m| m.get("headed")) {
+        None => Ok(false),
+        Some(toml::Value::Boolean(on)) => Ok(*on),
+        Some(other) => bail!(
+            "[mcp] headed in {} is true or false, not {other}",
+            path.display()
+        ),
+    }
+}
+
+/// Write `on` as the `[mcp] headed` of the file at `path`, and keep
+/// everything else in the file.
+fn write_headed(path: &Path, on: bool) -> Result<()> {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let mut doc: toml_edit::DocumentMut = text
+        .parse()
+        .with_context(|| format!("reading {}", path.display()))?;
+    let mcp = doc
+        .entry("mcp")
+        .or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()))
+        .as_table_mut()
+        .context("[mcp] is not a table")?;
+    mcp.insert("headed", toml_edit::value(on));
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(path, doc.to_string()).with_context(|| format!("writing {}", path.display()))
+}
+
+fn on_off(on: bool) -> &'static str {
+    if on {
+        "on"
+    } else {
+        "off"
     }
 }
 
@@ -150,7 +206,22 @@ pub fn run(args: &crate::cli::McpConfigArgs) -> Result<i32> {
                 ..PolicySource::default()
             };
             eprint!("{}", describe(&source.policy(&project_root)?));
+            eprintln!("{:<16} {}", "headed", on_off(source.headed()?));
             eprintln!("(user config: {})", path.display());
+            Ok(0)
+        }
+        Some(crate::cli::McpConfigCommand::Headed { state }) => {
+            let on = match state.as_str() {
+                "on" => true,
+                "off" => false,
+                other => bail!("headed is on or off, not {other:?}"),
+            };
+            write_headed(&path, on)?;
+            eprintln!(
+                "headed {}: the next session_open {} its device and browser",
+                on_off(on),
+                if on { "shows" } else { "hides" }
+            );
             Ok(0)
         }
         Some(crate::cli::McpConfigCommand::Set { name, mode }) => {
@@ -280,5 +351,36 @@ mod tests {
             "{text}"
         );
         assert_eq!(read_config(&path).expect("read back"), config);
+    }
+
+    #[test]
+    fn headed_is_off_until_the_user_config_turns_it_on() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        assert!(!PolicySource::default().headed().expect("no config"));
+        let source = PolicySource {
+            user_config: Some(path.clone()),
+            ..PolicySource::default()
+        };
+        assert!(!source.headed().expect("no file"));
+        std::fs::write(&path, "[mcp.policy]\nshell = \"deny\"\n").expect("write");
+        write_headed(&path, true).expect("on");
+        assert!(source.headed().expect("on"));
+        assert_eq!(
+            read_config(&path).expect("policy").classes.get("shell"),
+            Some(&Mode::Deny),
+            "turning headed on SHALL keep the policy"
+        );
+        write_headed(&path, false).expect("off");
+        assert!(!source.headed().expect("off"));
+    }
+
+    #[test]
+    fn a_headed_that_is_not_a_bool_is_an_error() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[mcp]\nheaded = \"yes\"\n").expect("write");
+        let err = read_headed(&path).expect_err("a string");
+        assert!(format!("{err:#}").contains("true or false"), "{err:#}");
     }
 }
