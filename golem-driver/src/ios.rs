@@ -607,6 +607,45 @@ fn is_safe_container_path(path: &str) -> bool {
         && path.contains("/Containers/Data/Application/")
 }
 
+const CONTAINER_METADATA_PLIST: &str = ".com.apple.mobile_container_manager.metadata.plist";
+
+/// The folders a fresh install's data container holds. A launch recreates only
+/// `Library/` and the folders the system writes itself, so an app that writes
+/// to `Documents/` or `tmp/` without creating it first would fail after a
+/// clear, which a real user never meets.
+const FRESH_CONTAINER_DIRS: &[&str] = &[
+    "Documents",
+    "Library",
+    "Library/Caches",
+    "Library/Preferences",
+    "SystemData",
+    "tmp",
+];
+
+/// Remove every entry of the data container except the container manager's
+/// metadata plist, then recreate the fresh-install folders empty. Recreating
+/// rather than emptying in place also repairs a folder that was already gone.
+fn wipe_data_container(container: &std::path::Path) -> Result<()> {
+    for entry in std::fs::read_dir(container)? {
+        let entry = entry?;
+        if entry.file_name() == CONTAINER_METADATA_PLIST {
+            continue;
+        }
+        let path = entry.path();
+        let removed = if entry.file_type()?.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+        removed.with_context(|| format!("removing {}", path.display()))?;
+    }
+    for dir in FRESH_CONTAINER_DIRS {
+        let path = container.join(dir);
+        std::fs::create_dir_all(&path).with_context(|| format!("creating {}", path.display()))?;
+    }
+    Ok(())
+}
+
 /// Read the companion's `{<key>: bool, "button"?: label, "buttons"?: [label]}`
 /// answer to `/accept-system-alert` or `/dismiss-system-alert`. `button` is
 /// the label it tapped; `buttons` comes only while an alert is up that the
@@ -1257,7 +1296,7 @@ impl PlatformDriver for IosDriver {
         // clear -> relaunch -> assert cycle would be impossible on iOS.
         //
         // Scope: clears the *data* container (Documents, Library — incl. WebKit
-        // localStorage —, tmp) and resets the app's TCC/privacy grants (below),
+        // localStorage —, tmp; see `wipe_data_container`) and resets the app's TCC/privacy grants (below),
         // matching Android `pm clear`'s data + permissions reset. Keychain items
         // and app-group containers live outside the data container and are not
         // cleared — no simctl reset exists for them; irrelevant to apps that
@@ -1292,24 +1331,8 @@ impl PlatformDriver for IosDriver {
             ));
         }
 
-        // Remove every top-level entry except the container manager's metadata
-        // plist; iOS recreates Documents/Library/tmp on the next launch.
-        let container_path = std::path::Path::new(container);
-        for entry in std::fs::read_dir(container_path)
-            .with_context(|| format!("reading data container {container}"))?
-        {
-            let entry = entry?;
-            if entry.file_name() == ".com.apple.mobile_container_manager.metadata.plist" {
-                continue;
-            }
-            let path = entry.path();
-            let removed = if path.is_dir() {
-                std::fs::remove_dir_all(&path)
-            } else {
-                std::fs::remove_file(&path)
-            };
-            removed.with_context(|| format!("clearing {}", path.display()))?;
-        }
+        wipe_data_container(std::path::Path::new(container))
+            .with_context(|| format!("clearing data container {container}"))?;
 
         // Reset the app's TCC/privacy grants so permission state also starts
         // clean (parity with Android `pm clear`). Scoped to this bundle — not a
@@ -1721,6 +1744,59 @@ mod tests {
         );
     }
     use golem_element::Bounds;
+
+    #[test]
+    fn wipe_data_container_keeps_the_plist_and_leaves_the_fresh_install_folders_empty() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path();
+        std::fs::write(root.join(CONTAINER_METADATA_PLIST), b"meta").expect("plist");
+        std::fs::create_dir_all(root.join("Documents/db")).expect("docs");
+        std::fs::write(root.join("Documents/db/store.sqlite"), b"x").expect("file");
+        std::fs::create_dir_all(root.join("Library/Caches/WebKit")).expect("cache");
+        std::fs::create_dir_all(root.join("Library/Preferences")).expect("prefs dir");
+        std::fs::write(root.join("Library/Preferences/com.example.app.plist"), b"p")
+            .expect("prefs");
+        std::fs::create_dir_all(root.join("Library/SplashBoard")).expect("splash");
+        std::fs::write(root.join("stray.txt"), b"s").expect("stray");
+        // tmp/ and SystemData/ already missing, as after an earlier clear.
+
+        wipe_data_container(root).expect("wipe");
+
+        let mut found: Vec<String> = Vec::new();
+        for entry in walk(root) {
+            found.push(
+                entry
+                    .strip_prefix(root)
+                    .expect("under root")
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+        found.sort();
+        let mut want: Vec<String> = FRESH_CONTAINER_DIRS.iter().map(|d| d.to_string()).collect();
+        want.push(CONTAINER_METADATA_PLIST.to_string());
+        want.sort();
+        assert_eq!(
+            found, want,
+            "only the plist and the empty fresh-install folders SHALL remain"
+        );
+        assert_eq!(
+            std::fs::read(root.join(CONTAINER_METADATA_PLIST)).expect("plist kept"),
+            b"meta"
+        );
+    }
+
+    fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut out = Vec::new();
+        for entry in std::fs::read_dir(dir).expect("read_dir") {
+            let path = entry.expect("entry").path();
+            if path.is_dir() {
+                out.extend(walk(&path));
+            }
+            out.push(path);
+        }
+        out
+    }
 
     // -----------------------------------------------------------------------
     // 0. Physical-device refusals name the action and point somewhere useful
