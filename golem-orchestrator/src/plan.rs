@@ -1195,6 +1195,8 @@ mod tests {
 
     fn project_app(name: &str, bundle: &str, script: Option<&str>) -> ProjectAppConfig {
         ProjectAppConfig {
+            dev_server: None,
+            dev_server_env: None,
             name: name.into(),
             bundle: Some(bundle.into()),
             devices: Vec::new(),

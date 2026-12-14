@@ -4369,6 +4369,8 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
 
     fn registry_app(script: Option<&str>) -> golem_parser::ProjectAppConfig {
         golem_parser::ProjectAppConfig {
+            dev_server: None,
+            dev_server_env: None,
             name: "app".into(),
             bundle: Some("com.example.app".into()),
             devices: Vec::new(),
@@ -4489,6 +4491,8 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
         profile: Option<&str>,
     ) -> golem_parser::ProjectAppConfig {
         golem_parser::ProjectAppConfig {
+            dev_server: None,
+            dev_server_env: None,
             name: name.into(),
             bundle: Some(bundle.into()),
             devices: Vec::new(),

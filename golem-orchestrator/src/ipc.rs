@@ -407,6 +407,8 @@ struct ServerShared {
     named: crate::session_ipc::Named,
     /// The cap on the devices that sessions hold.
     session_slots: std::sync::Arc<crate::session::Slots>,
+    /// The dev servers started for `--dev` runs.
+    dev_servers: crate::dev_server::DevServers,
 }
 
 impl OrchestratorServer {
@@ -510,6 +512,7 @@ pub async fn start_server(path: &Path, identity: &Identity) -> Result<Orchestrat
         active_sessions: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
         named: crate::session_ipc::Named::default(),
         session_slots: std::sync::Arc::new(crate::session::Slots::from_env()),
+        dev_servers: crate::dev_server::DevServers::default(),
     };
     let active_clients = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
     let idle_since = std::sync::Arc::new(std::sync::Mutex::new(Some(std::time::Instant::now())));
@@ -654,6 +657,59 @@ async fn handle_client(stream: UnixStream, shared: &ServerShared) {
                             shared.named.clone(),
                             writer.clone(),
                         );
+                    }
+                    Some("dev_server") if greeted => {
+                        let _run = RunGuard::new(&shared.active_runs);
+                        let acquired = match parse_dev_server_request(&json) {
+                            Ok(req) => shared.dev_servers.acquire(&req).await,
+                            Err(e) => Err(e),
+                        };
+                        let (how, lease) = match acquired {
+                            Ok(a) => a,
+                            Err(e) => {
+                                let resp = serde_json::json!({
+                                    "type": "error",
+                                    "message": format!("{e:#}"),
+                                });
+                                let mut w = writer.lock().await;
+                                let _ = w.write_all(&wire_line(&resp)).await;
+                                continue;
+                            }
+                        };
+                        let resp = serde_json::json!({
+                            "type": "dev_server",
+                            "acquired": match how {
+                                crate::dev_server::Acquired::Reused => "reused",
+                                crate::dev_server::Acquired::Joined => "joined",
+                                crate::dev_server::Acquired::Started => "started",
+                            },
+                        });
+                        {
+                            let mut w = writer.lock().await;
+                            let _ = w.write_all(&wire_line(&resp)).await;
+                        }
+                        // The lease lasts as long as the client's connection.
+                        let mut exited = lease.as_ref().map(|l| l.exited.clone());
+                        let mut rest = String::new();
+                        loop {
+                            tokio::select! {
+                                read = reader.read_line(&mut rest) => match read {
+                                    Ok(0) | Err(_) => break,
+                                    Ok(_) => rest.clear(),
+                                },
+                                status = server_exit(&mut exited) => {
+                                    let resp = serde_json::json!({
+                                        "type": "dev_server_exited",
+                                        "status": status,
+                                    });
+                                    let mut w = writer.lock().await;
+                                    let _ = w.write_all(&wire_line(&resp)).await;
+                                    exited = None;
+                                }
+                            }
+                        }
+                        drop(lease);
+                        return;
                     }
                     Some("probe") if greeted => {
                         let resp = match crate::interactive::parse_probe_request(&json) {
@@ -887,6 +943,55 @@ fn parse_submit_config(cfg: &serde_json::Value) -> SubmitConfigFields {
         stub_fail_on_runs,
         profile,
         pin_udids,
+    }
+}
+
+/// A `dev_server` message's request.
+fn parse_dev_server_request(
+    msg: &serde_json::Value,
+) -> Result<crate::dev_server::DevServerRequest> {
+    let port = msg["port"]
+        .as_u64()
+        .and_then(|p| u16::try_from(p).ok())
+        .context("dev_server: missing port")?;
+    let command = msg["command"]
+        .as_str()
+        .context("dev_server: missing command")?
+        .to_string();
+    let env = msg["env"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|pair| {
+            Some((
+                pair.get(0)?.as_str()?.to_string(),
+                pair.get(1)?.as_str()?.to_string(),
+            ))
+        })
+        .collect();
+    Ok(crate::dev_server::DevServerRequest {
+        port,
+        command,
+        env,
+        cwd: PathBuf::from(msg["cwd"].as_str().context("dev_server: missing cwd")?),
+        log: PathBuf::from(msg["log"].as_str().context("dev_server: missing log")?),
+        child_env: parse_child_env(msg),
+    })
+}
+
+/// The exit status of the dev server `exited` watches. Pending for ever when
+/// there is none to watch.
+async fn server_exit(exited: &mut Option<tokio::sync::watch::Receiver<Option<String>>>) -> String {
+    let Some(rx) = exited else {
+        return std::future::pending().await;
+    };
+    let status = rx
+        .wait_for(Option::is_some)
+        .await
+        .map(|s| s.clone().unwrap_or_default());
+    match status {
+        Ok(status) => status,
+        Err(_) => std::future::pending().await,
     }
 }
 

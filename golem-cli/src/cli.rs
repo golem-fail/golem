@@ -677,13 +677,14 @@ pub struct RunArgs {
     #[arg(long = "no-build")]
     pub no_build: bool,
 
-    /// Iterate against a dev server you run yourself (Expo/Metro) instead
-    /// of rebuilding per change. Implies `--no-build`: the dev build
-    /// already on the device is trusted and the install cache is neither
-    /// read nor written. golem waits for the dev server before running and
-    /// fails with H503 if it never answers; the per-flow relaunch then
-    /// re-fetches the current bundle, so a JS edit needs no reinstall.
-    /// golem does not start the bundler — run `npx expo start` yourself.
+    /// Iterate against a JS dev server (Expo/Metro) instead of rebuilding
+    /// per change. Skips the build: a dev build already on the device is
+    /// trusted, and one that is missing is installed by the app's install
+    /// script, which the install cache does not record. golem waits for the
+    /// dev server before running and fails with H503 if it never answers;
+    /// the per-flow relaunch then re-fetches the current bundle, so a JS edit
+    /// needs no reinstall. With an `[[apps]]` `dev_server`, golem starts the
+    /// server when none answers, and stops it after the last `--dev` run.
     #[arg(long)]
     pub dev: bool,
 
