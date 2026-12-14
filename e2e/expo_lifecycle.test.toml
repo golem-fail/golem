@@ -17,3 +17,20 @@ steps = [
   { action = "tap", on_text = "+" },
   { action = "assert_visible", on_text = "1", on_below = "Counter" },
 ]
+
+# Each way golem can start the app again. Under `--dev` with a dev client,
+# a cold start goes through the dev client's link (#630); a launch of the
+# running app only brings it to the front, so its state survives.
+[[block]]
+name = "relaunch"
+steps = [
+  { action = "launch", app = "app-e" },
+  { action = "assert_visible", on_text = "1", on_below = "Counter" },
+  { action = "stop", app = "app-e" },
+  { action = "launch", app = "app-e" },
+  { action = "assert_visible", on_text = "0", on_below = "Counter" },
+  { action = "tap", on_text = "+" },
+  { action = "clear_data", app = "app-e" },
+  { action = "launch", app = "app-e" },
+  { action = "assert_visible", on_text = "0", on_below = "Counter" },
+]

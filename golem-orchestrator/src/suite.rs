@@ -1724,7 +1724,7 @@ async fn execute_flow_run(
                     stub_fail_on_runs: stub_fail_on_runs_c,
                     no_teardown: cfg.no_teardown,
                     browser_headed: cfg.browser_headed,
-                    dev: cfg.dev,
+                    dev: cfg.dev.then_some(cfg.dev_port),
                     child_env: child_env_c,
                     handoff: handoff_c,
                 },
@@ -3722,7 +3722,8 @@ struct FlowRunPolicy {
     stub_fail_on_runs: Option<Vec<u32>>,
     no_teardown: bool,
     browser_headed: bool,
-    dev: bool,
+    /// `--dev`: the dev server's port.
+    dev: Option<u16>,
     child_env: Option<Arc<golem_common::command::ChildEnv>>,
     handoff: Option<HandoffRequest>,
 }

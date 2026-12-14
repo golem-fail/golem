@@ -66,6 +66,18 @@ pub fn effective_timeout(step: &Step, base_timeout_ms: u64) -> u64 {
     computed.min(MAX_AUTO_TIMEOUT_MS)
 }
 
+/// Under `--dev`, a `launch` without an explicit timeout gets the flow-start
+/// launch budget: it may wait on the bundler serving a bundle, as the launch
+/// at flow start does.
+fn dev_launch_timeout(step: &Step, timeout_ms: u64, base_timeout_ms: u64, dev: bool) -> u64 {
+    if !dev || step.action != "launch" || step.timeout.is_some() {
+        return timeout_ms;
+    }
+    let lifecycle =
+        crate::executor::lifecycle_timeout_ms(base_timeout_ms, true).min(MAX_AUTO_TIMEOUT_MS);
+    timeout_ms.max(lifecycle)
+}
+
 /// Whether a `launch` step's `permissions` table sets `permission`.
 fn sets_permission(step: &Step, permission: &str) -> bool {
     step.params
@@ -331,7 +343,12 @@ async fn run_with_policy(
     ctx: &ExecutionContext<'_>,
     apps: &[golem_parser::AppConfig],
 ) -> Result<StepOutcome> {
-    let timeout_ms = effective_timeout(step, base_timeout_ms);
+    let timeout_ms = dev_launch_timeout(
+        step,
+        effective_timeout(step, base_timeout_ms),
+        base_timeout_ms,
+        ctx.dev.is_some(),
+    );
     let max_retries = step.retry.unwrap_or(0);
     let retry_delay_ms = step.retry_delay.unwrap_or(DEFAULT_RETRY_DELAY_MS);
     let if_fail = step.if_fail.as_deref().unwrap_or("error");
@@ -2000,6 +2017,30 @@ mod tests {
     //     path at MAX_AUTO_TIMEOUT_MS; an explicit step.timeout is never
     //     capped.
     // -----------------------------------------------------------------
+    #[test]
+    fn dev_launch_timeout_gives_a_launch_the_lifecycle_budget_under_dev() {
+        let launch = Step {
+            action: "launch".into(),
+            ..Default::default()
+        };
+        let base = effective_timeout(&launch, 5_000);
+        assert_eq!(dev_launch_timeout(&launch, base, 5_000, false), base);
+        assert_eq!(
+            dev_launch_timeout(&launch, base, 5_000, true),
+            crate::executor::lifecycle_timeout_ms(5_000, true)
+        );
+        let pinned = Step {
+            timeout: Some(7_000),
+            ..launch.clone()
+        };
+        assert_eq!(dev_launch_timeout(&pinned, 7_000, 5_000, true), 7_000);
+        let tap = Step {
+            action: "tap".into(),
+            ..Default::default()
+        };
+        assert_eq!(dev_launch_timeout(&tap, 10_000, 5_000, true), 10_000);
+    }
+
     #[test]
     fn effective_timeout_caps_and_saturates() {
         // 1. await_email is 48x; a huge base would overflow an unchecked

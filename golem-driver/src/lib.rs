@@ -81,6 +81,17 @@ pub struct ScreenshotResult {
     pub data: Vec<u8>,
 }
 
+/// The scheme prefix an Expo dev client registers: `exp+<slug>`.
+const EXPO_DEV_CLIENT_SCHEME_PREFIX: &str = "exp+";
+
+/// The `exp+<slug>` scheme among an app's URL schemes, if it has one.
+pub fn expo_dev_client_scheme(schemes: &[String]) -> Option<&str> {
+    schemes.iter().map(String::as_str).find(|s| {
+        s.starts_with(EXPO_DEV_CLIENT_SCHEME_PREFIX)
+            && s.len() > EXPO_DEV_CLIENT_SCHEME_PREFIX.len()
+    })
+}
+
 /// Trait defining all platform interactions (iOS/Android)
 /// Implemented by IosDriver and AndroidDriver, mocked for testing
 #[async_trait]
@@ -163,6 +174,15 @@ pub trait PlatformDriver: Send + Sync {
     /// The bundle id of the app in the foreground. `None` when the driver
     /// cannot tell.
     async fn foreground_app(&self) -> anyhow::Result<Option<String>> {
+        Ok(None)
+    }
+
+    /// The `exp+<slug>` scheme of an installed Expo dev client: an app that
+    /// registers it and carries the dev launcher. A release build of an app
+    /// that depends on `expo-dev-client` registers the scheme too, but has no
+    /// launcher. `None` when the app is not a dev client, or the driver cannot
+    /// tell (a physical iOS device, the stub).
+    async fn dev_client_scheme(&self, _bundle_id: &str) -> anyhow::Result<Option<String>> {
         Ok(None)
     }
 
@@ -516,6 +536,28 @@ mod tests {
     use super::*;
     use golem_element::Bounds;
     use std::sync::Mutex;
+
+    fn schemes(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn dev_client_scheme_finds_the_exp_plus_scheme() {
+        assert_eq!(
+            expo_dev_client_scheme(&schemes(&["com.example.app", "exp+example-app"])),
+            Some("exp+example-app")
+        );
+    }
+
+    #[test]
+    fn dev_client_scheme_is_none_for_an_app_without_one() {
+        assert_eq!(
+            expo_dev_client_scheme(&schemes(&["com.example.app", "exp"])),
+            None
+        );
+        assert_eq!(expo_dev_client_scheme(&schemes(&["exp+"])), None);
+        assert_eq!(expo_dev_client_scheme(&[]), None);
+    }
 
     fn make_element(element_type: &str, bounds: Bounds) -> Element {
         Element {

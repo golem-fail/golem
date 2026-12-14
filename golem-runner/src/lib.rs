@@ -68,6 +68,7 @@ pub mod browser;
 pub mod capture;
 pub mod cleanup;
 pub mod context;
+pub mod dev_client;
 pub mod dev_overlay;
 pub mod device_vars;
 pub mod executor;

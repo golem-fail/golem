@@ -26,6 +26,18 @@ const LIFECYCLE_TIMEOUT_MULTIPLIER: u64 = 5;
 /// dev server that never answers still fails inside a run instead of hanging.
 const DEV_LIFECYCLE_TIMEOUT_MULTIPLIER: u64 = 18;
 
+/// The app-lifecycle stop/launch budget for a flow whose step timeout is
+/// `default_timeout_ms`. Under `--dev` it also leaves a dev client's connect
+/// wait room to fail with its own error before the budget runs out.
+pub(crate) fn lifecycle_timeout_ms(default_timeout_ms: u64, dev: bool) -> u64 {
+    let budget = default_timeout_ms.saturating_mul(lifecycle_timeout_multiplier(dev));
+    if dev {
+        budget.max(crate::dev_client::MIN_LAUNCH_BUDGET_MS)
+    } else {
+        budget
+    }
+}
+
 /// How much of the per-step timeout an app-lifecycle stop/launch may take.
 pub(crate) fn lifecycle_timeout_multiplier(dev: bool) -> u64 {
     if dev {
@@ -371,8 +383,10 @@ async fn launch_first_app(
     bundle: &str,
     timeout: std::time::Duration,
     lifecycle: &str,
+    dev: Option<u16>,
 ) -> Result<()> {
-    let err = match tokio::time::timeout(timeout, driver.launch_app(bundle)).await {
+    let launch = crate::dev_client::launch_app(driver, bundle, dev);
+    let err = match tokio::time::timeout(timeout, launch).await {
         Ok(Ok(_)) => return Ok(()),
         Ok(Err(e)) => e.context(format!(
             "app_lifecycle {lifecycle}: failed to launch {bundle}"
@@ -545,9 +559,10 @@ pub async fn execute_flow<'a>(
     // still finishing its third probe. `× 5` gives headroom for
     // request-routing latency, the off-main watchdog dispatch, and
     // small first-launch slowdowns without uncapping forever.
-    let lifecycle_timeout = std::time::Duration::from_millis(
-        default_timeout_ms * lifecycle_timeout_multiplier(ctx.dev),
-    );
+    let lifecycle_timeout = std::time::Duration::from_millis(lifecycle_timeout_ms(
+        default_timeout_ms,
+        ctx.dev.is_some(),
+    ));
     let resets = matches!(lifecycle, golem_parser::AppLifecycle::Reset) && !apps.is_empty();
     let platform = ctx.platform();
     match lifecycle {
@@ -565,7 +580,7 @@ pub async fn execute_flow<'a>(
             }
             if let Some(app) = apps.first() {
                 let bundle = required_bundle(app, &platform)?;
-                launch_first_app(driver, bundle, lifecycle_timeout, "reset").await?;
+                launch_first_app(driver, bundle, lifecycle_timeout, "reset", ctx.dev).await?;
             }
         }
         golem_parser::AppLifecycle::Launch => {
@@ -574,7 +589,7 @@ pub async fn execute_flow<'a>(
             }
             if let Some(app) = apps.first() {
                 let bundle = required_bundle(app, &platform)?;
-                launch_first_app(driver, bundle, lifecycle_timeout, "launch").await?;
+                launch_first_app(driver, bundle, lifecycle_timeout, "launch", ctx.dev).await?;
             }
         }
         golem_parser::AppLifecycle::Manual => {}
@@ -2363,6 +2378,19 @@ mod tests {
             180_000,
             "the dev launch budget SHALL stay a bounded multiple of the step timeout"
         );
+    }
+
+    #[test]
+    fn a_dev_launch_budget_outlasts_the_dev_client_connect_wait() {
+        // Otherwise the launch times out around the wait, and the error that
+        // names the dev client's link never shows.
+        for step_ms in [1_000, 5_000, 10_000] {
+            assert!(
+                lifecycle_timeout_ms(step_ms, true) >= crate::dev_client::MIN_LAUNCH_BUDGET_MS,
+                "step timeout {step_ms}ms"
+            );
+        }
+        assert_eq!(lifecycle_timeout_ms(1_000, false), 5_000);
     }
 
     // ── startup ANR clear ───────────────────────────────────────────

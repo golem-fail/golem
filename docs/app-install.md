@@ -361,6 +361,8 @@ The script needs `eas-cli` on PATH and an Expo login. In CI, set `EXPO_TOKEN` to
 2. Keep `npx expo start` running.
 3. Run `golem run --dev`. golem skips the build and the install. Each flow relaunches the app, which loads the current bundle from the dev server.
 
+**A dev client works too.** A project that uses `expo-dev-client`, and an EAS development build, have a dev client: at launch it opens its own launcher screen, not the app. golem recognizes one by the `exp+<slug>` URL scheme it registers, read from the installed app. Under `--dev`, each time golem starts the app — before each flow, at a `launch` step that finds it stopped, after `clear_data` or `stop` — it opens the dev client's link to `http://localhost:<dev-port>` instead, and waits until the dev server reports the app's bundle loaded. The link also turns off the developer menu's onboarding screen, its floating Tools button and its menu at launch, which would cover the app. A `launch` step on an app that already runs only brings it to the front, as without `--dev`. So a flow needs no `open_link` step for dev mode, and runs the same with and without `--dev`. If the app does not load its bundle, the launch fails and names the link golem opened.
+
 If the dev server does not answer, golem fails with `H503`. Use `--dev` for local work only: a CI run should test the artifact that ships. It works on simulators and emulators; a physical device also needs `adb reverse tcp:8081 tcp:8081` or a LAN host that the device can reach.
 
 **Broken JS fails with `A501`, not as a failing test:**
