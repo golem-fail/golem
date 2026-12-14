@@ -30,6 +30,7 @@ pub async fn run(args: &SessionArgs) -> Result<i32> {
                 "install": a.install,
                 "boot": !a.no_boot,
                 "headed": a.headed,
+                "profile": a.profile,
                 "project_root": project_root.display().to_string(),
                 "idle_timeout_s": a.idle_timeout,
                 "flow": a.flow.as_ref().map(|f| absolute(f).display().to_string()),

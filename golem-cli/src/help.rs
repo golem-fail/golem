@@ -129,7 +129,110 @@ fn index() -> String {
     for (topic, _, about) in TOPICS {
         out.push_str(&format!("- {topic}: {about}\n"));
     }
+    out.push_str(&format!("- {SESSION_OPEN}: {SESSION_OPEN_ABOUT}\n"));
     out
+}
+
+/// The topic read from the project, not from the docs.
+pub const SESSION_OPEN: &str = "session_open";
+const SESSION_OPEN_ABOUT: &str =
+    "this project's apps and profiles, and session_open's options; with a flow path, that flow's apps";
+
+/// Whether `topic` asks for [`session_open`].
+pub fn is_session_open(topic: &str) -> bool {
+    norm(topic) == norm(SESSION_OPEN)
+}
+
+const SESSION_OPEN_OPTIONS: &str = "\
+app picks one (bundle: an app not listed); profile picks its entry, by default the one with no profile.
+install: \"auto\" (default) installs a missing app; \"always\" rebuilds a build older than the working tree; \"never\" uses the device as it is. A build can take minutes.
+os, type, device pick the device; boot = false uses only a running one.
+flow runs a .test.toml first, as golem run does, and opens where it stops. Its apps come from the flow; profile applies to them.
+  stop_at: stop before block or block:step. run = false: setup only. break_on_failure: open at a failed step.
+  teardown = false: never run its [[teardown]], which otherwise runs at session_close.
+vars, seed: as golem run --var and --seed; act resolves ${name}.
+idle_timeout_s: idle seconds before the session ends (default 1800).
+help(\"session_open\", \"<flow path>\") lists a flow's apps and profiles.
+";
+
+/// `help("session_open")`: the apps and profiles in `project_root`'s
+/// golem.toml, read on each call, then session_open's options. With
+/// `flow`, the apps and profiles of that flow, merged with golem.toml.
+/// A relative `flow` is found from `cwd`, as session_open finds it.
+pub fn session_open(
+    project_root: &std::path::Path,
+    cwd: &std::path::Path,
+    flow: Option<&str>,
+) -> Result<String, String> {
+    use golem_orchestrator::{plan, project::ProjectConfig};
+    let (project, toml) = ProjectConfig::load_from(project_root).map_err(|e| format!("{e:#}"))?;
+    let Some(flow) = flow else {
+        let mut out = match &toml {
+            Some(path) if !project.apps.is_empty() => format!(
+                "apps in {}:\n{}",
+                path.display(),
+                app_table(&plan::summarize_apps(None, &[], &project.apps))
+            ),
+            Some(path) => format!("{} has no [[apps]]: give bundle.\n", path.display()),
+            None => format!(
+                "no golem.toml in or above {}: give bundle, or project.\n",
+                project_root.display()
+            ),
+        };
+        out.push_str(SESSION_OPEN_OPTIONS);
+        return Ok(out);
+    };
+    let path = cwd.join(flow);
+    if !path.is_file() {
+        return Err(format!(
+            "no flow file {flow}: help(\"session_open\", item) takes a flow path; help(\"session_open\") has the options"
+        ));
+    }
+    let apps = plan::flow_app_summaries(&path, &project.apps).map_err(|e| format!("{e:#}"))?;
+    if apps.is_empty() {
+        return Ok(format!("{flow} has no [[flow.apps]].\n"));
+    }
+    Ok(format!(
+        "apps in {flow}, with golem.toml:\n{}profile picks each app's entry; an app without that profile uses its entry with no profile.\n",
+        app_table(&apps)
+    ))
+}
+
+/// One line per app: name, platforms, install script, profiles.
+fn app_table(apps: &[golem_orchestrator::plan::AppSummary]) -> String {
+    let platforms = |p: &[&str]| {
+        if p.is_empty() {
+            "-".to_string()
+        } else {
+            p.join("+")
+        }
+    };
+    let rows: Vec<[String; 4]> = apps
+        .iter()
+        .map(|a| {
+            let install = match a.install_script.as_slice() {
+                [] => "no install_script".to_string(),
+                s if s == a.platforms.as_slice() => "install_script".to_string(),
+                s => format!("install_script ({})", platforms(s)),
+            };
+            let profiles = match (a.profiles.is_empty(), a.default) {
+                (true, _) => String::new(),
+                (false, true) => format!("profiles: {}", a.profile_list()),
+                (false, false) => format!("profiles: {} (no default)", a.profile_list()),
+            };
+            [a.name.clone(), platforms(&a.platforms), install, profiles]
+        })
+        .collect();
+    let width = |i: usize| rows.iter().map(|r| r[i].len()).max().unwrap_or(0);
+    let (w0, w1, w2) = (width(0), width(1), width(2));
+    rows.iter()
+        .map(|r| {
+            format!("  {:w0$}  {:w1$}  {:w2$}  {}", r[0], r[1], r[2], r[3])
+                .trim_end()
+                .to_string()
+                + "\n"
+        })
+        .collect()
 }
 
 /// `get_http` and `get-http`, `Tap` and `tap`, are the same name.
@@ -783,5 +886,95 @@ mod tests {
             help(Some("act"), Some("bash")).is_ok(),
             "without a policy, every action SHALL answer"
         );
+    }
+
+    const PROJECT: &str = r#"
+[[apps]]
+name = "app"
+bundle = "com.example.app"
+install_script = "scripts/install.sh"
+
+[[apps]]
+name = "app"
+profile = "eas"
+bundle = "com.example.app"
+install_script = "scripts/eas.sh"
+
+[[apps]]
+name = "web"
+bundle = { ios = "com.example.web" }
+"#;
+
+    fn project() -> tempfile::TempDir {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("golem.toml"), PROJECT).expect("write golem.toml");
+        dir
+    }
+
+    #[test]
+    fn session_open_help_lists_the_project_apps_then_the_options() {
+        let dir = project();
+        let answer = session_open(dir.path(), dir.path(), None).expect("answer");
+        let toml = dir
+            .path()
+            .canonicalize()
+            .expect("canonical")
+            .join("golem.toml");
+        assert!(
+            answer.starts_with(&format!(
+                "apps in {}:\n  app  ios+android  install_script     profiles: eas\n  web  ios          no install_script\n",
+                toml.display()
+            )),
+            "{answer}"
+        );
+        assert!(answer.ends_with(SESSION_OPEN_OPTIONS), "{answer}");
+    }
+
+    #[test]
+    fn session_open_help_reads_golem_toml_on_each_call() {
+        let dir = project();
+        let before = session_open(dir.path(), dir.path(), None).expect("answer");
+        assert!(!before.contains("staging"));
+        let more = format!("{PROJECT}\n[[apps]]\nname = \"web\"\nprofile = \"staging\"\n");
+        std::fs::write(dir.path().join("golem.toml"), more).expect("write golem.toml");
+        let after = session_open(dir.path(), dir.path(), None).expect("answer");
+        assert!(
+            after.contains("web  ios          no install_script  profiles: staging"),
+            "{after}"
+        );
+    }
+
+    #[test]
+    fn session_open_help_for_a_flow_lists_its_apps_with_flow_only_profiles() {
+        let dir = project();
+        std::fs::write(
+            dir.path().join("f.test.toml"),
+            "[flow]\nname = \"f\"\n\n[[flow.apps]]\nname = \"app\"\n\n[[flow.apps]]\nname = \"app\"\nprofile = \"preview\"\n",
+        )
+        .expect("write flow");
+        let answer = session_open(dir.path(), dir.path(), Some("f.test.toml")).expect("answer");
+        assert_eq!(
+            answer,
+            "apps in f.test.toml, with golem.toml:\n  app  ios+android  install_script  profiles: preview, eas\n\
+             profile picks each app's entry; an app without that profile uses its entry with no profile.\n"
+        );
+        let err = session_open(dir.path(), dir.path(), Some("install")).expect_err("not a flow");
+        assert!(err.contains("takes a flow path"), "{err}");
+    }
+
+    #[test]
+    fn session_open_help_without_a_golem_toml_still_gives_the_options() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let answer = session_open(dir.path(), dir.path(), None).expect("answer");
+        assert!(answer.starts_with("no golem.toml in or above"), "{answer}");
+        assert!(answer.ends_with(SESSION_OPEN_OPTIONS));
+    }
+
+    #[test]
+    fn the_index_lists_session_open() {
+        assert!(help(None, None)
+            .expect("index")
+            .contains(&format!("- {SESSION_OPEN}: ")));
+        assert!(is_session_open("session-open"));
     }
 }

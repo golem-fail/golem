@@ -312,6 +312,11 @@ pub struct SessionStartArgs {
     #[arg(long)]
     pub app: Option<String>,
 
+    /// The app's [[apps]] entry with this profile, as `golem run --profile`;
+    /// without it, the entry with no profile. With --flow, for the flow's apps
+    #[arg(long)]
+    pub profile: Option<String>,
+
     /// Run this flow first, as `golem run` would, and open the session where it stops
     #[arg(long)]
     pub flow: Option<std::path::PathBuf>,

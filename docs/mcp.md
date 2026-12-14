@@ -51,6 +51,10 @@ Each client starts the command `golem` with the argument `mcp` on the machine th
 
 **The app.** When the app is not on the device and `golem.toml` gives it an `install_script`, `session_open` runs the script first, so a fresh clone needs no `golem run` before the first session. A build can take minutes; the open answers `pending` meanwhile. An app that is on the device is left as it is, with its data, and the result says when golem installed it from other source than the working tree. A session opened from a flow installs as `golem run` does. `install = "always"` rebuilds it, and `install = "never"` uses the device as it is.
 
+**Profiles.** When `golem.toml` gives an app several `[[apps]]` entries told apart by `profile`, for example a local build and an `eas` one, `session_open(profile = "eas")` uses that entry, as `golem run --profile eas` does. Without `profile`, the session uses the entry with no profile, wherever it is in the file. With `flow`, the profile picks the entry of each of the flow's apps. A profile that the app, or for a flow every one of its apps, lacks is an error that lists the profiles there are. When an open installs the default entry of an app that has profiles, the result says so: `install: installed app (no profile; eas exists)`.
+
+**Discovery.** The `session_open` description stays short and points to `help("session_open")`. That help reads `golem.toml` on each call and lists the project's apps, their platforms, install scripts and profiles, then the options of `session_open`. `help("session_open", "e2e/login.test.toml")` lists the apps of that flow, with the profiles its `[[flow.apps]]` add.
+
 **Apps that do not get your shell `PATH`.** An editor or desktop app that starts from the Dock or a launcher may not get your shell `PATH`. Then it cannot find `golem`, and golem cannot find `adb` or `xcrun`. In such a client, set `command` to the output of `which golem`, and set `PATH` and `ANDROID_HOME` in the server's `env` (see [Claude Desktop](#claude-desktop)). `--print-config desktop` and `--print-config zed` write these values for you.
 
 ### Terminal agents
@@ -438,6 +442,7 @@ Select by `on_text`, the text that a user reads. Use `on_accessibility_label` on
 | Call | Answer |
 |------|--------|
 | `help()` | The topics: `act`, `selectors`, `flow`, `fake`, `codes` |
+| `help("session_open")` | This project's apps and profiles, read from `golem.toml`, and the options of `session_open`; with a flow path, that flow's apps |
 | `help("act")` | The step notation, the common actions, and each group of actions |
 | `help("act", "browser")` | One group, as a list of its actions |
 | `help("act", "tap")` | One action: its fields and examples |

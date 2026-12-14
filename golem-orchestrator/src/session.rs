@@ -57,6 +57,8 @@ pub struct OpenRequest {
     pub install: InstallMode,
     /// Show the device and the browser in windows, for someone watching.
     pub headed: bool,
+    /// The `[[apps]]` profile to use, as `golem run --profile`.
+    pub profile: Option<String>,
 }
 
 /// Whether a session open installs its app.
@@ -1293,9 +1295,14 @@ async fn open_device(
     status: &Arc<Mutex<Status>>,
 ) -> Result<(Work, Option<String>, Option<String>)> {
     let (project, _) = crate::project::ProjectConfig::load_from(&req.project_root)?;
+    let apps = crate::plan::pick_project_apps(
+        &project.apps,
+        req.profile.as_deref(),
+        target_app(&req.query, &project.apps).as_deref(),
+    )?;
     let selection = target::select_for_session(
         &req.query,
-        &project.apps,
+        &apps,
         resource_mgr,
         req.boot,
         req.headed,
@@ -1307,6 +1314,7 @@ async fn open_device(
     // XCTest session.
     let install = install_on_open(
         req,
+        &apps,
         &project.apps,
         &selection.device,
         &selection.bundle,
@@ -1315,7 +1323,7 @@ async fn open_device(
     )
     .await?;
     let target = target::connect(selection).await?;
-    let mut apps = crate::interactive::app_configs(&project.apps);
+    let mut apps = crate::interactive::app_configs(&apps);
     // The app the session targets first, so its bundle is the one reported.
     if let Some(i) = apps
         .iter()
@@ -1359,6 +1367,7 @@ async fn open_device(
 async fn install_on_open(
     req: &OpenRequest,
     apps: &[golem_parser::ProjectAppConfig],
+    all_apps: &[golem_parser::ProjectAppConfig],
     device: &golem_devices::DeviceInfo,
     bundle: &str,
     install_cache: &golem_runner::installer::InstallCache,
@@ -1468,7 +1477,54 @@ async fn install_on_open(
         &events,
     )
     .await?;
-    Ok(Some(format!("installed {}", app.name)))
+    Ok(Some(installed_note(
+        &app.name,
+        req.profile.as_deref(),
+        all_apps,
+    )))
+}
+
+/// What an install on open reports. When it built an app's default entry
+/// and the app has profiles, it says so: an open that should have named
+/// one has just spent a build.
+fn installed_note(
+    name: &str,
+    profile: Option<&str>,
+    all_apps: &[golem_parser::ProjectAppConfig],
+) -> String {
+    let profiles: Vec<&str> = all_apps
+        .iter()
+        .filter(|a| a.name == name)
+        .filter_map(|a| a.profile.as_deref())
+        .collect();
+    match profile {
+        None if !profiles.is_empty() => format!(
+            "installed {name} (no profile; {} exists)",
+            profiles.join(", ")
+        ),
+        _ => format!("installed {name}"),
+    }
+}
+
+/// The golem.toml app a session open without a flow targets: the one it
+/// names, the one whose bundle it gives, or the only one.
+fn target_app(query: &TargetQuery, apps: &[golem_parser::ProjectAppConfig]) -> Option<String> {
+    if let Some(name) = &query.app {
+        return Some(name.clone());
+    }
+    if let Some(bundle) = &query.bundle {
+        return apps
+            .iter()
+            .find(|a| {
+                a.bundle
+                    .as_ref()
+                    .is_some_and(|b| b.ids().contains(&bundle.as_str()))
+            })
+            .map(|a| a.name.clone());
+    }
+    let mut names = apps.iter().map(|a| a.name.as_str());
+    let first = names.next()?;
+    names.all(|n| n == first).then(|| first.to_string())
 }
 
 /// What a session open does about an app that has an install script.
@@ -1539,6 +1595,7 @@ async fn open_flow(
     let (slot, warnings) = check_flow(
         &path,
         &project.apps,
+        req.profile.as_deref(),
         &req.project_root,
         if stub {
             Some(
@@ -1597,6 +1654,7 @@ async fn open_flow(
         }),
         no_build: req.install == InstallMode::Never,
         browser_headed: req.headed,
+        profile: req.profile.clone(),
         ..crate::suite::SuiteConfig::default()
     };
     let (events, subs) = golem_events::channel::event_channel();
@@ -1698,6 +1756,7 @@ fn flow_query(query: &TargetQuery, slot: &crate::plan::DeviceSlot) -> TargetQuer
 async fn check_flow(
     path: &std::path::Path,
     apps: &[golem_parser::ProjectAppConfig],
+    profile: Option<&str>,
     project_root: &std::path::Path,
     platform: Option<golem_devices::Platform>,
     stop_at: Option<&golem_runner::context::StopAt>,
@@ -1706,6 +1765,9 @@ async fn check_flow(
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     let warnings = crate::plan::check_flow_text(&text, path, project_root)
         .with_context(|| path.display().to_string())?;
+    if let Some(p) = profile {
+        crate::plan::check_profile_known(p, &crate::plan::flow_app_summaries(path, apps)?)?;
+    }
     let planned = crate::plan::plan(
         &[path.to_path_buf()],
         apps,
@@ -1713,7 +1775,7 @@ async fn check_flow(
         platform,
         None,
         1,
-        None,
+        profile,
         false,
     )
     .await?;
@@ -4236,6 +4298,7 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
                 stub: false,
                 install: InstallMode::Auto,
                 headed: false,
+                profile: None,
             },
             Arc::new(ResourceManager::new(
                 golem_devices::concurrency::ConcurrencyConfig::default(),
@@ -4300,6 +4363,7 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
             stub: false,
             install,
             headed: false,
+            profile: None,
         }
     }
 
@@ -4346,7 +4410,8 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
         let status = Arc::new(Mutex::new(Status::Ended(String::new())));
         install_on_open(
             &install_req(install),
-            &[app],
+            std::slice::from_ref(&app),
+            std::slice::from_ref(&app),
             device,
             "com.example.app",
             &golem_runner::installer::InstallCache::new(),
@@ -4418,6 +4483,69 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
         );
     }
 
+    fn profiled_app(
+        name: &str,
+        bundle: &str,
+        profile: Option<&str>,
+    ) -> golem_parser::ProjectAppConfig {
+        golem_parser::ProjectAppConfig {
+            name: name.into(),
+            bundle: Some(bundle.into()),
+            devices: Vec::new(),
+            install_script: None,
+            install_timeout_ms: None,
+            install_env: None,
+            profile: profile.map(Into::into),
+        }
+    }
+
+    #[test]
+    fn an_install_of_the_default_entry_names_the_profiles_it_passed_over() {
+        let apps = [
+            profiled_app("app-b", "com.example.b", None),
+            profiled_app("app-b", "com.example.b", Some("eas")),
+            profiled_app("plain", "com.example.p", None),
+        ];
+        assert_eq!(
+            installed_note("app-b", None, &apps),
+            "installed app-b (no profile; eas exists)"
+        );
+        assert_eq!(
+            installed_note("app-b", Some("eas"), &apps),
+            "installed app-b"
+        );
+        assert_eq!(installed_note("plain", None, &apps), "installed plain");
+    }
+
+    #[test]
+    fn a_session_targets_the_named_app_the_app_of_its_bundle_or_the_only_app() {
+        let apps = [
+            profiled_app("a", "com.example.a", Some("eas")),
+            profiled_app("a", "com.example.a", None),
+            profiled_app("b", "com.example.b", None),
+        ];
+        let query = |app: Option<&str>, bundle: Option<&str>| TargetQuery {
+            app: app.map(Into::into),
+            bundle: bundle.map(Into::into),
+            ..TargetQuery::default()
+        };
+        assert_eq!(
+            target_app(&query(Some("b"), None), &apps).as_deref(),
+            Some("b")
+        );
+        assert_eq!(
+            target_app(&query(None, Some("com.example.a")), &apps).as_deref(),
+            Some("a")
+        );
+        assert_eq!(target_app(&query(None, Some("com.example.x")), &apps), None);
+        assert_eq!(target_app(&query(None, None), &apps), None);
+        assert_eq!(
+            target_app(&query(None, None), &apps[..2]).as_deref(),
+            Some("a"),
+            "one app with two entries is the only app"
+        );
+    }
+
     #[test]
     fn the_install_mode_parses_its_three_names() {
         assert_eq!(
@@ -4460,6 +4588,7 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
                 stub: true,
                 install: InstallMode::Auto,
                 headed: false,
+                profile: None,
             },
             Arc::new(ResourceManager::new(
                 golem_devices::concurrency::ConcurrencyConfig::default(),

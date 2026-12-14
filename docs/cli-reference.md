@@ -334,7 +334,7 @@ golem mcp-config headed on|off    # show sessions in windows; see "Watching a se
 Keep a device session open between shell commands. A session keeps the device, the variables and a flow draft until it stops. The daemon holds the session, so each command is a new process.
 
 ```bash
-golem session start [--name <NAME>] [--os …] [--type …] [--device …] [--no-boot] [--headed] [--app …] [--flow <FILE> …]
+golem session start [--name <NAME>] [--os …] [--type …] [--device …] [--no-boot] [--headed] [--app …] [--profile <NAME>] [--flow <FILE> …]
 golem session do '{ action = "tap", on_text = "Sign in" }' [--comment <TEXT>] [--tree] [--output toon|json]
 golem session probe '{ on_text = "Sign in" }' [--timeout <MS>] [--output toon|json]
 golem session tree [--full] [--output toon|json]
@@ -347,7 +347,7 @@ golem session list
 
 | Command | Description |
 |---------|-------------|
-| `start` | Open a session. `--os`, `--type`, `--device`, `--no-boot`, `--bundle` and `--app` work as the `session_open` arguments of [`golem mcp`](#golem-mcp). `--idle-timeout <SECS>` defaults to 1800, and `--install auto|always|never` works as `install`. `--headed` shows the device and the browser in windows, as [`headed`](mcp.md#watching-a-session) does for `golem mcp`. With `--flow`, golem first runs that flow as `golem run` would and opens the session where it stops; `--stop-at`, `--break-on-failure`, `--no-teardown` and `--var KEY=VALUE` work as in the MCP `session_open` |
+| `start` | Open a session. `--os`, `--type`, `--device`, `--no-boot`, `--bundle` and `--app` work as the `session_open` arguments of [`golem mcp`](#golem-mcp). `--idle-timeout <SECS>` defaults to 1800, and `--install auto|always|never` works as `install`. `--headed` shows the device and the browser in windows, as [`headed`](mcp.md#watching-a-session) does for `golem mcp`. `--profile <NAME>` uses the app's `[[apps]]` entry with that profile, as `profile` does in [`session_open`](mcp.md#setup); without it, the entry with no profile. With `--flow`, golem first runs that flow as `golem run` would and opens the session where it stops; `--stop-at`, `--break-on-failure`, `--no-teardown` and `--var KEY=VALUE` work as in the MCP `session_open` |
 | `do` | Run one step, with the session's variables, as a step in a flow runs. A step that passes goes into the draft, with `--comment` above it. The exit code is 1 when the step fails |
 | `probe`, `tree` | As `golem probe` and `golem tree`, on the session's device |
 | `screenshot` | Write the screen to a PNG file |
