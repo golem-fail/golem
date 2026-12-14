@@ -344,6 +344,7 @@ async fn open(msg: &serde_json::Value, home: &Home, resources: &Resources) -> se
                 .unwrap_or_default(),
             stub,
             headed: msg["headed"].as_bool().unwrap_or(false),
+            profile: msg["profile"].as_str().map(str::to_string),
             install,
         },
         resource_mgr.clone(),

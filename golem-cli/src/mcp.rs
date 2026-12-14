@@ -169,12 +169,13 @@ pub struct OpenParams {
     pub bundle: Option<String>,
     /// App name in golem.toml [[apps]].
     pub app: Option<String>,
+    /// The app's [[apps]] entry with this profile; see help("session_open").
+    pub profile: Option<String>,
     /// Dir with golem.toml. Default: server's project.
     pub project: Option<String>,
     /// Idle seconds before the session ends. Default 1800.
     pub idle_timeout_s: Option<u64>,
-    /// Run this .test.toml first, as golem run does; session opens where it
-    /// stops. Its [[teardown]] runs at session_close.
+    /// Run this .test.toml first; open where it stops.
     pub flow: Option<String>,
     /// With flow: stop before block or block:step.
     pub stop_at: Option<String>,
@@ -189,8 +190,7 @@ pub struct OpenParams {
     pub vars: Option<std::collections::BTreeMap<String, String>>,
     /// Fake data seed, as golem run --seed: replays a run's data.
     pub seed: Option<u64>,
-    /// "auto" (default): install the app if missing, never over one there.
-    /// "always": rebuild a stale build. "never": skip.
+    /// "auto" (default), "always" or "never".
     pub install: Option<String>,
 }
 
@@ -632,7 +632,7 @@ impl GolemMcp {
     }
 
     #[tool(
-        description = "Open a session on one device and app, and bring the app to the front. Prefers a running device that fits; else boots one. Runs the app's golem.toml install_script when the app is missing (a build can take minutes); an installed app is left as it is. Ends at session_close, server stop, or idle_timeout_s."
+        description = "Open a session on one device and app, and bring the app to the front. Call help(\"session_open\") first: this project's apps, profiles and options."
     )]
     async fn session_open(
         &self,
@@ -664,6 +664,7 @@ impl GolemMcp {
             "vars": p.vars,
             "seed": p.seed,
             "install": p.install,
+            "profile": p.profile,
             "wait_ms": self.soft_timeout().as_millis() as u64,
         });
         // Read on each open, so a change with golem mcp-config applies to
@@ -1201,6 +1202,17 @@ impl GolemMcp {
         Parameters(p): Parameters<HelpParams>,
     ) -> Result<CallToolResult, ErrorData> {
         use golem_parser::policy::Mode;
+        if p.topic.as_deref().is_some_and(crate::help::is_session_open) {
+            let cwd = std::env::current_dir().unwrap_or_else(|_| self.options.project_root.clone());
+            return match crate::help::session_open(
+                &self.options.project_root,
+                &cwd,
+                p.item.as_deref(),
+            ) {
+                Ok(answer) => text(answer),
+                Err(why) => tool_error(why),
+            };
+        }
         let policy = self
             .policy
             .lock()

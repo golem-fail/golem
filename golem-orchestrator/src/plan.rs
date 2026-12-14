@@ -980,6 +980,195 @@ pub fn resolve_app_profiles(
     Ok(notes)
 }
 
+/// An app as a session open sees it: every `[[apps]]` entry of its name,
+/// across the flow and golem.toml.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppSummary {
+    pub name: String,
+    /// Platforms some entry gives a bundle id for.
+    pub platforms: Vec<&'static str>,
+    /// Platforms some entry gives an install script for.
+    pub install_script: Vec<&'static str>,
+    /// Its profiles, in file order.
+    pub profiles: Vec<String>,
+    /// Whether it has an entry with no profile.
+    pub default: bool,
+}
+
+impl AppSummary {
+    /// Whether an open with `profile` finds an entry for this app.
+    pub fn has(&self, profile: Option<&str>) -> bool {
+        match profile {
+            Some(p) => self.profiles.iter().any(|q| q == p),
+            None => self.default,
+        }
+    }
+
+    /// `eas, staging`, or `none`.
+    pub fn profile_list(&self) -> String {
+        if self.profiles.is_empty() {
+            "none".to_string()
+        } else {
+            self.profiles.join(", ")
+        }
+    }
+}
+
+const PLATFORMS: [&str; 2] = ["ios", "android"];
+
+/// An `[[apps]]` entry's name, bundle, install script and profile.
+type EntryKey<'a> = (
+    &'a str,
+    Option<&'a golem_parser::BundleId>,
+    Option<&'a golem_parser::InstallScriptValue>,
+    Option<&'a str>,
+);
+
+/// The apps `names` lists (every app, flow ones first, when `None`), each
+/// with what its flow and golem.toml entries give it.
+pub fn summarize_apps(
+    names: Option<&[String]>,
+    flow_apps: &[AppConfig],
+    project_apps: &[ProjectAppConfig],
+) -> Vec<AppSummary> {
+    let entries: Vec<EntryKey<'_>> = flow_apps
+        .iter()
+        .map(|a| {
+            (
+                a.name.as_str(),
+                a.bundle.as_ref(),
+                a.install_script.as_ref(),
+                a.profile.as_deref(),
+            )
+        })
+        .chain(project_apps.iter().map(|a| {
+            (
+                a.name.as_str(),
+                a.bundle.as_ref(),
+                a.install_script.as_ref(),
+                a.profile.as_deref(),
+            )
+        }))
+        .collect();
+    let mut order: Vec<String> = Vec::new();
+    for (name, ..) in &entries {
+        if !order.iter().any(|n| n == name) {
+            order.push(name.to_string());
+        }
+    }
+    let names = names.map_or(order, <[String]>::to_vec);
+    names
+        .into_iter()
+        .map(|name| {
+            let mine: Vec<_> = entries.iter().filter(|e| e.0 == name).collect();
+            let mut profiles: Vec<String> = Vec::new();
+            for p in mine.iter().filter_map(|e| e.3) {
+                if !profiles.iter().any(|q| q == p) {
+                    profiles.push(p.to_string());
+                }
+            }
+            AppSummary {
+                platforms: PLATFORMS
+                    .into_iter()
+                    .filter(|p| {
+                        mine.iter()
+                            .any(|e| e.1.is_some_and(|b| b.for_platform(p).is_some()))
+                    })
+                    .collect(),
+                install_script: PLATFORMS
+                    .into_iter()
+                    .filter(|p| {
+                        mine.iter()
+                            .any(|e| e.2.is_some_and(|s| s.for_platform(p).is_some()))
+                    })
+                    .collect(),
+                default: mine.iter().any(|e| e.3.is_none()),
+                profiles,
+                name,
+            }
+        })
+        .collect()
+}
+
+/// The apps the flow at `path` uses, with their profiles from the flow's
+/// `[[flow.apps]]` and from golem.toml, without resolving any profile.
+pub fn flow_app_summaries(
+    path: &Path,
+    project_apps: &[ProjectAppConfig],
+) -> Result<Vec<AppSummary>> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("reading flow file {}", path.display()))?;
+    let flow =
+        parse_flow(&text).with_context(|| format!("parsing flow file {}", path.display()))?;
+    let mut names: Vec<String> = Vec::new();
+    for a in &flow.flow.apps {
+        if !names.iter().any(|n| n == &a.name) {
+            names.push(a.name.clone());
+        }
+    }
+    Ok(summarize_apps(Some(&names), &flow.flow.apps, project_apps))
+}
+
+/// `profile` must name an entry of some app the open uses, so that a
+/// session never quietly falls back to another build.
+pub fn check_profile_known(profile: &str, apps: &[AppSummary]) -> Result<()> {
+    if apps.iter().any(|a| a.has(Some(profile))) {
+        return Ok(());
+    }
+    let listed: Vec<String> = apps
+        .iter()
+        .map(|a| format!("{} ({})", a.name, a.profile_list()))
+        .collect();
+    anyhow::bail!(
+        "unknown profile \"{profile}\"; profiles by app: {}",
+        if listed.is_empty() {
+            "no apps".to_string()
+        } else {
+            listed.join("; ")
+        }
+    )
+}
+
+/// One golem.toml entry per app for a session open with no flow, picked as
+/// [`resolve_app_profiles`] picks for a flow: the `profile` entry, else the
+/// entry with no profile, whatever the order in the file. `target` is the
+/// app the open names: it must have the entry the pick needs.
+pub fn pick_project_apps(
+    apps: &[ProjectAppConfig],
+    profile: Option<&str>,
+    target: Option<&str>,
+) -> Result<Vec<ProjectAppConfig>> {
+    check_no_dup_keys(
+        apps.iter().map(|p| (p.name.as_str(), p.profile.as_deref())),
+        "golem.toml [[apps]]",
+    )?;
+    let summaries = summarize_apps(None, &[], apps);
+    let target = target.and_then(|t| summaries.iter().find(|a| a.name == t));
+    match (target, profile) {
+        (Some(app), Some(p)) if !app.has(Some(p)) => anyhow::bail!(
+            "app \"{}\" has no profile \"{p}\"; its profiles: {}",
+            app.name,
+            app.profile_list()
+        ),
+        (Some(app), None) if !app.has(None) => anyhow::bail!(
+            "app \"{}\" has only profile entries ({}); open it with one of them as profile",
+            app.name,
+            app.profile_list()
+        ),
+        (None, Some(p)) => check_profile_known(p, &summaries)?,
+        _ => {}
+    }
+    Ok(summaries
+        .iter()
+        .filter_map(|s| {
+            let key = if s.has(profile) { profile } else { None };
+            apps.iter()
+                .find(|a| a.name == s.name && a.profile.as_deref() == key)
+                .cloned()
+        })
+        .collect())
+}
+
 mod expand;
 
 use expand::expand_flow;
@@ -3643,6 +3832,167 @@ on_text = "Submit"
         assert!(
             result.is_err(),
             "override to a platform with no booted device SHALL error"
+        );
+    }
+
+    // ── session open: pick_project_apps, summaries ───────────────────
+
+    fn bundle_of(apps: &[ProjectAppConfig], name: &str) -> Option<String> {
+        apps.iter()
+            .find(|a| a.name == name)
+            .and_then(|a| a.bundle_for("ios").ok().flatten().map(str::to_string))
+    }
+
+    #[test]
+    fn a_session_pick_takes_the_entry_with_no_profile_whatever_the_order() {
+        let proj = vec![
+            papp_p("app", "com.example.eas", Some("e.sh"), Some("eas")),
+            papp_p("app", "com.example.default", Some("s.sh"), None),
+        ];
+        let picked = pick_project_apps(&proj, None, Some("app")).expect("SHALL pick");
+        assert_eq!(picked.len(), 1);
+        assert_eq!(
+            bundle_of(&picked, "app").as_deref(),
+            Some("com.example.default")
+        );
+    }
+
+    #[test]
+    fn a_session_pick_takes_the_named_profile_entry() {
+        let proj = vec![
+            papp_p("app", "com.example.default", Some("s.sh"), None),
+            papp_p("app", "com.example.eas", Some("e.sh"), Some("eas")),
+            papp_p("other", "com.example.other", None, None),
+        ];
+        let picked = pick_project_apps(&proj, Some("eas"), Some("app")).expect("SHALL pick");
+        assert_eq!(
+            bundle_of(&picked, "app").as_deref(),
+            Some("com.example.eas")
+        );
+        assert_eq!(
+            bundle_of(&picked, "other").as_deref(),
+            Some("com.example.other"),
+            "an app without the profile keeps its default entry"
+        );
+    }
+
+    #[test]
+    fn a_session_pick_refuses_a_profile_the_target_app_lacks() {
+        let proj = vec![
+            papp_p("app", "com.example.default", None, None),
+            papp_p("app", "com.example.eas", None, Some("eas")),
+            papp_p("other", "com.example.other", None, Some("ci")),
+        ];
+        let err = pick_project_apps(&proj, Some("ci"), Some("app"))
+            .expect_err("app has no ci entry")
+            .to_string();
+        assert_eq!(err, "app \"app\" has no profile \"ci\"; its profiles: eas");
+    }
+
+    #[test]
+    fn a_session_pick_without_a_target_refuses_a_profile_no_app_has() {
+        let proj = vec![
+            papp_p("app", "com.example.default", None, None),
+            papp_p("app", "com.example.eas", None, Some("eas")),
+            papp_p("other", "com.example.other", None, None),
+        ];
+        let err = pick_project_apps(&proj, Some("staging"), None)
+            .expect_err("no app has staging")
+            .to_string();
+        assert_eq!(
+            err,
+            "unknown profile \"staging\"; profiles by app: app (eas); other (none)"
+        );
+    }
+
+    #[test]
+    fn a_session_pick_refuses_an_app_with_only_profile_entries_and_no_profile() {
+        let proj = vec![papp_p("app", "com.example.eas", None, Some("eas"))];
+        let err = pick_project_apps(&proj, None, Some("app"))
+            .expect_err("no default entry")
+            .to_string();
+        assert!(err.contains("only profile entries (eas)"), "{err}");
+    }
+
+    #[test]
+    fn a_session_pick_refuses_a_duplicate_entry() {
+        let proj = vec![
+            papp_p("app", "com.example.a", None, Some("eas")),
+            papp_p("app", "com.example.b", None, Some("eas")),
+        ];
+        assert!(pick_project_apps(&proj, Some("eas"), Some("app")).is_err());
+    }
+
+    #[test]
+    fn a_summary_lists_platforms_install_scripts_and_profiles() {
+        let mut ios_only = papp_p("b", "com.example.x", None, None);
+        ios_only.bundle = Some(golem_parser::BundleId::PerPlatform {
+            ios: Some("com.example.b".into()),
+            android: None,
+        });
+        let proj = vec![
+            papp_p("app", "com.example.default", Some("s.sh"), None),
+            papp_p("app", "com.example.eas", Some("e.sh"), Some("eas")),
+            papp_p("app", "com.example.staging", None, Some("staging")),
+            ios_only,
+        ];
+        let got = summarize_apps(None, &[], &proj);
+        assert_eq!(
+            got,
+            vec![
+                AppSummary {
+                    name: "app".into(),
+                    platforms: vec!["ios", "android"],
+                    install_script: vec!["ios", "android"],
+                    profiles: vec!["eas".into(), "staging".into()],
+                    default: true,
+                },
+                AppSummary {
+                    name: "b".into(),
+                    platforms: vec!["ios"],
+                    install_script: vec![],
+                    profiles: vec![],
+                    default: true,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_flow_summary_has_only_its_apps_and_their_flow_only_profiles() {
+        let dir = TempDir::new().expect("tempdir");
+        let path = write_flow(
+            dir.path(),
+            "f.test.toml",
+            r#"
+[flow]
+name = "f"
+
+[[flow.apps]]
+name = "app"
+
+[[flow.apps]]
+name = "app"
+profile = "preview"
+bundle = "com.example.preview"
+"#,
+        );
+        let proj = vec![
+            papp_p("app", "com.example.default", Some("s.sh"), None),
+            papp_p("app", "com.example.eas", Some("e.sh"), Some("eas")),
+            papp_p("unused", "com.example.unused", None, Some("ci")),
+        ];
+        let got = flow_app_summaries(&path, &proj).expect("SHALL summarize");
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert_eq!(got[0].name, "app");
+        assert_eq!(got[0].profiles, vec!["preview".to_string(), "eas".into()]);
+        assert!(check_profile_known("preview", &got).is_ok());
+        let err = check_profile_known("ci", &got)
+            .expect_err("ci is not the flow's")
+            .to_string();
+        assert_eq!(
+            err,
+            "unknown profile \"ci\"; profiles by app: app (preview, eas)"
         );
     }
 }
