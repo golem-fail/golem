@@ -1200,10 +1200,12 @@ pub async fn execute_flow<'a>(
                         duration_ms: step_start.elapsed().as_millis() as u64,
                         retry_count: 0,
                         screenshot_path: None,
+                        tree_path: None,
                         tree_stats: crate::take_step_tree_stats(),
                     });
                 }
                 Ok(StepOutcome::Warning { message, code }) => {
+                    let evidence = ctx.take_failure_evidence_at(step_count);
                     ctx.emit(golem_events::EventKind::StepFinished {
                         global_step_index: step_count,
                         outcome: golem_events::StepOutcome::Warning {
@@ -1212,7 +1214,8 @@ pub async fn execute_flow<'a>(
                         },
                         duration_ms: step_start.elapsed().as_millis() as u64,
                         retry_count: 0,
-                        screenshot_path: None,
+                        screenshot_path: evidence.screenshot,
+                        tree_path: evidence.tree,
                         tree_stats: crate::take_step_tree_stats(),
                     });
                     warnings.push(message);
@@ -1224,6 +1227,7 @@ pub async fn execute_flow<'a>(
                         duration_ms: step_start.elapsed().as_millis() as u64,
                         retry_count: 0,
                         screenshot_path: None,
+                        tree_path: None,
                         tree_stats: crate::take_step_tree_stats(),
                     });
                 }
@@ -1231,6 +1235,7 @@ pub async fn execute_flow<'a>(
                     let code = golem_events::extract_code(&e)
                         .unwrap_or(golem_events::FailureCode::Uncoded);
                     let message = golem_events::clean_msg(&e);
+                    let evidence = ctx.take_failure_evidence_at(step_count);
                     ctx.emit(golem_events::EventKind::StepFinished {
                         global_step_index: step_count,
                         outcome: golem_events::StepOutcome::Failed {
@@ -1239,7 +1244,8 @@ pub async fn execute_flow<'a>(
                         },
                         duration_ms: step_start.elapsed().as_millis() as u64,
                         retry_count: 0,
-                        screenshot_path: None,
+                        screenshot_path: evidence.screenshot,
+                        tree_path: evidence.tree,
                         tree_stats: crate::take_step_tree_stats(),
                     });
                     // Report failure to barrier so other devices stop at this point
@@ -5709,6 +5715,56 @@ action = "screenshot"
             Some("123.5"),
             "_perf.memory_mb SHALL reflect the injected reading"
         );
+    }
+
+    #[tokio::test]
+    async fn a_failed_steps_event_names_the_files_its_capture_wrote() {
+        let tmp = tempfile::tempdir().expect("SHALL create temp dir");
+        let mut harness =
+            crate::context::TestHarness::new(tmp.path(), &[]).capture_failures_to(tmp.path());
+        let mut ctx = harness.ctx();
+        let driver = MockPlatformDriver::new(empty_hierarchy());
+        let mut vars = VariableStore::new();
+        let flow = make_flow(vec![make_block(
+            Some("main"),
+            vec![make_success_step(), make_failing_step()],
+        )]);
+
+        let result = execute_flow(
+            &flow,
+            &driver,
+            &mut vars,
+            None,
+            DEFAULT_TIMEOUT,
+            &mut ctx,
+            None,
+        )
+        .await
+        .expect("execute_flow SHALL not error");
+        assert!(!result.success);
+        drop(ctx);
+
+        let mut finished = Vec::new();
+        while let Some(event) = harness.try_recv() {
+            if let golem_events::EventKind::StepFinished {
+                outcome,
+                screenshot_path,
+                tree_path,
+                ..
+            } = event.kind
+            {
+                finished.push((outcome, screenshot_path, tree_path));
+            }
+        }
+        let [(golem_events::StepOutcome::Success, None, None), (golem_events::StepOutcome::Failed { .. }, Some(shot), Some(tree))] =
+            finished.as_slice()
+        else {
+            panic!("a passing then a failed step with both paths: {finished:?}");
+        };
+        assert!(shot.ends_with("_error.png"), "{shot}");
+        assert!(tree.ends_with("_error_tree.json"), "{tree}");
+        assert!(std::path::Path::new(shot).is_file(), "{shot} SHALL exist");
+        assert!(std::path::Path::new(tree).is_file(), "{tree} SHALL exist");
     }
 
     // 20. An injected reading above a configured error threshold SHALL

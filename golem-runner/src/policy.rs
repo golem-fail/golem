@@ -514,7 +514,9 @@ async fn run_with_policy(
         // never touched. Photograph the tab instead, and skip the pair cache —
         // that pair feeds the a11y audit, which browser steps are exempt from.
         if step.action.starts_with(golem_browser::BROWSE_PREFIX) {
-            capture_browser_failure(step, ctx, if_fail).await;
+            if let Some(evidence) = capture_browser_failure(step, ctx, if_fail).await {
+                ctx.record_failure_evidence(evidence, ctx.global_step_index);
+            }
             return finish_failed_step(last_error, if_fail);
         }
         let shot = capture_failure_screenshot(
@@ -562,6 +564,13 @@ async fn run_with_policy(
             )
             .await,
         );
+        ctx.record_failure_evidence(
+            crate::context::FailureEvidence {
+                screenshot: shot.as_ref().map(|(p, _)| p.to_string_lossy().into_owned()),
+                tree: tree.as_ref().map(|(p, _)| p.to_string_lossy().into_owned()),
+            },
+            ctx.global_step_index,
+        );
         // Stash the coherent (tree, shot) pair the failure capture just took so
         // the executor's failure handler can run the a11y audit on the failing
         // screen without re-capturing. Keyed to this step, like the trace pair.
@@ -602,15 +611,17 @@ fn recode_dev_bundle_error(error: anyhow::Error, root: &golem_element::Element) 
 /// Every failure here is swallowed: this is evidence-gathering after something
 /// already went wrong, and a capture that fails must not replace the failure
 /// the flow is about to report.
-async fn capture_browser_failure(step: &Step, ctx: &ExecutionContext<'_>, if_fail: &str) {
+async fn capture_browser_failure(
+    step: &Step,
+    ctx: &ExecutionContext<'_>,
+    if_fail: &str,
+) -> Option<crate::context::FailureEvidence> {
     let config = ctx.capture_config;
     if !config.screenshot_on_failure || !config.write_to_disk {
-        return;
+        return None;
     }
     let session = step.params.get("session").and_then(|v| v.as_str());
-    let Some(capture) = ctx.browser.lock().await.capture(session).await else {
-        return;
-    };
+    let capture = ctx.browser.lock().await.capture(session).await?;
     let block_name = ctx.block_name.unwrap_or("unnamed");
     let png = crate::capture::build_screenshot_path(
         config,
@@ -628,7 +639,11 @@ async fn capture_browser_failure(step: &Step, ctx: &ExecutionContext<'_>, if_fai
         ctx.step_index,
         if_fail,
     );
-    let _ = crate::capture::write_browser_capture(&png, &page, &capture, &step.action);
+    crate::capture::write_browser_capture(&png, &page, &capture, &step.action).ok()?;
+    Some(crate::context::FailureEvidence {
+        screenshot: Some(png.to_string_lossy().into_owned()),
+        tree: Some(page.to_string_lossy().into_owned()),
+    })
 }
 
 /// Apply `if_fail` to a step that ran out of attempts.

@@ -82,8 +82,18 @@ pub fn format_step_toon(step: &StepReport) -> String {
         }
         StepOutcome::Failed { message, code } => {
             let c = code.render(golem_events::Severity::Error);
+            let shot = step
+                .screenshot_path
+                .as_ref()
+                .map(|p| format!(" shot:{p}"))
+                .unwrap_or_default();
+            let tree = step
+                .tree_path
+                .as_ref()
+                .map(|p| format!(" tree:{p}"))
+                .unwrap_or_default();
             format!(
-                " !{label} d:{} {c} {message}{substep_suffix}",
+                " !{label} d:{} {c} {message}{shot}{tree}{substep_suffix}",
                 step.duration_ms
             )
         }
@@ -537,6 +547,7 @@ mod tests {
             duration_ms: ms,
             retry_count: 0,
             screenshot_path: None,
+            tree_path: None,
             substeps: vec![],
             tree_stats: golem_events::TreeStats::default(),
             started_at: None,
@@ -560,6 +571,7 @@ mod tests {
             duration_ms: ms,
             retry_count: 0,
             screenshot_path: None,
+            tree_path: None,
             substeps: vec![],
             tree_stats: golem_events::TreeStats::default(),
             started_at: None,
@@ -583,6 +595,7 @@ mod tests {
             duration_ms: ms,
             retry_count: 0,
             screenshot_path: None,
+            tree_path: None,
             substeps: vec![],
             tree_stats: golem_events::TreeStats::default(),
             started_at: None,
@@ -603,6 +616,7 @@ mod tests {
             duration_ms: 0,
             retry_count: 0,
             screenshot_path: None,
+            tree_path: None,
             substeps: vec![],
             tree_stats: golem_events::TreeStats::default(),
             started_at: None,
@@ -1965,5 +1979,23 @@ mod tests {
             out, "",
             "unhandled substep variant SHALL contribute no notation"
         );
+    }
+
+    #[test]
+    fn failed_step_names_its_screenshot_and_tree() {
+        let mut step = failed_step("tap", "Sign in", 100, "not found");
+        step.screenshot_path =
+            Some(".golem/results/login/iPhone_17/screenshots/5_main_0_4_error.png".into());
+        step.tree_path =
+            Some(".golem/results/login/iPhone_17/screenshots/5_main_0_4_error_tree.json".into());
+        let line = format_step_toon(&step);
+        assert!(
+            line.contains(" shot:.golem/results/login/iPhone_17/screenshots/5_main_0_4_error.png tree:.golem/results/login/iPhone_17/screenshots/5_main_0_4_error_tree.json"),
+            "a failed step's line SHALL carry shot: and tree: fields: {line}"
+        );
+        step.screenshot_path = None;
+        step.tree_path = None;
+        let line = format_step_toon(&step);
+        assert!(!line.contains("shot:") && !line.contains("tree:"), "{line}");
     }
 }

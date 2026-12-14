@@ -1160,6 +1160,9 @@ pub struct SubmitOutcome {
     pub all_passed: bool,
     /// The daemon's host-queue congestion over the run.
     pub queue_wait: golem_common::host_queue::QueueWaitStats,
+    /// The `Results: <dir>` line, rendered for stderr; `None` when the run
+    /// wrote no results. The caller prints it last, so `tail` shows it.
+    pub results_line: Option<String>,
 }
 
 /// The host-queue stats for the `done` message. They are process-global,
@@ -1272,6 +1275,7 @@ pub async fn submit_and_wait(
     let mut line = String::new();
     let mut all_passed = true;
     let queue_wait;
+    let mut results_line = None;
 
     loop {
         line.clear();
@@ -1330,11 +1334,13 @@ pub async fn submit_and_wait(
                             .map(|p| p.display().to_string())
                             .unwrap_or_else(|_| server_output_dir.to_string());
                         let uri = file_uri_str(&abs);
-                        eprintln!(
+                        results_line = Some(format!(
                             "             \x1b[2mResults: \x1b]8;;{uri}\x1b\\{server_output_dir}/\x1b]8;;\x1b\\  ({formats})\x1b[0m"
-                        );
+                        ));
                     } else {
-                        eprintln!("             Results: {server_output_dir}/  ({formats})");
+                        results_line = Some(format!(
+                            "             Results: {server_output_dir}/  ({formats})"
+                        ));
                     }
                 }
                 break;
@@ -1372,6 +1378,7 @@ pub async fn submit_and_wait(
         report,
         all_passed,
         queue_wait,
+        results_line,
     })
 }
 

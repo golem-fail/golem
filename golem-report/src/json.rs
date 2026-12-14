@@ -33,6 +33,12 @@ struct JsonStep {
     retries: u32,
     tree_fetches: u32,
     tree_nodes: u32,
+    /// The screenshot a failed step's capture wrote.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    screenshot: Option<String>,
+    /// The UI tree dump a failed step's capture wrote.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tree: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     substeps: Vec<crate::SubstepDetail>,
 }
@@ -242,6 +248,8 @@ fn step_to_json(step: &StepReport) -> JsonStep {
         retries: step.retry_count,
         tree_fetches: step.tree_stats.fetches,
         tree_nodes: step.tree_stats.max_nodes,
+        screenshot: step.screenshot_path.clone(),
+        tree: step.tree_path.clone(),
         substeps: step.substeps.clone(),
     }
 }
@@ -423,6 +431,7 @@ mod tests {
             duration_ms: ms,
             retry_count: 0,
             screenshot_path: None,
+            tree_path: None,
             substeps: Vec::new(),
             tree_stats: golem_events::TreeStats::default(),
             started_at: None,
@@ -446,6 +455,7 @@ mod tests {
             duration_ms: ms,
             retry_count: 0,
             screenshot_path: None,
+            tree_path: None,
             substeps: Vec::new(),
             tree_stats: golem_events::TreeStats::default(),
             started_at: None,
@@ -469,6 +479,7 @@ mod tests {
             duration_ms: ms,
             retry_count: 0,
             screenshot_path: None,
+            tree_path: None,
             substeps: Vec::new(),
             tree_stats: golem_events::TreeStats::default(),
             started_at: None,
@@ -489,6 +500,7 @@ mod tests {
             duration_ms: 0,
             retry_count: 0,
             screenshot_path: None,
+            tree_path: None,
             substeps: Vec::new(),
             tree_stats: golem_events::TreeStats::default(),
             started_at: None,
@@ -1728,5 +1740,27 @@ mod tests {
             v.get("perf_snapshots").is_none(),
             "SHALL NOT contain perf_snapshots key when empty"
         );
+    }
+
+    #[test]
+    fn failed_step_names_its_screenshot_and_tree() {
+        let mut step = failed_step("tap", "Sign in", 100, "not found");
+        step.screenshot_path =
+            Some(".golem/results/login/iPhone_17/screenshots/5_main_0_4_error.png".into());
+        step.tree_path =
+            Some(".golem/results/login/iPhone_17/screenshots/5_main_0_4_error_tree.json".into());
+        let v = step_json(&step);
+        assert_eq!(
+            v["screenshot"],
+            ".golem/results/login/iPhone_17/screenshots/5_main_0_4_error.png"
+        );
+        assert_eq!(
+            v["tree"],
+            ".golem/results/login/iPhone_17/screenshots/5_main_0_4_error_tree.json"
+        );
+        step.screenshot_path = None;
+        step.tree_path = None;
+        let v = step_json(&step);
+        assert!(v.get("screenshot").is_none() && v.get("tree").is_none());
     }
 }

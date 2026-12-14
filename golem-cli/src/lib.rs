@@ -382,6 +382,12 @@ pub async fn run_cli(cli: Cli) -> anyhow::Result<i32> {
                     eprint!("{rerun_block}");
                 }
             }
+            // Last, so `golem run … | tail` shows where the results and each
+            // failure's screenshot and tree are.
+            if let Some(line) = &outcome.results_line {
+                eprintln!("{line}");
+                eprint!("{}", render_evidence_block(&report.flows));
+            }
 
             // Exit with appropriate code. Skipped flows (coverage-group
             // reclassify + install preconditions) don't fail the suite;
@@ -834,6 +840,30 @@ fn render_rerun_block(flows: &[golem_report::FlowReport]) -> String {
     let _ = writeln!(out, "\n{INDENT}── rerun failed ──");
     for cmd in cmds {
         let _ = writeln!(out, "{INDENT}  {cmd}");
+    }
+    out
+}
+
+/// One `evidence:` line per failed flow: the files its failed step's capture
+/// wrote, then the flow and device. Nothing for a flow without them.
+fn render_evidence_block(flows: &[golem_report::FlowReport]) -> String {
+    use std::fmt::Write;
+    const INDENT: &str = "             ";
+    let mut out = String::new();
+    for flow in flows.iter().filter(|f| f.is_failed()) {
+        let Some(evidence) = flow.step_results.iter().find_map(|s| s.evidence()) else {
+            continue;
+        };
+        let device = flow
+            .device_name
+            .as_deref()
+            .map(|d| format!(", {d}"))
+            .unwrap_or_default();
+        let _ = writeln!(
+            out,
+            "{INDENT}evidence: {evidence}  ({}{device})",
+            flow.flow_name
+        );
     }
     out
 }
@@ -1793,5 +1823,49 @@ mod tests {
             "absent --max-wait SHALL be null",
         );
         assert_eq!(json["include_junit"], false);
+    }
+
+    #[test]
+    fn evidence_block_has_one_line_per_failed_flow_with_files() {
+        let failed_step = |shot: Option<&str>| golem_report::StepReport {
+            global_step_index: 1,
+            block_name: String::new(),
+            block_iteration: 0,
+            step_index_in_block: 0,
+            action: "tap".into(),
+            target: String::new(),
+            outcome: golem_report::StepOutcome::Failed {
+                message: "f".into(),
+                code: golem_events::FailureCode::Uncoded,
+            },
+            skip_reason: None,
+            duration_ms: 0,
+            retry_count: 0,
+            screenshot_path: shot.map(str::to_string),
+            tree_path: shot.map(|s| s.replace(".png", "_tree.json")),
+            substeps: Vec::new(),
+            tree_stats: golem_events::TreeStats::default(),
+            started_at: None,
+            finished_at: None,
+        };
+        let flow = |name: &str, shot: Option<&str>| golem_report::FlowReport {
+            flow_name: name.into(),
+            device_name: Some("iPhone 17".into()),
+            step_results: vec![failed_step(shot)],
+            ..golem_report::FlowReport::default()
+        };
+        let block = render_evidence_block(&[
+            flow("login", Some("l_error.png")),
+            flow("no_files", None),
+            flow("cart", Some("c_error.png")),
+        ]);
+        let lines: Vec<&str> = block.lines().map(str::trim).collect();
+        assert_eq!(
+            lines,
+            [
+                "evidence: l_error.png, l_error_tree.json  (login, iPhone 17)",
+                "evidence: c_error.png, c_error_tree.json  (cart, iPhone 17)",
+            ]
+        );
     }
 }

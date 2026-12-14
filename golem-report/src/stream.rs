@@ -637,7 +637,8 @@ pub async fn stream_human(
                 tree_stats,
                 retry_count,
                 global_step_index,
-                ..
+                screenshot_path,
+                tree_path,
             } => {
                 let (action, selector, local_idx) =
                     current_steps.remove(&event.device_id.0).unwrap_or_default();
@@ -731,7 +732,17 @@ pub async fn stream_human(
                             .entry(event.device_id.0.clone())
                             .or_insert(*code);
                         let rendered = code.render(golem_events::Severity::Error);
-                        print_failure_block(&rendered, message, BOLD_RED, &dp, &pending, use_color);
+                        let evidence =
+                            crate::evidence_line(screenshot_path.as_deref(), tree_path.as_deref());
+                        print_failure_block(&FailureBlock {
+                            code: &rendered,
+                            msg: message,
+                            msg_color: BOLD_RED,
+                            dp: &dp,
+                            pending: &pending,
+                            evidence: evidence.as_deref(),
+                            use_color,
+                        });
                         // NB: only Failed populates first_fail_code — a warning
                         // doesn't fail the flow, so it must not own the FAIL line.
                     }
@@ -747,7 +758,15 @@ pub async fn stream_human(
                             .remove(&event.device_id.0)
                             .unwrap_or_default();
                         let rendered = code.render(golem_events::Severity::Warning);
-                        print_failure_block(&rendered, message, YELLOW, &dp, &pending, use_color);
+                        print_failure_block(&FailureBlock {
+                            code: &rendered,
+                            msg: message,
+                            msg_color: YELLOW,
+                            dp: &dp,
+                            pending: &pending,
+                            evidence: None,
+                            use_color,
+                        });
                     }
                     golem_events::StepOutcome::Skipped => {
                         let kw = keyword("SKIP", DIM, use_color);
@@ -1702,6 +1721,7 @@ mod tests {
                 msg_color: BOLD_RED,
                 dp: "",
                 pending: &[],
+                evidence: None,
                 use_color: false,
             },
         );
@@ -1732,6 +1752,7 @@ mod tests {
                 msg_color: BOLD_RED,
                 dp: "",
                 pending: &pending,
+                evidence: None,
                 use_color: false,
             },
         );
@@ -1778,6 +1799,32 @@ mod tests {
         assert_eq!(
             format_host_diagnostic("12:00:01", DiagLevel::Debug, "[webkit] setup failed", true),
             "12:00:01  \x1b[2m[webkit] setup failed\x1b[0m"
+        );
+    }
+
+    #[test]
+    fn print_failure_block_to_names_the_evidence_under_the_error() {
+        let mut buf: Vec<u8> = Vec::new();
+        print_failure_block_to(
+            &mut buf,
+            &FailureBlock {
+                code: "EE301",
+                msg: "not found",
+                msg_color: BOLD_RED,
+                dp: "",
+                pending: &[],
+                evidence: Some("a_error.png, a_error_tree.json"),
+                use_color: false,
+            },
+        );
+        let out = String::from_utf8(buf).expect("utf-8");
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(lines.len(), 2, "{out}");
+        assert!(lines[0].starts_with('\u{2502}'), "{out}");
+        assert!(lines[1].starts_with('\u{2570}'), "{out}");
+        assert!(
+            lines[1].ends_with("evidence: a_error.png, a_error_tree.json"),
+            "{out}"
         );
     }
 }

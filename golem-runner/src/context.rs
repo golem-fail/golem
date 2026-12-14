@@ -56,6 +56,9 @@ pub struct ExecutionContext<'a> {
     /// consumes the last step's pair, the failure handler the failing step's.
     /// `None` when nothing was captured this step.
     pub trace_pair: Mutex<Option<(Element, Vec<u8>, u64)>>,
+    /// The files the failure capture wrote for a step, tagged with its
+    /// `global_step_index`, for the step's `StepFinished` to carry.
+    pub failure_evidence: Mutex<Option<(FailureEvidence, u64)>>,
     /// Seeded RNG for deterministic fake data generation, carrying the run's
     /// date anchor (see [`golem_vars::seed::FakeRng`]).
     pub rng: Mutex<FakeRng>,
@@ -181,6 +184,7 @@ impl<'a> ExecutionContext<'a> {
             step_tree_stats: Mutex::new(TreeStats::default()),
             last_settled_tree: Mutex::new(None),
             trace_pair: Mutex::new(None),
+            failure_evidence: Mutex::new(None),
             rng: Mutex::new(FakeRng::from_optional_seed(None)),
             inherited_record_default: false,
             extend_next_settle: AtomicBool::new(false),
@@ -307,6 +311,22 @@ impl ExecutionContext<'_> {
         }
     }
 
+    /// Record the files the failure capture wrote for the step at `step_index`.
+    pub fn record_failure_evidence(&self, evidence: FailureEvidence, step_index: u64) {
+        if let Ok(mut slot) = self.failure_evidence.lock() {
+            *slot = Some((evidence, step_index));
+        }
+    }
+
+    /// Take the failure evidence iff it was recorded for `expect_step_index`;
+    /// empty otherwise, so a stale step's files never land on another step.
+    pub fn take_failure_evidence_at(&self, expect_step_index: u64) -> FailureEvidence {
+        match self.failure_evidence.lock().ok().and_then(|mut s| s.take()) {
+            Some((evidence, idx)) if idx == expect_step_index => evidence,
+            _ => FailureEvidence::default(),
+        }
+    }
+
     /// Take the cached trace pair iff it was captured at `expect_step_index`
     /// (the block's last-executed step), so the audit reuses an aligned
     /// `(tree, shot)` rather than re-capturing. `None` otherwise. Clears the slot.
@@ -320,6 +340,14 @@ impl ExecutionContext<'_> {
             None
         }
     }
+}
+
+/// The files a failed step's capture wrote: the screenshot, and the UI tree
+/// (a browser step's page dump).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FailureEvidence {
+    pub screenshot: Option<String>,
+    pub tree: Option<String>,
 }
 
 #[cfg(test)]
@@ -384,6 +412,13 @@ impl TestHarness {
             emitter: Some(&self.emitter),
             ..ExecutionContext::new(&self.tmp, &self.tmp, &self.capture_config, "test")
         }
+    }
+
+    /// Write failure captures under `dir`, as a run with results does.
+    pub fn capture_failures_to(mut self, dir: &std::path::Path) -> Self {
+        self.capture_config.screenshot_on_failure = true;
+        self.capture_config.output_dir = dir.to_path_buf();
+        self
     }
 
     /// Receive the next captured event (non-blocking try).

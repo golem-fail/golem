@@ -137,6 +137,9 @@ pub fn format_flow(report: &FlowReport) -> String {
     // Steps
     for step in &report.step_results {
         let _ = writeln!(out, "{}", format_step(step));
+        if let Some(evidence) = step.evidence() {
+            let _ = writeln!(out, "      evidence: {evidence}");
+        }
     }
 
     // Performance snapshots
@@ -343,6 +346,7 @@ mod tests {
             duration_ms: ms,
             retry_count: 0,
             screenshot_path: None,
+            tree_path: None,
             substeps: vec![],
             tree_stats: golem_events::TreeStats::default(),
             started_at: None,
@@ -366,6 +370,7 @@ mod tests {
             duration_ms: ms,
             retry_count: 0,
             screenshot_path: None,
+            tree_path: None,
             substeps: vec![],
             tree_stats: golem_events::TreeStats::default(),
             started_at: None,
@@ -389,6 +394,7 @@ mod tests {
             duration_ms: ms,
             retry_count: 0,
             screenshot_path: None,
+            tree_path: None,
             substeps: vec![],
             tree_stats: golem_events::TreeStats::default(),
             started_at: None,
@@ -429,6 +435,7 @@ mod tests {
             duration_ms: 0,
             retry_count: 0,
             screenshot_path: None,
+            tree_path: None,
             substeps: vec![],
             tree_stats: golem_events::TreeStats::default(),
             started_at: None,
@@ -1452,5 +1459,42 @@ mod tests {
             !out.contains("Performance:"),
             "SHALL NOT contain Performance: when no snapshots"
         );
+    }
+
+    fn failed_with_evidence() -> StepReport {
+        let mut s = failed_step("tap", "Sign in", 100, "not found");
+        s.screenshot_path =
+            Some(".golem/results/login/iPhone_17/screenshots/5_main_0_4_error.png".into());
+        s.tree_path =
+            Some(".golem/results/login/iPhone_17/screenshots/5_main_0_4_error_tree.json".into());
+        s
+    }
+
+    #[test]
+    fn suite_names_a_failed_steps_screenshot_and_tree_under_it() {
+        let suite = SuiteReport {
+            flows: vec![make_failed_flow(None, vec![failed_with_evidence()])],
+            installs: Vec::new(),
+            total_duration_ms: 0,
+            started_at: None,
+            finished_at: None,
+        };
+        let out = format_suite(&suite);
+        let lines: Vec<&str> = out.lines().collect();
+        let fail = lines
+            .iter()
+            .position(|l| l.contains("tap \"Sign in\""))
+            .expect("the failed step's line");
+        assert_eq!(
+            lines[fail + 1].trim(),
+            "evidence: .golem/results/login/iPhone_17/screenshots/5_main_0_4_error.png, .golem/results/login/iPhone_17/screenshots/5_main_0_4_error_tree.json",
+            "the line under a failed step SHALL name its screenshot and tree"
+        );
+    }
+
+    #[test]
+    fn a_failed_step_without_files_gets_no_evidence_line() {
+        let flow = make_failed_flow(None, vec![failed_step("tap", "x", 1, "boom")]);
+        assert!(!format_flow(&flow).contains("evidence:"));
     }
 }

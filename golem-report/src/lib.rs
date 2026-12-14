@@ -408,8 +408,11 @@ pub struct StepReport {
     pub duration_ms: u64,
     /// Number of retry attempts.
     pub retry_count: u32,
-    /// Path to screenshot if captured.
+    /// The screenshot a failed step's capture wrote.
     pub screenshot_path: Option<String>,
+    /// The UI tree dump a failed step's capture wrote (a browser step's
+    /// page dump).
+    pub tree_path: Option<String>,
     /// Detailed substep events.
     pub substeps: Vec<SubstepDetail>,
     /// Tree fetch statistics for this step.
@@ -562,6 +565,24 @@ pub fn recovery(substeps: &[SubstepDetail]) -> (u64, bool) {
             SubstepDetail::CompanionBusy { .. } => (ms, true),
             _ => (ms, stalled),
         })
+}
+
+impl StepReport {
+    /// The files a failed step's capture wrote, screenshot first, joined for
+    /// one `evidence:` line. `None` for a step that didn't fail or wrote
+    /// nothing (`--no-results`, capture off).
+    pub fn evidence(&self) -> Option<String> {
+        if !matches!(self.outcome, StepOutcome::Failed { .. }) {
+            return None;
+        }
+        evidence_line(self.screenshot_path.as_deref(), self.tree_path.as_deref())
+    }
+}
+
+/// `screenshot, tree`, either one alone, or `None` when both are absent.
+pub fn evidence_line(screenshot: Option<&str>, tree: Option<&str>) -> Option<String> {
+    let paths: Vec<&str> = [screenshot, tree].into_iter().flatten().collect();
+    (!paths.is_empty()).then(|| paths.join(", "))
 }
 
 impl FlowReport {
@@ -1469,5 +1490,44 @@ mod tests {
             "SHALL render multi-word variant tag in snake_case"
         );
         assert_eq!(v["timeout_ms"], 5000, "SHALL include scalar fields");
+    }
+
+    #[test]
+    fn evidence_is_only_for_a_failed_step_with_files() {
+        let mut step = StepReport {
+            global_step_index: 1,
+            block_name: String::new(),
+            block_iteration: 0,
+            step_index_in_block: 0,
+            action: "tap".into(),
+            target: String::new(),
+            outcome: StepOutcome::Warning {
+                message: "w".into(),
+                code: golem_events::FailureCode::Uncoded,
+            },
+            skip_reason: None,
+            duration_ms: 0,
+            retry_count: 0,
+            screenshot_path: Some("a.png".into()),
+            tree_path: Some("a_tree.json".into()),
+            substeps: Vec::new(),
+            tree_stats: golem_events::TreeStats::default(),
+            started_at: None,
+            finished_at: None,
+        };
+        assert_eq!(
+            step.evidence(),
+            None,
+            "a warning SHALL have no evidence line"
+        );
+        step.outcome = StepOutcome::Failed {
+            message: "f".into(),
+            code: golem_events::FailureCode::Uncoded,
+        };
+        assert_eq!(step.evidence().as_deref(), Some("a.png, a_tree.json"));
+        step.screenshot_path = None;
+        assert_eq!(step.evidence().as_deref(), Some("a_tree.json"));
+        step.tree_path = None;
+        assert_eq!(step.evidence(), None);
     }
 }
