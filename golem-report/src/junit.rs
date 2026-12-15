@@ -365,6 +365,7 @@ pub fn format_flow_junit(report: &FlowReport) -> String {
             report
                 .skipped_reason
                 .as_deref()
+                .or(report.error.as_deref())
                 .unwrap_or("flow could not run"),
         );
         let type_attr = report
@@ -711,6 +712,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "login_flow".to_string(),
             success: false,
@@ -751,6 +753,7 @@ mod tests {
                     first_failure_code: None,
                     flow_path: None,
                     rerun_command: None,
+                    error: None,
                     a11y_audits: vec![],
                     flow_name: "login_flow".to_string(),
                     success: true,
@@ -777,6 +780,7 @@ mod tests {
                     first_failure_code: None,
                     flow_path: None,
                     rerun_command: None,
+                    error: None,
                     a11y_audits: vec![],
                     flow_name: "signup_flow".to_string(),
                     success: false,
@@ -903,6 +907,7 @@ mod tests {
             first_failure_code: Some(golem_events::FailureCode::FlowStepTimeout),
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "timeout_flow".to_string(),
             success: false,
@@ -950,6 +955,7 @@ mod tests {
             first_failure_code: Some(golem_events::FailureCode::FlowStepTimeout),
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             ..sample_flow()
         };
@@ -980,6 +986,7 @@ mod tests {
             first_failure_code: Some(golem_events::FailureCode::AppInstallFailed),
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             ..sample_flow()
         };
@@ -992,6 +999,24 @@ mod tests {
         assert!(
             xml.contains("<error message=\"install_script failed\" type=\"EA500\"/>"),
             "synthetic testcase SHALL carry the reason and code, got: {xml}"
+        );
+    }
+
+    #[test]
+    fn a_flow_that_never_ran_a_step_names_its_error() {
+        let flow = FlowReport {
+            success: false,
+            step_results: vec![],
+            skipped_reason: None,
+            first_failure_code: Some(golem_events::FailureCode::ParseFlowFile),
+            error: Some("App 'app' has no device constraints".to_string()),
+            ..sample_flow()
+        };
+        let xml = format_flow_junit(&flow);
+        assert!(
+            xml.contains("message=\"App &apos;app&apos; has no device constraints\"")
+                || xml.contains("message=\"App 'app' has no device constraints\""),
+            "the synthetic testcase SHALL carry the error, got: {xml}"
         );
     }
 
@@ -1015,6 +1040,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "skip_flow".to_string(),
             success: true,
@@ -1048,6 +1074,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "skip_flow".to_string(),
             success: true,
@@ -1082,6 +1109,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "time_test".to_string(),
             success: true,
@@ -1124,6 +1152,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "flow & <friends>".to_string(),
             success: false,
@@ -1255,6 +1284,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "perf_flow".to_string(),
             success: true,
@@ -1293,6 +1323,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "cov_flow".to_string(),
             success: true,
@@ -1330,6 +1361,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "no_perf_flow".to_string(),
             success: true,
@@ -1532,6 +1564,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             ..sample_flow()
         };
@@ -1558,6 +1591,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             ..sample_flow()
         };
@@ -1588,6 +1622,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             ..sample_flow()
         };
@@ -1615,6 +1650,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             ..sample_flow()
         };
@@ -1637,6 +1673,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             ..sample_flow()
         };
@@ -1669,6 +1706,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             started_at: Some("2026-06-15T10:00:00Z".to_string()),
             ..sample_flow()
@@ -1695,6 +1733,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             recordings: vec![crate::RecordingEntry {
                 block: "checkout".to_string(),
@@ -1725,6 +1764,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             perf_snapshots: vec![sample_perf_snapshot()],
             ..sample_flow()
@@ -1773,6 +1813,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             perf_snapshots: vec![snap],
             ..sample_flow()
@@ -1801,6 +1842,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             os_major: Some(26),
             ..sample_flow()
@@ -1967,6 +2009,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             repeat: Some(golem_events::RepeatContext { index: 0, total: 2 }),
             ..sample_flow()

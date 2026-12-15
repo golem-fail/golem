@@ -13,6 +13,7 @@
 //!  !action:target d:duration error
 //!  -action:target
 //!  >target arm:N|else|next d:wait_ms [condition]
+//!  err message (a failure no step carries; more lines indented)
 //!  rerun golem run …
 //! R:PASS|FAIL|SKIP passed/warned/failed [skip_reason]
 //!
@@ -385,6 +386,16 @@ pub(crate) fn format_flow_toon_anchored(report: &FlowReport, suite_t0_ms: Option
         let _ = writeln!(out, " rec {}:{} {}", rec.block, rec.iteration, rec.path);
     }
 
+    if let Some(err) = report.error.as_deref().filter(|_| !report.success) {
+        let mut lines = err.lines().filter(|l| !l.trim().is_empty());
+        if let Some(first) = lines.next() {
+            let _ = writeln!(out, " err {first}");
+        }
+        for line in lines {
+            let _ = writeln!(out, "  {line}");
+        }
+    }
+
     if let Some(cmd) = &report.rerun_command {
         let _ = writeln!(out, " rerun {cmd}");
     }
@@ -436,6 +447,7 @@ pub fn format_suite_toon(report: &SuiteReport) -> String {
     out.push_str("# step: +=pass !=fail ~=warn -=skip @x,y=position b=bounds(x,y,w,h) s:N=scroll_attempts t:N/M=trees/nodes\n");
     out.push_str("# perf: P block:app:device:iteration mem=MB cpu=% thr=threads fd=file_descriptors disk=MB net_rx/tx=KB launch=ms\n");
     out.push_str("# rec: rec block:iteration path-to-recording.mp4\n");
+    out.push_str("# err: err <message> (why a flow failed when no step carries it)\n");
     out.push_str("# rerun: rerun <command> (a failed flow, on its device with its seed)\n");
     out.push_str(
         "# install: I app:bundle:device R=ok/fail d:ms os:N (device = `{platform}/{name}`)\n",
@@ -635,6 +647,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "login_flow".to_string(),
             success,
@@ -771,6 +784,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "simple".to_string(),
             success: true,
@@ -830,6 +844,7 @@ mod tests {
                     first_failure_code: None,
                     flow_path: None,
                     rerun_command: None,
+                    error: None,
                     a11y_audits: vec![],
                     flow_name: "login_flow".to_string(),
                     success: true,
@@ -856,6 +871,7 @@ mod tests {
                     first_failure_code: None,
                     flow_path: None,
                     rerun_command: None,
+                    error: None,
                     a11y_audits: vec![],
                     flow_name: "signup_flow".to_string(),
                     success: false,
@@ -940,6 +956,7 @@ mod tests {
                     first_failure_code: None,
                     flow_path: None,
                     rerun_command: None,
+                    error: None,
                     a11y_audits: vec![],
                     flow_name: "flow_a".to_string(),
                     success: true,
@@ -963,6 +980,7 @@ mod tests {
                     first_failure_code: None,
                     flow_path: None,
                     rerun_command: None,
+                    error: None,
                     a11y_audits: vec![],
                     flow_name: "flow_b".to_string(),
                     success: true,
@@ -986,6 +1004,7 @@ mod tests {
                     first_failure_code: None,
                     flow_path: None,
                     rerun_command: None,
+                    error: None,
                     a11y_audits: vec![],
                     flow_name: "flow_c".to_string(),
                     success: false,
@@ -1220,6 +1239,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "perf_flow".to_string(),
             success: true,
@@ -1266,6 +1286,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "no_perf_flow".to_string(),
             success: true,
@@ -1555,6 +1576,46 @@ mod tests {
             !last.contains("EF408"),
             "PASS line SHALL NOT carry a failure code; got: {last}"
         );
+    }
+
+    #[test]
+    fn a_flow_error_prints_before_the_rerun_and_result_lines() {
+        let mut report = sample_flow(false, None);
+        report.step_results = vec![];
+        report.first_failure_code = Some(golem_events::FailureCode::ParseFlowFile);
+        report.error = Some("App 'app' has no device constraints".into());
+        report.rerun_command = Some("golem run f.test.toml".into());
+        let out = format_flow_toon(&report);
+        let tail: Vec<&str> = out.lines().rev().take(3).collect();
+        assert_eq!(
+            tail,
+            vec![
+                "R:FAIL 0/0/0 EP460",
+                " rerun golem run f.test.toml",
+                " err App 'app' has no device constraints",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_multi_line_flow_error_indents_its_other_lines() {
+        let mut report = sample_flow(false, None);
+        report.error =
+            Some("TOML parse error at line 8\n  |\n8 | [[flow.devices]]\n\nunknown field".into());
+        let out = format_flow_toon(&report);
+        assert!(
+            out.contains(
+                " err TOML parse error at line 8\n    |\n  8 | [[flow.devices]]\n  unknown field\n"
+            ),
+            "got: {out}"
+        );
+    }
+
+    #[test]
+    fn a_passing_flow_prints_no_err_line() {
+        let mut report = sample_flow(true, None);
+        report.error = Some("stale".into());
+        assert!(!format_flow_toon(&report).contains(" err "));
     }
 
     // 17. Skipped flow (success + reason) renders SKIP and appends the reason.

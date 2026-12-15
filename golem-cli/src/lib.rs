@@ -1738,6 +1738,7 @@ mod tests {
     fn rerun_block_lists_each_distinct_command_once() {
         let failed = |cmd: &str| golem_report::FlowReport {
             rerun_command: Some(cmd.to_string()),
+            error: None,
             ..golem_report::FlowReport::default()
         };
         let block = render_rerun_block(&[

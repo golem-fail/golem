@@ -532,6 +532,9 @@ pub struct FlowReport {
     /// The `golem run` command that repeats this flow, for a failed flow.
     /// Filled by [`rerun::fill_rerun_commands`] once the run is over.
     pub rerun_command: Option<String>,
+    /// Why the flow failed, when no step carries it: the flow file did not
+    /// parse or validate, or an error outside a step stopped the run.
+    pub error: Option<String>,
 }
 
 /// One screen recording produced by a recorded block iteration.
@@ -821,6 +824,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "f".into(),
             success,

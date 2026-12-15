@@ -67,6 +67,10 @@ struct AccumulatedFlow {
     first_failure_code: Option<golem_events::FailureCode>,
     flow_path: Option<String>,
     seed: Option<u64>,
+    /// The code `FlowFinished` gave, used when no step failed with one.
+    finished_code: Option<golem_events::FailureCode>,
+    /// Why the flow failed, when no step carries it.
+    error: Option<String>,
 }
 
 /// Accumulates events into a hierarchical SuiteReport.
@@ -133,6 +137,8 @@ impl ReportAccumulator {
                     first_failure_code: None,
                     flow_path: path.clone(),
                     seed: None,
+                    finished_code: None,
+                    error: None,
                 });
                 self.current_flow_by_device.insert(dev_key, idx);
             }
@@ -141,11 +147,17 @@ impl ReportAccumulator {
                 duration_ms,
                 os_major,
                 seed,
+                code,
+                reason,
                 ..
             } => {
                 if let Some(&idx) = self.current_flow_by_device.get(&dev_key) {
                     if let Some(flow) = self.flows.get_mut(idx) {
                         flow.success = *success;
+                        if !*success {
+                            flow.finished_code = *code;
+                            flow.error = reason.clone();
+                        }
                         flow.seed = Some(*seed);
                         flow.duration_ms = *duration_ms;
                         flow.finished_at = Some(event.wall_time);
@@ -178,6 +190,8 @@ impl ReportAccumulator {
                     first_failure_code: None,
                     flow_path: None,
                     seed: None,
+                    finished_code: None,
+                    error: None,
                 });
             }
             EventKind::FlowCouldNotRun {
@@ -200,6 +214,8 @@ impl ReportAccumulator {
                     first_failure_code: Some(*code),
                     flow_path: None,
                     seed: None,
+                    finished_code: None,
+                    error: None,
                     started_at: Some(event.wall_time),
                     finished_at: Some(event.wall_time),
                     recordings: Vec::new(),
@@ -228,13 +244,15 @@ impl ReportAccumulator {
                     device_id: event.device_id.clone(),
                     os_major: None,
                     steps: Vec::new(),
-                    warnings: vec![error.clone()],
+                    warnings: Vec::new(),
                     duration_ms: 0,
                     success: false,
                     skipped_reason: None,
                     first_failure_code: Some(golem_events::FailureCode::ParseFlowFile),
                     flow_path: Some(path.clone()),
                     seed: None,
+                    finished_code: None,
+                    error: Some(error.clone()),
                     started_at: Some(event.wall_time),
                     finished_at: Some(event.wall_time),
                     recordings: Vec::new(),
@@ -501,9 +519,11 @@ impl ReportAccumulator {
                     first_failure_code: resolve_flow_failure_code(
                         explicit_code,
                         first_failure_code,
-                    ),
+                    )
+                    .or(flow.finished_code),
                     flow_path: flow.flow_path,
                     rerun_command: None,
+                    error: flow.error,
                     // a11y audits travel the direct executor→FlowReport path
                     // (suite.rs), not the event stream — same as perf_snapshots.
                     a11y_audits: Vec::new(),
@@ -666,10 +686,77 @@ mod tests {
             Some(golem_events::FailureCode::ParseFlowFile)
         );
         assert!(
-            flow.warnings.iter().any(|w| w.contains("Unknown action")),
-            "the reason SHALL survive into the report: {:?}",
-            flow.warnings
+            flow.error
+                .as_deref()
+                .is_some_and(|e| e.contains("Unknown action")),
+            "the reason SHALL survive into the report as its error: {:?}",
+            flow.error
         );
+        assert!(
+            flow.warnings.is_empty(),
+            "nor SHALL it be filed as a warning"
+        );
+    }
+
+    fn finished(
+        success: bool,
+        code: Option<golem_events::FailureCode>,
+        reason: Option<&str>,
+    ) -> EventKind {
+        EventKind::FlowFinished {
+            flow_name: "login".into(),
+            success,
+            duration_ms: 5,
+            seed: 1,
+            os_major: 36,
+            code,
+            repeat: None,
+            reason: reason.map(Into::into),
+        }
+    }
+
+    fn started() -> EventKind {
+        EventKind::FlowStarted {
+            flow_name: "login".into(),
+            os_major: 36,
+            repeat: None,
+            path: None,
+        }
+    }
+
+    #[test]
+    fn a_flow_that_fails_outside_a_step_keeps_its_reason_and_code() {
+        let mut acc = ReportAccumulator::new();
+        acc.process(&make_event(0, "dev1", started()));
+        acc.process(&make_event(
+            1,
+            "dev1",
+            finished(
+                false,
+                Some(golem_events::FailureCode::Uncoded),
+                Some("app 'app': adb grant failed"),
+            ),
+        ));
+        let flow = &acc.into_suite_report().flows[0];
+        assert_eq!(flow.error.as_deref(), Some("app 'app': adb grant failed"));
+        assert_eq!(
+            flow.first_failure_code,
+            Some(golem_events::FailureCode::Uncoded)
+        );
+    }
+
+    #[test]
+    fn a_passing_flow_has_no_error() {
+        let mut acc = ReportAccumulator::new();
+        acc.process(&make_event(0, "dev1", started()));
+        acc.process(&make_event(
+            1,
+            "dev1",
+            finished(true, None, Some("ignored")),
+        ));
+        let flow = &acc.into_suite_report().flows[0];
+        assert!(flow.error.is_none());
+        assert!(flow.first_failure_code.is_none());
     }
 
     #[test]
