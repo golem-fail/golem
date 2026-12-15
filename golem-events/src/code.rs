@@ -530,7 +530,7 @@ impl FailureCode {
                 "Fix the loop that re-enters the block, or raise its `max_iterations`."
             }
             Uncoded => "Read the message, and report it to the golem maintainers.",
-            PolicyDenied => "Tell the user; the user changes the policy with `golem mcp-config`.",
+            PolicyDenied => "Tell the user; the user changes the policy with `golem config`.",
             PolicyAsk => "Ask the user; if the user agrees, call act again with the same step.",
             ParseUnknownAction => "Fix the spelling; see the actions reference.",
             ParseMissingReference => {

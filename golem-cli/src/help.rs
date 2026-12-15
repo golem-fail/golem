@@ -116,7 +116,7 @@ pub fn help(topic: Option<&str>, item: Option<&str>) -> Result<String, String> {
     let address = resolve(topic, page, item)?;
     if part(address).is_some_and(hidden) {
         return Err(format!(
-            "{item}: denied by the user's policy (golem mcp-config)"
+            "{item}: denied by the user's policy (golem config)"
         ));
     }
     Ok(render(address))

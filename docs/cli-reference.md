@@ -11,7 +11,7 @@
 - [`golem tree`](#golem-tree)
 - [`golem probe`](#golem-probe)
 - [`golem mcp`](#golem-mcp)
-- [`golem mcp-config`](#golem-mcp-config)
+- [`golem config`](#golem-config)
 - [`golem session`](#golem-session)
 - [`golem devices`](#golem-devices)
 - [`golem init`](#golem-init)
@@ -316,15 +316,15 @@ The server starts without device work.
 
 A session runs one operation at a time. A call made while another runs answers `busy`. A call that takes longer than the soft timeout answers `pending`, and `wait` returns its result. `format = "json"` returns JSON instead of TOON.
 
-## `golem mcp-config`
+## `golem config`
 
-Show or change what an LLM may run through `golem mcp`. See [What the LLM may run](mcp.md#what-the-llm-may-run).
+Show or change your golem settings in `~/.golem/config.toml`: what an LLM may run through `golem mcp` (see [What the LLM may run](mcp.md#what-the-llm-may-run)), and whether sessions show windows.
 
 ```bash
-golem mcp-config                  # change the policy interactively
-golem mcp-config show             # print the policy that applies in this project, and headed
-golem mcp-config set <NAME> <MODE>
-golem mcp-config headed on|off    # show sessions in windows; see "Watching a session"
+golem config                      # change the MCP policy interactively
+golem config show                 # print the policy that applies in this project, and headed
+golem config mcp set <NAME> <MODE>
+golem config headed on|off        # show sessions in windows; see "Watching a session"
 ```
 
 `NAME` is an action class (`read`, `device`, `device-data`, `browser`, `browser-secrets`, `http`, `email`, `script`, `shell`) or one action. `MODE` is `allow`, `ask` or `deny`. The command writes `[mcp.policy]` in `~/.golem/config.toml` (or the file `GOLEM_CONFIG` names), and keeps the rest of the file. A change that makes the policy looser needs a terminal, so an LLM cannot easily loosen its own policy.

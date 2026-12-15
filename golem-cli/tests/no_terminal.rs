@@ -27,10 +27,10 @@ fn each_interactive_command_names_a_way_on_without_a_terminal() {
             &["install-script"][..],
             "frameworks: native-ios, native-android, tauri, expo",
         ),
-        (&["mcp-config"][..], "golem mcp-config show"),
+        (&["config"][..], "golem config show"),
         (
-            &["mcp-config", "set", "shell", "allow"][..],
-            "golem mcp-config set shell allow",
+            &["config", "mcp", "set", "shell", "allow"][..],
+            "golem config mcp set shell allow",
         ),
     ] {
         let (code, stderr) = golem_without_a_terminal(args);

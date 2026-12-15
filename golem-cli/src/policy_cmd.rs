@@ -1,5 +1,5 @@
 //! The policy for what an LLM may run through `golem mcp`: where it is
-//! read from, and `golem mcp-config`, which changes it.
+//! read from, and `golem config`, which changes it.
 
 use std::path::{Path, PathBuf};
 
@@ -191,16 +191,16 @@ pub fn describe(policy: &Policy) -> String {
     out
 }
 
-/// `golem mcp-config`: with no arguments, change the policy interactively;
-/// `show` prints it; `set NAME MODE` sets one class or action. A change
+/// `golem config`: with no arguments, change the policy interactively;
+/// `show` prints the settings; `mcp set NAME MODE` sets one class or action. A change
 /// that makes the policy looser needs a terminal: an LLM cannot easily
 /// work a terminal prompt, so it cannot loosen its own policy.
-pub fn run(args: &crate::cli::McpConfigArgs) -> Result<i32> {
+pub fn run(args: &crate::cli::ConfigArgs) -> Result<i32> {
     let path = user_config_path()?;
     let project_root = crate::project_root_for_policy();
     let mut config = read_config(&path)?;
     match &args.command {
-        Some(crate::cli::McpConfigCommand::Show) => {
+        Some(crate::cli::ConfigCommand::Show) => {
             let source = PolicySource {
                 user_config: Some(path.clone()),
                 ..PolicySource::default()
@@ -210,7 +210,7 @@ pub fn run(args: &crate::cli::McpConfigArgs) -> Result<i32> {
             eprintln!("(user config: {})", path.display());
             Ok(0)
         }
-        Some(crate::cli::McpConfigCommand::Headed { state }) => {
+        Some(crate::cli::ConfigCommand::Headed { state }) => {
             let on = match state.as_str() {
                 "on" => true,
                 "off" => false,
@@ -224,7 +224,9 @@ pub fn run(args: &crate::cli::McpConfigArgs) -> Result<i32> {
             );
             Ok(0)
         }
-        Some(crate::cli::McpConfigCommand::Set { name, mode }) => {
+        Some(crate::cli::ConfigCommand::Mcp {
+            command: crate::cli::McpPolicyCommand::Set { name, mode },
+        }) => {
             let mode = Mode::parse(mode)?;
             // Compare what the file says, not the effective policy: a shell
             // that golem raises today would hide a looser value written now.
@@ -233,8 +235,8 @@ pub fn run(args: &crate::cli::McpConfigArgs) -> Result<i32> {
             if looser && !crate::terminal::is_interactive() {
                 bail!(
                     "making the policy looser needs a terminal. Without one:\n  \
-                     golem mcp-config show    # read the policy\n  \
-                     or ask the user to run `golem mcp-config set {name} {}` in a terminal",
+                     golem config show    # read the policy\n  \
+                     or ask the user to run `golem config mcp set {name} {}` in a terminal",
                     mode.name()
                 );
             }
@@ -250,11 +252,11 @@ fn interactive(path: &Path, mut config: PolicyConfig) -> Result<i32> {
     use dialoguer::theme::ColorfulTheme;
     use dialoguer::Select;
     crate::terminal::require(
-        "golem mcp-config",
+        "golem config",
         &[
-            ("golem mcp-config show", "read the policy"),
+            ("golem config show", "read the policy"),
             (
-                "golem mcp-config set NAME MODE",
+                "golem config mcp set NAME MODE",
                 "make the policy stricter (looser needs a terminal)",
             ),
         ],

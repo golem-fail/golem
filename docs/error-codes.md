@@ -14,7 +14,7 @@ A code is five characters: `<severity><domain><number>`, e.g. `EF408`.
   |--------|--------|-------|
   | `H` | Host — toolchain, orchestrator, ports | SRE / CI |
   | `D` | Device — boot, companion, driver comms | Device farm |
-  | `S` | Policy — the user's `golem mcp` policy refused an action (MCP results only; `golem run` never shows it) | The user (`golem mcp-config`) |
+  | `S` | Policy — the user's `golem mcp` policy refused an action (MCP results only; `golem run` never shows it) | The user (`golem config`) |
   | `A` | App — build, install, launch | App developer |
   | `F` | Flow — runtime test logic | Test writer / app developer¹ |
   | `P` | Parsing — test file, params, suite config | Test writer |
@@ -55,7 +55,7 @@ Codes appear in every output format:
 | `F504` | The flow ran past `max_runtime`. | Raise `max_runtime`, or find the slow or looping blocks. |
 | `F508` | The flow ran more than `max_steps` steps, usually in a loop. | Fix the `next` or branch loop, or raise `max_steps`. |
 | `F509` | A block ran more times than its `max_iterations`. | Fix the loop that re-enters the block, or raise its `max_iterations`. |
-| `S001` | The user's `golem mcp` policy denies this action. | Tell the user; the user changes the policy with `golem mcp-config`. |
+| `S001` | The user's `golem mcp` policy denies this action. | Tell the user; the user changes the policy with `golem config`. |
 | `S002` | This action needs the user's permission. | Ask the user; if the user agrees, call act again with the same step. |
 | `P400` | The `action` is not a known action. | Fix the spelling; see the actions reference. |
 | `P404` | A block, subflow or fixture that the flow names does not exist. | Fix the name or path in `next`, `goto`, `run_flow` or `load_fixture`. |
