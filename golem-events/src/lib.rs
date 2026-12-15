@@ -454,7 +454,11 @@ pub enum EventKind {
         outcome: StepOutcome,
         duration_ms: u64,
         retry_count: u32,
+        /// The screenshot a failed step's capture wrote.
         screenshot_path: Option<String>,
+        /// The UI tree dump a failed step's capture wrote.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tree_path: Option<String>,
         tree_stats: TreeStats,
     },
 
@@ -1170,6 +1174,7 @@ mod tests {
             duration_ms: 1234,
             retry_count: 2,
             screenshot_path: Some("/tmp/shot.png".into()),
+            tree_path: None,
             tree_stats: TreeStats {
                 fetches: 3,
                 min_nodes: 10,

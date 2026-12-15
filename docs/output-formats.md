@@ -74,6 +74,31 @@ and the run's own `--var`, `--profile`, `--start`, `--a11y`,
 `--var` values are repeated as typed, so a token passed that way shows here
 and in `results.json`. A run with no failures prints no block.
 
+### Failure evidence
+
+When a step fails, golem saves a screenshot and the UI tree of the failing
+screen under the flow's `screenshots/` folder (a browser step saves the tab's
+screenshot and a page dump). Every format names both files on the failed step,
+so there is no need to run the flow again to see the screen. The human output
+prints them under the error:
+
+```text
+│                     EF408 Step timed out after 10000ms
+╰                     evidence: .golem/results/login/iPhone_17/screenshots/5_main_0_4_error.png, .golem/results/login/iPhone_17/screenshots/5_main_0_4_error_tree.json
+```
+
+The run then ends with the results folder and one `evidence:` line per failed
+flow, after the rerun block, so `golem run … | tail` shows them:
+
+```text
+             Results: .golem/results/  (json, toon)
+             evidence: .golem/results/login/iPhone_17/screenshots/5_main_0_4_error.png, …_error_tree.json  (login, iPhone 17)
+```
+
+With `--no-results` nothing is saved, and no evidence is named. A failed step in
+an MCP session names its files too; a session saves them under
+`.golem/results/session/<device>/screenshots/`.
+
 ## `json`
 
 Structured JSON with suite summary, per-flow results, step details, substeps, and performance snapshots. Printed to stdout (also written to `{output-dir}/results.json`).
@@ -84,6 +109,8 @@ A flow carries `branches`, one entry per decision of a block with branches, in r
 
 A failed flow carries `rerun`: the same command the human output prints for it. Omitted when the flow passed.
 
+A failed step carries `screenshot` and `tree`, the files of its [failure evidence](#failure-evidence). Each is omitted when it wasn't saved.
+
 The suite summary carries `install_blocked` alongside `total` / `passed` / `failed` / `skipped`: the subset of `failed` whose app never installed. One broken install fails every flow that references it, so CI can tell a batch of blocked flows from a batch of real regressions.
 
 ## `junit`
@@ -91,6 +118,8 @@ The suite summary carries `install_blocked` alongside `total` / `passed` / `fail
 JUnit XML for CI systems (Jenkins, GitHub Actions, GitLab CI). Each flow maps to a `<testsuite>`, each step to a `<testcase>`. Printed to stdout (also written to `{output-dir}/results.xml`).
 
 A skipped step renders `<skipped message="…"/>` when its reason is known, and a bare `<skipped/>` otherwise.
+
+A failed step's test case attaches its [failure evidence](#failure-evidence) in `<system-out>`, one `[[ATTACHMENT|path]]` line per file, which Jenkins and GitLab pick up.
 
 ## `toon`
 
@@ -104,6 +133,8 @@ R:PASS 2/0/0
 ```
 
 A skipped step is `-action:target`, gaining the failure code of whatever was ignored when there is one — ` -accept_alert F408`. The code only: TOON is a scan format, and the prose is in the other outputs.
+
+A failed step is `!action:target d:ms code message`, followed by ` shot:path tree:path` for its [failure evidence](#failure-evidence) when it was saved.
 
 After a block's steps, ` >target arm:N d:waited condition` (or ` >target else d:…`, ` >target next d:…`) says which block its branch went to and what decided it.
 

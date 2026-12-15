@@ -47,6 +47,7 @@ pub async fn execute_single_step(
         duration_ms: 0,
         retry_count: 0,
         screenshot_path: None,
+        tree_path: None,
         substeps: Vec::new(),
         tree_stats: golem_events::TreeStats::default(),
         started_at: None,
@@ -142,12 +143,18 @@ pub async fn execute_single_step(
             }
         }
     };
+    if !matches!(event_outcome, golem_events::StepOutcome::Success) {
+        let evidence = ctx.take_failure_evidence_at(ctx.global_step_index);
+        report.screenshot_path = evidence.screenshot;
+        report.tree_path = evidence.tree;
+    }
     ctx.emit(golem_events::EventKind::StepFinished {
         global_step_index: ctx.global_step_index,
         outcome: event_outcome,
         duration_ms: report.duration_ms,
         retry_count: 0,
-        screenshot_path: None,
+        screenshot_path: report.screenshot_path.clone(),
+        tree_path: report.tree_path.clone(),
         tree_stats: report.tree_stats,
     });
     report
@@ -241,6 +248,52 @@ mod tests {
         let line = format_step_toon(&report);
         assert!(line.starts_with(" !fail d:"), "{line}");
         assert!(line.ends_with("cart is empty"), "{line}");
+    }
+
+    #[tokio::test]
+    async fn a_failing_step_names_the_screenshot_and_tree_its_capture_wrote() {
+        let driver = screen();
+        let mut vars = make_vars();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let capture = crate::capture::CaptureConfig {
+            output_dir: tmp.path().join("results"),
+            flow_name: "session".into(),
+            device_name: "iPhone 17".into(),
+            ..Default::default()
+        };
+        let mut ctx = crate::context::ExecutionContext::new(tmp.path(), tmp.path(), &capture, "t");
+        let mut fail = make_step("fail");
+        fail.params
+            .insert("message".into(), toml::Value::String("boom".into()));
+
+        let report = execute_single_step(&fail, &driver, &mut vars, &mut ctx, &[], 2_000).await;
+
+        let shot = report.screenshot_path.as_deref().expect("screenshot path");
+        let tree = report.tree_path.as_deref().expect("tree path");
+        assert!(shot.ends_with("_error.png"), "{shot}");
+        assert!(tree.ends_with("_error_tree.json"), "{tree}");
+        assert!(std::path::Path::new(shot).is_file(), "{shot} SHALL exist");
+        assert!(std::path::Path::new(tree).is_file(), "{tree} SHALL exist");
+        let line = format_step_toon(&report);
+        assert!(line.contains(&format!("shot:{shot} tree:{tree}")), "{line}");
+    }
+
+    #[tokio::test]
+    async fn a_passing_step_names_no_capture_files() {
+        let driver = screen();
+        let mut vars = make_vars();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let capture = crate::capture::CaptureConfig {
+            output_dir: tmp.path().join("results"),
+            ..Default::default()
+        };
+        let mut ctx = crate::context::ExecutionContext::new(tmp.path(), tmp.path(), &capture, "t");
+
+        let report =
+            execute_single_step(&tap("Sign in"), &driver, &mut vars, &mut ctx, &[], 2_000).await;
+
+        assert_eq!(report.screenshot_path, None);
+        assert_eq!(report.tree_path, None);
     }
 
     #[tokio::test]

@@ -1061,7 +1061,7 @@ impl Work {
         let draft = new_draft(&parts.device, &parts.apps);
         Work {
             bundle: parts.bundle,
-            capture: capture_for(&parts.project_root),
+            capture: capture_for(&parts.project_root, &parts.device.name),
             device: parts.device,
             driver: parts.driver,
             leases: parts.lease.into_iter().collect(),
@@ -1100,10 +1100,16 @@ fn new_draft(device: &DeviceInfo, apps: &[golem_parser::AppConfig]) -> crate::dr
     crate::draft::Draft::new("New flow", app.map(|(n, b)| (n, b, os.as_str())))
 }
 
-fn capture_for(project_root: &std::path::Path) -> golem_runner::capture::CaptureConfig {
+/// A failed step's screenshot and tree go to `.golem/results/session/<device>/`,
+/// so the step's result can name them as a run's does.
+fn capture_for(
+    project_root: &std::path::Path,
+    device_name: &str,
+) -> golem_runner::capture::CaptureConfig {
     golem_runner::capture::CaptureConfig {
-        screenshot_on_failure: false,
         output_dir: project_root.join(".golem/results"),
+        flow_name: "session".into(),
+        device_name: device_name.into(),
         ..Default::default()
     }
 }

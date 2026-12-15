@@ -1170,64 +1170,7 @@ impl SuiteRunner {
         };
         for report in &mut flow_reports {
             if let Some(acc_flow) = accumulated_run(&acc_report.flows, report) {
-                // Accumulator built its own FlowReport from live events —
-                // prefer its wall-clock timestamps and os_major since
-                // run_flow_on_device doesn't capture them directly on the
-                // returned FlowReport.
-                if report.started_at.is_none() {
-                    report.started_at = acc_flow.started_at.clone();
-                }
-                if report.finished_at.is_none() {
-                    report.finished_at = acc_flow.finished_at.clone();
-                }
-                if report.os_major.is_none() {
-                    report.os_major = acc_flow.os_major;
-                }
-                if report.branches.is_empty() {
-                    report.branches = acc_flow.branches.clone();
-                }
-                if report.step_results.is_empty() && !acc_flow.step_results.is_empty() {
-                    report.step_results = acc_flow
-                        .step_results
-                        .iter()
-                        .map(|s| golem_report::StepReport {
-                            skip_reason: s.skip_reason.clone(),
-                            global_step_index: s.global_step_index,
-                            block_name: s.block_name.clone(),
-                            block_iteration: s.block_iteration,
-                            step_index_in_block: s.step_index_in_block,
-                            action: s.action.clone(),
-                            target: s.target.clone(),
-                            outcome: match &s.outcome {
-                                golem_report::StepOutcome::Success => {
-                                    golem_report::StepOutcome::Success
-                                }
-                                golem_report::StepOutcome::Warning { message, code } => {
-                                    golem_report::StepOutcome::Warning {
-                                        message: message.clone(),
-                                        code: *code,
-                                    }
-                                }
-                                golem_report::StepOutcome::Failed { message, code } => {
-                                    golem_report::StepOutcome::Failed {
-                                        message: message.clone(),
-                                        code: *code,
-                                    }
-                                }
-                                golem_report::StepOutcome::Skipped => {
-                                    golem_report::StepOutcome::Skipped
-                                }
-                            },
-                            duration_ms: s.duration_ms,
-                            retry_count: s.retry_count,
-                            screenshot_path: s.screenshot_path.clone(),
-                            substeps: s.substeps.clone(),
-                            tree_stats: s.tree_stats,
-                            started_at: s.started_at.clone(),
-                            finished_at: s.finished_at.clone(),
-                        })
-                        .collect();
-                }
+                merge_accumulated_run(report, acc_flow);
             }
         }
 
@@ -2708,6 +2651,27 @@ struct InstallRunCtx<'a> {
 /// outcome. Returns `Err` when the script fails, a prior build for the
 /// same `(platform, bundle)` already failed, or when a prior per-device
 /// install is cached as failed.
+/// Fill in what `report` lacks from the accumulator's report of the same
+/// run, which it built from live events: wall-clock timestamps, os_major
+/// and branches, which run_flow_on_device does not capture, and the steps.
+fn merge_accumulated_run(report: &mut FlowReport, acc_flow: &FlowReport) {
+    if report.started_at.is_none() {
+        report.started_at = acc_flow.started_at.clone();
+    }
+    if report.finished_at.is_none() {
+        report.finished_at = acc_flow.finished_at.clone();
+    }
+    if report.os_major.is_none() {
+        report.os_major = acc_flow.os_major;
+    }
+    if report.branches.is_empty() {
+        report.branches = acc_flow.branches.clone();
+    }
+    if report.step_results.is_empty() {
+        report.step_results = acc_flow.step_results.clone();
+    }
+}
+
 /// The accumulator's report for the same run as `report`: same flow, device
 /// and `--repeat` index. Without the index, every repeat on one device took
 /// the first run's steps.
@@ -5411,6 +5375,45 @@ mod tests {
                 "repeat {index} SHALL take its own run's data, not the first run's"
             );
         }
+    }
+
+    #[test]
+    fn a_merged_run_keeps_a_failed_steps_screenshot_and_tree() {
+        let mut accumulated = passing_flow("f");
+        accumulated.step_results = vec![golem_report::StepReport {
+            skip_reason: None,
+            global_step_index: 2,
+            block_name: "main".into(),
+            block_iteration: 0,
+            step_index_in_block: 1,
+            action: "tap".into(),
+            target: "on_text \"Nope\"".into(),
+            outcome: golem_report::StepOutcome::Failed {
+                message: "No element found".into(),
+                code: golem_events::FailureCode::Uncoded,
+            },
+            duration_ms: 3000,
+            retry_count: 0,
+            screenshot_path: Some("screenshots/2_main_0_1_error.png".into()),
+            tree_path: Some("screenshots/2_main_0_1_error_tree.json".into()),
+            substeps: Vec::new(),
+            tree_stats: golem_events::TreeStats::default(),
+            started_at: None,
+            finished_at: None,
+        }];
+        let mut report = passing_flow("f");
+        report.step_results.clear();
+        merge_accumulated_run(&mut report, &accumulated);
+        let step = &report.step_results[0];
+        assert_eq!(
+            step.screenshot_path.as_deref(),
+            Some("screenshots/2_main_0_1_error.png")
+        );
+        assert_eq!(
+            step.tree_path.as_deref(),
+            Some("screenshots/2_main_0_1_error_tree.json"),
+            "the report the outputs render SHALL name the failure's tree too"
+        );
     }
 
     #[test]

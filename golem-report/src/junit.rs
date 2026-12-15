@@ -323,6 +323,20 @@ pub fn format_flow_junit(report: &FlowReport) -> String {
                 );
                 let _ = writeln!(out, "{failure_detail}");
                 let _ = writeln!(out, "      </{elem}>");
+                // The `[[ATTACHMENT|path]]` convention is what Jenkins and
+                // GitLab read to attach a file to a test case.
+                let attachments: Vec<String> = [&step.screenshot_path, &step.tree_path]
+                    .into_iter()
+                    .flatten()
+                    .map(|p| format!("[[ATTACHMENT|{}]]", xml_escape(p)))
+                    .collect();
+                if !attachments.is_empty() {
+                    let _ = writeln!(
+                        out,
+                        "      <system-out>{}</system-out>",
+                        attachments.join("\n")
+                    );
+                }
                 let _ = writeln!(out, "    </testcase>");
             }
             StepOutcome::Skipped => {
@@ -615,6 +629,7 @@ mod tests {
             duration_ms: ms,
             retry_count: 0,
             screenshot_path: None,
+            tree_path: None,
             substeps: vec![],
             tree_stats: golem_events::TreeStats::default(),
             started_at: None,
@@ -638,6 +653,7 @@ mod tests {
             duration_ms: ms,
             retry_count: 0,
             screenshot_path: None,
+            tree_path: None,
             substeps: vec![],
             tree_stats: golem_events::TreeStats::default(),
             started_at: None,
@@ -661,6 +677,7 @@ mod tests {
             duration_ms: ms,
             retry_count: 0,
             screenshot_path: None,
+            tree_path: None,
             substeps: vec![],
             tree_stats: golem_events::TreeStats::default(),
             started_at: None,
@@ -681,6 +698,7 @@ mod tests {
             duration_ms: 0,
             retry_count: 0,
             screenshot_path: None,
+            tree_path: None,
             substeps: vec![],
             tree_stats: golem_events::TreeStats::default(),
             started_at: None,
@@ -2112,5 +2130,21 @@ mod tests {
             bash_none, "bash \"ls\" exit=? [5ms]",
             "BashCommand without exit code SHALL render '?'"
         );
+    }
+
+    #[test]
+    fn failed_step_attaches_its_screenshot_and_tree() {
+        let mut flow = sample_flow();
+        let failed = flow.step_results.last_mut().expect("failed step");
+        failed.screenshot_path =
+            Some(".golem/results/login/iPhone_17/screenshots/5_main_0_4_error.png".into());
+        failed.tree_path =
+            Some(".golem/results/login/iPhone_17/screenshots/5_main_0_4_error_tree.json".into());
+        let xml = format_flow_junit(&flow);
+        assert!(
+            xml.contains("<system-out>[[ATTACHMENT|.golem/results/login/iPhone_17/screenshots/5_main_0_4_error.png]]\n[[ATTACHMENT|.golem/results/login/iPhone_17/screenshots/5_main_0_4_error_tree.json]]</system-out>"),
+            "the failing test case SHALL attach both files: {xml}"
+        );
+        assert!(!format_flow_junit(&sample_flow()).contains("[[ATTACHMENT|"));
     }
 }

@@ -41,6 +41,7 @@ struct AccumulatedStep {
     duration_ms: u64,
     retry_count: u32,
     screenshot_path: Option<String>,
+    tree_path: Option<String>,
     substeps: Vec<SubstepDetail>,
     tree_stats: golem_events::TreeStats,
     started_at: Option<SystemTime>,
@@ -303,6 +304,7 @@ impl ReportAccumulator {
                         duration_ms: 0,
                         retry_count: 0,
                         screenshot_path: None,
+                        tree_path: None,
                         substeps: Vec::new(),
                         tree_stats: golem_events::TreeStats::default(),
                         started_at: Some(event.wall_time),
@@ -315,6 +317,7 @@ impl ReportAccumulator {
                 duration_ms,
                 retry_count,
                 screenshot_path,
+                tree_path,
                 tree_stats,
                 ..
             } => {
@@ -323,6 +326,7 @@ impl ReportAccumulator {
                     step.duration_ms = *duration_ms;
                     step.retry_count = *retry_count;
                     step.screenshot_path = screenshot_path.clone();
+                    step.tree_path = tree_path.clone();
                     step.tree_stats = *tree_stats;
                     step.finished_at = Some(event.wall_time);
 
@@ -467,6 +471,7 @@ impl ReportAccumulator {
                             duration_ms: s.duration_ms,
                             retry_count: s.retry_count,
                             screenshot_path: s.screenshot_path,
+                            tree_path: s.tree_path,
                             substeps: s.substeps,
                             tree_stats: s.tree_stats,
                             started_at: s.started_at.map(iso8601_utc),
@@ -728,6 +733,7 @@ mod tests {
                 duration_ms: 12,
                 retry_count: 0,
                 screenshot_path: None,
+                tree_path: None,
                 tree_stats: golem_events::TreeStats::default(),
             },
         ));
@@ -806,6 +812,7 @@ mod tests {
                 duration_ms: 45,
                 retry_count: 0,
                 screenshot_path: None,
+                tree_path: None,
                 tree_stats: golem_events::TreeStats::default(),
             },
         ));
@@ -896,6 +903,7 @@ mod tests {
                 duration_ms: 30,
                 retry_count: 0,
                 screenshot_path: None,
+                tree_path: None,
                 tree_stats: golem_events::TreeStats::default(),
             },
         ));
@@ -994,6 +1002,7 @@ mod tests {
                 duration_ms: 20,
                 retry_count: 0,
                 screenshot_path: None,
+                tree_path: None,
                 tree_stats: golem_events::TreeStats::default(),
             },
         ));
@@ -1020,6 +1029,7 @@ mod tests {
                 duration_ms: 10000,
                 retry_count: 3,
                 screenshot_path: Some("/tmp/fail.png".into()),
+                tree_path: None,
                 tree_stats: golem_events::TreeStats::default(),
             },
         ));
@@ -1122,6 +1132,7 @@ mod tests {
                 duration_ms: 30,
                 retry_count: 0,
                 screenshot_path: None,
+                tree_path: None,
                 tree_stats: golem_events::TreeStats::default(),
             },
         ));
@@ -1150,6 +1161,7 @@ mod tests {
                 duration_ms: 200,
                 retry_count: 1,
                 screenshot_path: None,
+                tree_path: None,
                 tree_stats: golem_events::TreeStats::default(),
             },
         ));
@@ -1248,6 +1260,7 @@ mod tests {
                 duration_ms: 50,
                 retry_count: 0,
                 screenshot_path: None,
+                tree_path: None,
                 tree_stats: golem_events::TreeStats::default(),
             },
         ));
@@ -1299,6 +1312,7 @@ mod tests {
                 duration_ms: 0,
                 retry_count: 0,
                 screenshot_path: None,
+                tree_path: None,
                 tree_stats: golem_events::TreeStats::default(),
             },
         ));
@@ -1327,6 +1341,7 @@ mod tests {
                 duration_ms: 0,
                 retry_count: 0,
                 screenshot_path: None,
+                tree_path: None,
                 tree_stats: golem_events::TreeStats::default(),
             },
         ));
@@ -1408,6 +1423,7 @@ mod tests {
                 duration_ms: 5,
                 retry_count: 0,
                 screenshot_path: None,
+                tree_path: None,
                 tree_stats: golem_events::TreeStats::default(),
             },
         ));
@@ -1469,6 +1485,7 @@ mod tests {
                 duration_ms: 1,
                 retry_count: 0,
                 screenshot_path: None,
+                tree_path: None,
                 tree_stats: golem_events::TreeStats::default(),
             },
         ));
@@ -1515,6 +1532,7 @@ mod tests {
                 duration_ms: 1,
                 retry_count: 0,
                 screenshot_path: None,
+                tree_path: None,
                 tree_stats: golem_events::TreeStats::default(),
             },
         ));
@@ -1579,6 +1597,7 @@ mod tests {
                     duration_ms: 1,
                     retry_count: 0,
                     screenshot_path: None,
+                    tree_path: None,
                     tree_stats: golem_events::TreeStats::default(),
                 },
             ]
@@ -1787,6 +1806,7 @@ mod tests {
                 duration_ms: 1,
                 retry_count: 0,
                 screenshot_path: None,
+                tree_path: None,
                 tree_stats: golem_events::TreeStats::default(),
             },
         ));
@@ -1814,6 +1834,7 @@ mod tests {
                 duration_ms: 1,
                 retry_count: 0,
                 screenshot_path: None,
+                tree_path: None,
                 tree_stats: golem_events::TreeStats::default(),
             },
         ));
@@ -1866,6 +1887,7 @@ mod tests {
                 duration_ms: 1,
                 retry_count: 0,
                 screenshot_path: None,
+                tree_path: None,
                 tree_stats: golem_events::TreeStats::default(),
             },
         ));
@@ -1893,6 +1915,7 @@ mod tests {
                 duration_ms: 1,
                 retry_count: 0,
                 screenshot_path: None,
+                tree_path: None,
                 tree_stats: golem_events::TreeStats::default(),
             },
         ));
@@ -1945,6 +1968,7 @@ mod tests {
                 duration_ms: 1,
                 retry_count: 0,
                 screenshot_path: None,
+                tree_path: None,
                 tree_stats: golem_events::TreeStats::default(),
             },
         ));
@@ -2076,6 +2100,7 @@ mod tests {
                 duration_ms: 1,
                 retry_count: 0,
                 screenshot_path: None,
+                tree_path: None,
                 tree_stats: golem_events::TreeStats::default(),
             },
         ));

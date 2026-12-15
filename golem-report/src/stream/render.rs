@@ -10,26 +10,9 @@ use super::*;
 /// last) to visually rope them under the failure. Substeps print with their
 /// own original wall_time — the user sees timestamps "go back" then forward
 /// again, which is the cue that this is post-mortem context.
-pub(crate) fn print_failure_block(
-    code: &str,
-    msg: &str,
-    msg_color: &str,
-    dp: &str,
-    pending: &[(SystemTime, SubstepEvent)],
-    use_color: bool,
-) {
+pub(crate) fn print_failure_block(block: &FailureBlock) {
     let mut w = std::io::stderr().lock();
-    print_failure_block_to(
-        &mut w,
-        &FailureBlock {
-            code,
-            msg,
-            msg_color,
-            dp,
-            pending,
-            use_color,
-        },
-    );
+    print_failure_block_to(&mut w, block);
 }
 
 /// Bundled failure-line + buffered-substep-replay context for
@@ -41,6 +24,8 @@ pub(crate) struct FailureBlock<'a> {
     pub(crate) msg_color: &'a str,
     pub(crate) dp: &'a str,
     pub(crate) pending: &'a [(SystemTime, SubstepEvent)],
+    /// The failure capture's files, for an `evidence:` line under the error.
+    pub(crate) evidence: Option<&'a str>,
     pub(crate) use_color: bool,
 }
 
@@ -51,22 +36,22 @@ pub(crate) fn print_failure_block_to(w: &mut dyn Write, block: &FailureBlock) {
         msg_color,
         dp,
         pending,
+        evidence,
         use_color,
     } = *block;
     // Continuation gutter for the error message — replaces the timestamp
     // column so the line reads as "still the FAIL above talking". When
     // there are no substeps below, close the rope with `╰`; otherwise `│`
     // continues into the substep replay.
-    let pipe_glyph = if pending.is_empty() {
-        "\u{2570}"
-    } else {
-        "│"
-    }; // ╰ or │
-    let gutter_pipe = if use_color {
-        format!("{DIM}{pipe_glyph}{RESET}")
-    } else {
-        pipe_glyph.to_string()
+    let gutter = |closes: bool| {
+        let glyph = if closes { "\u{2570}" } else { "│" }; // ╰ or │
+        if use_color {
+            format!("{DIM}{glyph}{RESET}")
+        } else {
+            glyph.to_string()
+        }
     };
+    let gutter_pipe = gutter(pending.is_empty() && evidence.is_none());
     if use_color {
         let _ = writeln!(
             w,
@@ -76,6 +61,14 @@ pub(crate) fn print_failure_block_to(w: &mut dyn Write, block: &FailureBlock) {
         let _ = writeln!(
             w,
             "{gutter_pipe}{TS_CONTINUATION_PAD}{dp}       {code} {msg}"
+        );
+    }
+    if let Some(evidence) = evidence {
+        let g = gutter(pending.is_empty());
+        let (d, r) = if use_color { (DIM, RESET) } else { ("", "") };
+        let _ = writeln!(
+            w,
+            "{g}{TS_CONTINUATION_PAD}{dp}       {d}evidence:{r} {evidence}"
         );
     }
     // Replayed substeps with ├/╰ rope.

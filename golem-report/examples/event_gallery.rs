@@ -243,6 +243,7 @@ fn outcome_steps() -> Vec<(DeviceId, EventKind)> {
                 duration_ms: 120,
                 retry_count: 0,
                 screenshot_path: None,
+                tree_path: None,
                 tree_stats: TreeStats::default(),
             },
         ));
@@ -489,6 +490,7 @@ fn gallery() -> Vec<(DeviceId, EventKind)> {
             duration_ms: 1_147,
             retry_count: 0,
             screenshot_path: Some(".golem/results/tap/ios/screenshots/step-1.png".into()),
+            tree_path: None,
             tree_stats: TreeStats {
                 fetches: 3,
                 min_nodes: 40,
