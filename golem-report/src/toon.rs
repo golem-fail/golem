@@ -13,6 +13,7 @@
 //!  !action:target d:duration error
 //!  -action:target
 //!  >target arm:N|else|next d:wait_ms [condition]
+//!  rerun golem run …
 //! R:PASS|FAIL|SKIP passed/warned/failed [skip_reason]
 //!
 //! total:N×pass,N×fail,N×skip[,N×blocked] d:duration
@@ -384,6 +385,10 @@ pub(crate) fn format_flow_toon_anchored(report: &FlowReport, suite_t0_ms: Option
         let _ = writeln!(out, " rec {}:{} {}", rec.block, rec.iteration, rec.path);
     }
 
+    if let Some(cmd) = &report.rerun_command {
+        let _ = writeln!(out, " rerun {cmd}");
+    }
+
     // Result line: R:PASS|FAIL|SKIP passed/warned/failed [skip_reason]
     let status = if report.is_skipped() {
         "SKIP"
@@ -431,6 +436,7 @@ pub fn format_suite_toon(report: &SuiteReport) -> String {
     out.push_str("# step: +=pass !=fail ~=warn -=skip @x,y=position b=bounds(x,y,w,h) s:N=scroll_attempts t:N/M=trees/nodes\n");
     out.push_str("# perf: P block:app:device:iteration mem=MB cpu=% thr=threads fd=file_descriptors disk=MB net_rx/tx=KB launch=ms\n");
     out.push_str("# rec: rec block:iteration path-to-recording.mp4\n");
+    out.push_str("# rerun: rerun <command> (a failed flow, on its device with its seed)\n");
     out.push_str(
         "# install: I app:bundle:device R=ok/fail d:ms os:N (device = `{platform}/{name}`)\n",
     );
@@ -790,6 +796,19 @@ mod tests {
         let out = format_flow_toon(&report);
         let last_line = out.lines().last().expect("should have lines");
         assert_eq!(last_line, "R:PASS 2/0/0");
+    }
+
+    #[test]
+    fn a_failed_flow_names_its_rerun_before_its_result() {
+        let mut report = sample_flow(false, Some(42));
+        report.rerun_command = Some("golem run e2e/login.test.toml --seed 42 --output toon".into());
+        let out = format_flow_toon(&report);
+        let lines: Vec<&str> = out.lines().collect();
+        assert_eq!(
+            lines[lines.len() - 2],
+            " rerun golem run e2e/login.test.toml --seed 42 --output toon"
+        );
+        assert!(lines[lines.len() - 1].starts_with("R:FAIL"));
     }
 
     #[test]
