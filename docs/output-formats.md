@@ -127,6 +127,8 @@ A flow carries `branches`, one entry per decision of a block with branches, in r
 
 A failed flow carries `rerun`: the same command the human output prints for it. Omitted when the flow passed.
 
+A flow that failed for a reason no step carries has `error` with the reason: the flow file did not parse or validate, or an error outside a step stopped the run, such as a failed permission grant before launch. Omitted otherwise.
+
 A failed step carries `screenshot` and `tree`, the files of its [failure evidence](#failure-evidence). Each is omitted when it wasn't saved.
 
 The suite summary carries `install_blocked` alongside `total` / `passed` / `failed` / `skipped`: the subset of `failed` whose app never installed. One broken install fails every flow that references it, so CI can tell a batch of blocked flows from a batch of real regressions.
@@ -136,6 +138,8 @@ The suite summary carries `install_blocked` alongside `total` / `passed` / `fail
 JUnit XML for CI systems (Jenkins, GitHub Actions, GitLab CI). Each flow maps to a `<testsuite>`, each step to a `<testcase>`. Printed to stdout (also written to `{output-dir}/results.xml`).
 
 A skipped step renders `<skipped message="…"/>` when its reason is known, and a bare `<skipped/>` otherwise.
+
+A flow that failed before any step gets one test case, `flow could not run`, whose message is the reason.
 
 A failed step's test case attaches its [failure evidence](#failure-evidence) in `<system-out>`, one `[[ATTACHMENT|path]]` line per file, which Jenkins and GitLab pick up.
 
@@ -153,6 +157,8 @@ R:PASS 2/0/0
 A skipped step is `-action:target`, gaining the failure code of whatever was ignored when there is one — ` -accept_alert F408`. The code only: TOON is a scan format, and the prose is in the other outputs.
 
 A failed step is `!action:target d:ms code message`, followed by ` shot:path tree:path` for its [failure evidence](#failure-evidence) when it was saved.
+
+A flow that failed for a reason no step carries prints it as ` err message`, before the rerun line. Each further line of a long message, such as a TOML parse error, is indented by two spaces.
 
 A failed flow's [rerun command](#rerun-failed-flows) comes just before its `R:` line, as ` rerun golem run …`.
 

@@ -49,6 +49,9 @@ struct JsonFlow {
     success: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     code: Option<String>,
+    /// Why the flow failed, when no step carries it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     skipped_reason: Option<String>,
     duration_ms: u64,
@@ -301,6 +304,7 @@ fn flow_to_json(report: &FlowReport) -> JsonFlow {
             .first_failure_code
             .filter(|_| !report.success)
             .map(|c| c.render(golem_events::Severity::Error)),
+        error: report.error.clone().filter(|_| !report.success),
         skipped_reason: report.skipped_reason.clone(),
         duration_ms: report.duration_ms,
         started_at: report.started_at.clone(),
@@ -513,6 +517,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "login_flow".to_string(),
             success: false,
@@ -550,6 +555,7 @@ mod tests {
                     first_failure_code: None,
                     flow_path: None,
                     rerun_command: None,
+                    error: None,
                     a11y_audits: vec![],
                     flow_name: "login_flow".to_string(),
                     success: true,
@@ -576,6 +582,7 @@ mod tests {
                     first_failure_code: None,
                     flow_path: None,
                     rerun_command: None,
+                    error: None,
                     a11y_audits: vec![],
                     flow_name: "signup_flow".to_string(),
                     success: true,
@@ -599,6 +606,7 @@ mod tests {
                     first_failure_code: None,
                     flow_path: None,
                     rerun_command: None,
+                    error: None,
                     a11y_audits: vec![],
                     flow_name: "checkout_flow".to_string(),
                     success: true,
@@ -622,6 +630,7 @@ mod tests {
                     first_failure_code: None,
                     flow_path: None,
                     rerun_command: None,
+                    error: None,
                     a11y_audits: vec![],
                     flow_name: "broken_flow".to_string(),
                     success: false,
@@ -708,6 +717,22 @@ mod tests {
         assert_eq!(first_step["duration_ms"], 120);
     }
 
+    #[test]
+    fn a_failed_flow_carries_its_error_and_a_passing_one_omits_it() {
+        let mut report = FlowReport {
+            success: false,
+            error: Some("App 'app' has no device constraints".into()),
+            ..sample_flow()
+        };
+        let v: Value =
+            serde_json::from_str(&format_flow_json(&report).expect("serialize")).expect("JSON");
+        assert_eq!(v["error"], "App 'app' has no device constraints");
+        report.success = true;
+        let v: Value =
+            serde_json::from_str(&format_flow_json(&report).expect("serialize")).expect("JSON");
+        assert!(v.get("error").is_none());
+    }
+
     // 4. Failed step includes error message ---------------------------
 
     #[test]
@@ -737,6 +762,7 @@ mod tests {
             first_failure_code: Some(golem_events::FailureCode::FlowStepTimeout),
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "timeout_flow".to_string(),
             success: false,
@@ -774,6 +800,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "warn_flow".to_string(),
             success: true,
@@ -877,6 +904,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "minimal_flow".to_string(),
             success: true,
@@ -972,6 +1000,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "skip_flow".to_string(),
             success: true,
@@ -1036,6 +1065,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "perf_flow".to_string(),
             success: true,
@@ -1082,6 +1112,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "warn_flow".to_string(),
             success: true,
@@ -1118,6 +1149,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "mixed_flow".to_string(),
             success: true,
@@ -1525,6 +1557,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "all_skipped_flow".to_string(),
             success: true,
@@ -1564,6 +1597,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "spared_flow".to_string(),
             success: true,
@@ -1609,6 +1643,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "flaky".to_string(),
             success,
@@ -1713,6 +1748,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "no_perf_flow".to_string(),
             success: true,

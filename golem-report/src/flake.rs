@@ -86,6 +86,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
         }
     }

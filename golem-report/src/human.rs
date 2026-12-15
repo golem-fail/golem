@@ -251,6 +251,15 @@ pub fn format_flow(report: &FlowReport) -> String {
     );
 
     // Metadata
+    if let Some(err) = report.error.as_deref().filter(|_| !report.success) {
+        let mut lines = err.lines();
+        if let Some(first) = lines.next() {
+            let _ = writeln!(out, "  Error: {first}");
+        }
+        for line in lines {
+            let _ = writeln!(out, "    {line}");
+        }
+    }
     if let Some(ref reason) = report.skipped_reason {
         let _ = writeln!(out, "  Skipped: {reason}");
     }
@@ -503,6 +512,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "login_flow".to_string(),
             success: true,
@@ -553,6 +563,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "login_flow".to_string(),
             success: false,
@@ -595,6 +606,7 @@ mod tests {
             first_failure_code,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "checkout".to_string(),
             success: false,
@@ -623,6 +635,17 @@ mod tests {
             code,
         };
         s
+    }
+
+    #[test]
+    fn a_flow_error_is_shown_under_the_summary() {
+        let mut report = make_failed_flow(Some(golem_events::FailureCode::ParseFlowFile), vec![]);
+        report.error = Some("App 'app' has no device constraints\nsecond line".into());
+        let out = format_flow(&report);
+        assert!(
+            out.contains("  Error: App 'app' has no device constraints\n    second line\n"),
+            "got: {out}"
+        );
     }
 
     #[test]
@@ -704,6 +727,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "login_flow".to_string(),
             success: false,
@@ -748,6 +772,7 @@ mod tests {
                     first_failure_code: None,
                     flow_path: None,
                     rerun_command: None,
+                    error: None,
                     a11y_audits: vec![],
                     flow_name: "login_flow".to_string(),
                     success: true,
@@ -774,6 +799,7 @@ mod tests {
                     first_failure_code: None,
                     flow_path: None,
                     rerun_command: None,
+                    error: None,
                     a11y_audits: vec![],
                     flow_name: "signup_flow".to_string(),
                     success: false,
@@ -818,6 +844,7 @@ mod tests {
                 first_failure_code: None,
                 flow_path: None,
                 rerun_command: None,
+                error: None,
                 a11y_audits: vec![],
                 flow_name: "quick_flow".to_string(),
                 success: true,
@@ -866,6 +893,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "empty_flow".to_string(),
             success: true,
@@ -919,6 +947,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "perf_flow".to_string(),
             success: true,
@@ -990,6 +1019,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "covered_flow".to_string(),
             success: true,
@@ -1033,6 +1063,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "matrix_flow".to_string(),
             success: true,
@@ -1076,6 +1107,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "partial_flow".to_string(),
             success: true,
@@ -1206,6 +1238,7 @@ mod tests {
                 first_failure_code: None,
                 flow_path: None,
                 rerun_command: None,
+                error: None,
                 a11y_audits: vec![],
                 flow_name: "skipped_flow".to_string(),
                 success: true,
@@ -1246,6 +1279,7 @@ mod tests {
             first_failure_code: code,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: name.to_string(),
             success: false,
@@ -1315,6 +1349,7 @@ mod tests {
                 first_failure_code: None,
                 flow_path: None,
                 rerun_command: None,
+                error: None,
                 a11y_audits: vec![],
                 flow_name: "all_skip_steps".to_string(),
                 success: true,
@@ -1357,6 +1392,7 @@ mod tests {
                 first_failure_code: None,
                 flow_path: None,
                 rerun_command: None,
+                error: None,
                 a11y_audits: vec![],
                 flow_name: "all_skip_steps".to_string(),
                 success: true,
@@ -1434,6 +1470,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
             flow_name: "no_perf_flow".to_string(),
             success: true,

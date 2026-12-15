@@ -805,7 +805,7 @@ impl SuiteRunner {
                 flow_name,
                 success: false,
                 step_results: Vec::new(),
-                warnings: vec![format!("Parse/mixin error: {}", pf.error)],
+                warnings: Vec::new(),
                 duration_ms: 0,
                 seed: self.config.seed,
                 screenshot_path: None,
@@ -822,6 +822,7 @@ impl SuiteRunner {
                 first_failure_code: Some(golem_events::FailureCode::ParseFlowFile),
                 flow_path: Some(pf.path.display().to_string()),
                 rerun_command: None,
+                error: Some(pf.error.clone()),
                 a11y_audits: vec![],
             });
         }
@@ -1038,7 +1039,7 @@ impl SuiteRunner {
                             flow_name: "unknown".to_string(),
                             success: false,
                             step_results: Vec::new(),
-                            warnings: vec![format!("Task panicked: {e}")],
+                            warnings: Vec::new(),
                             duration_ms: 0,
                             seed: self.config.seed,
                             screenshot_path: None,
@@ -1055,6 +1056,7 @@ impl SuiteRunner {
                             first_failure_code: Some(golem_events::FailureCode::Uncoded),
                             flow_path: None,
                             rerun_command: None,
+                            error: Some(format!("Task panicked: {e}")),
                             a11y_audits: vec![],
                         },
                         None,
@@ -1278,6 +1280,7 @@ fn coverage_skip_report(
         first_failure_code: None,
         flow_path: None,
         rerun_command: None,
+        error: None,
         a11y_audits: vec![],
         recordings: Vec::new(),
         branches: Vec::new(),
@@ -1540,7 +1543,7 @@ async fn execute_flow_run(
             flow_name,
             success: false,
             step_results: Vec::new(),
-            warnings: vec!["No devices available for any target platform".to_string()],
+            warnings: Vec::new(),
             duration_ms: start.elapsed().as_millis() as u64,
             seed: cfg.seed,
             screenshot_path: None,
@@ -1555,6 +1558,7 @@ async fn execute_flow_run(
             first_failure_code: Some(golem_events::FailureCode::DeviceNotFound),
             flow_path: Some(path.display().to_string()),
             rerun_command: None,
+            error: Some("No devices available for any target platform".to_string()),
             a11y_audits: vec![],
             started_at: None,
             finished_at: None,
@@ -1685,7 +1689,7 @@ async fn execute_flow_run(
                     flow_name: flow_name.clone(),
                     success: false,
                     step_results: Vec::new(),
-                    warnings: vec![format!("Task panicked: {e}")],
+                    warnings: Vec::new(),
                     duration_ms: start.elapsed().as_millis() as u64,
                     seed: cfg.seed,
                     screenshot_path: None,
@@ -1702,6 +1706,7 @@ async fn execute_flow_run(
                     first_failure_code: Some(golem_events::FailureCode::Uncoded),
                     flow_path: Some(path.display().to_string()),
                     rerun_command: None,
+                    error: Some(format!("Task panicked: {e}")),
                     a11y_audits: vec![],
                 });
             }
@@ -2702,6 +2707,9 @@ fn merge_accumulated_run(report: &mut FlowReport, acc_flow: &FlowReport) {
     }
     if report.step_results.is_empty() {
         report.step_results = acc_flow.step_results.clone();
+    }
+    if report.error.is_none() {
+        report.error = acc_flow.error.clone();
     }
 }
 
@@ -4014,6 +4022,7 @@ async fn run_flow_on_device(
                     first_failure_code: Some(golem_events::FailureCode::ParseMissingParam),
                     flow_path: Some(flow_path.clone()),
                     rerun_command: None,
+                    error: None,
                     a11y_audits: vec![],
                 };
             }
@@ -4052,6 +4061,7 @@ async fn run_flow_on_device(
                     first_failure_code: Some(golem_events::FailureCode::AppInstallFailed),
                     flow_path: Some(flow_path.clone()),
                     rerun_command: None,
+                    error: None,
                     a11y_audits: vec![],
                 };
             }
@@ -4087,6 +4097,7 @@ async fn run_flow_on_device(
                     first_failure_code: Some(golem_events::FailureCode::AppInstallScriptNotFound),
                     flow_path: Some(flow_path.clone()),
                     rerun_command: None,
+                    error: None,
                     a11y_audits: vec![],
                 };
             }
@@ -4184,6 +4195,7 @@ async fn run_flow_on_device(
                     first_failure_code: Some(golem_events::FailureCode::AppInstallFailed),
                     flow_path: Some(flow_path.clone()),
                     rerun_command: None,
+                    error: None,
                     a11y_audits: vec![],
                 };
             }
@@ -4303,6 +4315,10 @@ async fn run_flow_on_device(
             // are already in FlowReport.warnings for downstream
             // formatters (json/junit/toon/human) to render.
             let duration_ms = start.elapsed().as_millis() as u64;
+            let stepless_reason = result
+                .failed_reason
+                .clone()
+                .filter(|_| !result.success && result.failed_step.is_none());
             ctx.emit(golem_events::EventKind::FlowFinished {
                 flow_name: flow_name.clone(),
                 success: result.success,
@@ -4311,7 +4327,7 @@ async fn run_flow_on_device(
                 os_major: device.os_major,
                 code: result.failed_code,
                 repeat: repeat_ctx,
-                reason: None,
+                reason: stepless_reason.clone(),
             });
             FlowReport {
                 flow_name: flow_name.clone(),
@@ -4334,6 +4350,7 @@ async fn run_flow_on_device(
                 first_failure_code: result.failed_code,
                 flow_path: Some(flow_path.clone()),
                 rerun_command: None,
+                error: stepless_reason,
                 a11y_audits: result.a11y_audits,
             }
         }
@@ -4359,7 +4376,7 @@ async fn run_flow_on_device(
                 flow_name: flow_name.clone(),
                 success: false,
                 step_results: Vec::new(),
-                warnings: vec![format!("Execution error: {e:#}")],
+                warnings: Vec::new(),
                 duration_ms,
                 seed: Some(actual_seed),
                 screenshot_path: None,
@@ -4376,6 +4393,7 @@ async fn run_flow_on_device(
                 first_failure_code: Some(flow_code),
                 flow_path: Some(flow_path.clone()),
                 rerun_command: None,
+                error: Some(format!("{e:#}")),
                 a11y_audits: vec![],
             }
         }
@@ -5511,6 +5529,7 @@ mod tests {
             first_failure_code: None,
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
         }
     }
@@ -5538,6 +5557,7 @@ mod tests {
             first_failure_code: Some(golem_events::FailureCode::Uncoded),
             flow_path: None,
             rerun_command: None,
+            error: None,
             a11y_audits: vec![],
         }
     }
@@ -5815,8 +5835,12 @@ mod tests {
         );
         assert!(!report.flows[0].success, "report SHALL indicate failure");
         assert!(
-            !report.flows[0].warnings.is_empty(),
-            "warnings SHALL contain the parse error",
+            report.flows[0].error.is_some(),
+            "error SHALL carry the parse error",
+        );
+        assert!(
+            report.flows[0].warnings.is_empty(),
+            "the parse error SHALL not be filed as a warning",
         );
     }
 
@@ -5839,8 +5863,12 @@ mod tests {
         );
         assert!(!report.flows[0].success, "report SHALL indicate failure");
         assert!(
-            !report.flows[0].warnings.is_empty(),
-            "warnings SHALL contain the parse error",
+            report.flows[0].error.is_some(),
+            "error SHALL carry the parse error",
+        );
+        assert!(
+            report.flows[0].warnings.is_empty(),
+            "the parse error SHALL not be filed as a warning",
         );
     }
 
