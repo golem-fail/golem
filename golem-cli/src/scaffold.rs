@@ -56,11 +56,8 @@ name = "{name}"
 [[flow.apps]]
 name = "app"
 bundle = "com.example.app"
-
 # Uncomment to specify device requirements:
-# [[flow.devices]]
-# os = "ios:latest"
-# type = "phone"
+# devices = [{{ os = "ios:latest", type = "phone" }}]
 
 [[block]]
 name = "main"
@@ -419,6 +416,15 @@ pub fn update_golem_toml_install_script(
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn the_flow_template_parses_with_its_devices_line_uncommented() {
+        let template = flow_template("login");
+        golem_parser::parse_flow(&template).expect("the template SHALL parse");
+        let uncommented = template.replace("# devices = ", "devices = ");
+        let flow = golem_parser::parse_flow(&uncommented).expect("SHALL parse uncommented");
+        assert_eq!(flow.flow.apps[0].devices.len(), 1);
+    }
 
     // ---------------------------------------------------------------
     // 1. init creates golem.toml

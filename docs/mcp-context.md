@@ -4068,7 +4068,7 @@ The script inherits golem's environment, plus:
 
 </details>
 
-<details><summary><code>help("install", "install-env-and-profiles")</code> · Parameterizing installs: install_env + profiles · 1935 chars</summary>
+<details><summary><code>help("install", "install-env-and-profiles")</code> · Parameterizing installs: install_env + profiles · 2480 chars</summary>
 
 Source: [src/app-install/50-install-env-and-profiles.md](src/app-install/50-install-env-and-profiles.md)
 
@@ -4111,7 +4111,8 @@ install_script = "scripts/install-app-e.sh"
 install_env = { EXPO_BUILD_MODE = "eas", EAS_PROFILE = "preview" }
 ```
 
-- A flow entry merges over the project entry with the same name and profile; the flow wins. Entries of different profiles share nothing, so repeat fields such as `bundle`.
+- A flow entry merges over the project entry with the same name and profile; the flow wins. For how the app is built (`bundle`, `install_script`, `install_env`, `install_timeout_ms`, `dev_server`), entries of different profiles share nothing, so repeat fields such as `bundle`.
+- `devices` and `permissions` describe the test, not the build, so they carry across profiles. A profile entry that sets neither takes them from the first entry that does: the flow's entry for the profile, the flow's default entry, golem.toml's entry for the profile, then golem.toml's default entry (golem.toml entries have no `permissions`). A flow can keep its own devices and permissions while golem.toml defines each profile's build.
 - The default as a fallback is not an error. It is an error only when an app has neither its profile's entry nor a default. A `--profile` that no app has gets a warning: it is likely a typo.
 - The script does not see the profile. The profile only picks the entry, and so its `install_script` and `install_env`.
 ````
