@@ -64,8 +64,16 @@ impl std::error::Error for InFile {
 }
 
 pub fn parse_flow(toml_str: &str) -> anyhow::Result<FlowFile> {
-    let flow_file: FlowFile = toml::from_str(toml_str)?;
-    Ok(flow_file)
+    toml::from_str(toml_str).map_err(|e: toml::de::Error| {
+        if e.message().starts_with("unknown field `devices`") {
+            anyhow::anyhow!(
+                "{e}device constraints belong to an app: set `devices` on its [[flow.apps]] entry, \
+                 for example devices = [{{ os = \"ios:latest\" }}]"
+            )
+        } else {
+            e.into()
+        }
+    })
 }
 
 /// The top-level result of [`parse_flow`] — everything in one `.test.toml`
@@ -96,6 +104,7 @@ pub struct TeardownBlock {
 
 /// The `[flow]` section: name, entry point, and flow-wide settings.
 #[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct FlowMeta {
     pub name: String,
     pub start: Option<String>,
@@ -121,6 +130,7 @@ pub struct FlowMeta {
 /// project-level [`ProjectAppConfig`](crate::ProjectAppConfig) by `name`
 /// (flow-level fields win) so common apps only need to be declared once.
 #[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
 pub struct AppConfig {
     pub name: String,
     /// Bundle id. Optional in source TOML — inherited from a matching
@@ -2592,6 +2602,36 @@ bundle = { ios = "com.example.app", android = "com.example.app.android" }
             err.to_string(),
             "app 'app' has no android id in its bundle table"
         );
+    }
+
+    #[test]
+    fn an_unknown_flow_key_is_an_error_that_names_it() {
+        let err = parse_flow("[flow]\nname = \"f\"\ntimeout = 5\n")
+            .expect_err("an unknown [flow] key SHALL be refused")
+            .to_string();
+        assert!(err.contains("unknown field `timeout`"), "got: {err}");
+    }
+
+    #[test]
+    fn flow_devices_points_at_the_apps_devices() {
+        let err = parse_flow("[flow]\nname = \"f\"\n[[flow.devices]]\nos = \"ios:latest\"\n")
+            .expect_err("[[flow.devices]] SHALL be refused")
+            .to_string();
+        assert!(err.contains("unknown field `devices`"), "got: {err}");
+        assert!(
+            err.contains("set `devices` on its [[flow.apps]] entry"),
+            "got: {err}"
+        );
+    }
+
+    #[test]
+    fn an_unknown_app_key_is_an_error_that_names_it() {
+        let err = parse_flow(
+            "[flow]\nname = \"f\"\n[[flow.apps]]\nname = \"app\"\npermission = { camera = \"allow\" }\n",
+        )
+        .expect_err("an unknown [[flow.apps]] key SHALL be refused")
+        .to_string();
+        assert!(err.contains("unknown field `permission`"), "got: {err}");
     }
 
     #[test]

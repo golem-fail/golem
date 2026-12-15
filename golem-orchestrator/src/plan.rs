@@ -850,6 +850,50 @@ fn key_exists(
             .any(|p| p.name == name && p.profile.as_deref() == profile)
 }
 
+/// Set a profile entry's `devices` and `permissions` from the first entry
+/// that has them: the flow's profile entry, the flow's default, the
+/// project's profile entry, the project's default. Unlike the build fields,
+/// these describe the test, and a flow sets them for itself, so they carry
+/// across profiles and the flow's come first.
+fn carry_test_settings(
+    merged: &mut AppConfig,
+    flow_apps: &[AppConfig],
+    project_apps: &[ProjectAppConfig],
+    name: &str,
+    profile: Option<&str>,
+) {
+    let flow_entry = |p: Option<&str>| {
+        flow_apps
+            .iter()
+            .find(|a| a.name == name && a.profile.as_deref() == p)
+    };
+    let proj_entry = |p: Option<&str>| {
+        project_apps
+            .iter()
+            .find(|a| a.name == name && a.profile.as_deref() == p)
+    };
+    let devices = [
+        flow_entry(profile).map(|a| &a.devices),
+        flow_entry(None).map(|a| &a.devices),
+        proj_entry(profile).map(|a| &a.devices),
+        proj_entry(None).map(|a| &a.devices),
+    ]
+    .into_iter()
+    .flatten()
+    .find(|d| !d.is_empty());
+    if let Some(devices) = devices {
+        merged.devices = devices.clone();
+    }
+    let permissions = [flow_entry(profile), flow_entry(None)]
+        .into_iter()
+        .flatten()
+        .map(|a| &a.permissions)
+        .find(|p| !p.is_empty());
+    if let Some(permissions) = permissions {
+        merged.permissions = permissions.clone();
+    }
+}
+
 /// Error if the same `(name, profile)` key appears more than once in one
 /// source — an ambiguous definition.
 fn check_no_dup_keys<'a>(
@@ -964,6 +1008,15 @@ pub fn resolve_app_profiles(
         };
         if let Some(proj) = proj_entry {
             fill_app_from_project(&mut merged, proj);
+        }
+        if use_profile.is_some() {
+            carry_test_settings(
+                &mut merged,
+                &flow.flow.apps,
+                project_apps,
+                name,
+                use_profile,
+            );
         }
         resolved.push(merged);
     }
@@ -1162,9 +1215,17 @@ pub fn pick_project_apps(
         .iter()
         .filter_map(|s| {
             let key = if s.has(profile) { profile } else { None };
-            apps.iter()
-                .find(|a| a.name == s.name && a.profile.as_deref() == key)
-                .cloned()
+            let entry = |p: Option<&str>| {
+                apps.iter()
+                    .find(|a| a.name == s.name && a.profile.as_deref() == p)
+            };
+            let mut picked = entry(key).cloned()?;
+            if picked.devices.is_empty() {
+                if let Some(default) = entry(None) {
+                    picked.devices = default.devices.clone();
+                }
+            }
+            Some(picked)
         })
         .collect())
 }
@@ -3530,6 +3591,116 @@ on_text = "Submit"
             .expect("fixed SHALL resolve");
         assert_eq!(varies.bundle, Some("com.example.varies.eas".into()));
         assert_eq!(fixed.bundle, Some("com.fixed".into()));
+    }
+
+    fn os_of(app: &AppConfig) -> Vec<String> {
+        app.devices
+            .iter()
+            .filter_map(|d| d.os.as_ref())
+            .flat_map(|os| os.to_vec())
+            .collect()
+    }
+
+    fn with_devices(mut app: AppConfig, os: &str) -> AppConfig {
+        app.devices = vec![dc(Some(vec![os]), None)];
+        app
+    }
+
+    fn with_permission(mut app: AppConfig, name: &str) -> AppConfig {
+        app.permissions.insert(name.into(), "allow".into());
+        app
+    }
+
+    fn proj_with_devices(mut app: ProjectAppConfig, os: &str) -> ProjectAppConfig {
+        app.devices = vec![dc(Some(vec![os]), None)];
+        app
+    }
+
+    #[test]
+    fn a_project_profile_entry_keeps_the_flows_devices_and_permissions() {
+        let mut flow = flow_with_apps(vec![with_permission(
+            with_devices(app_p("app", None, None), "ios:latest"),
+            "location",
+        )]);
+        let proj = vec![
+            papp_p("app", "com.example.app", Some("s.sh"), None),
+            papp_p("app", "com.example.app", Some("dev.sh"), Some("dev")),
+        ];
+        resolve_app_profiles(&mut flow, &proj, Some("dev")).expect("SHALL resolve");
+        let app = &flow.flow.apps[0];
+        assert!(
+            matches!(&app.install_script,
+                Some(golem_parser::InstallScriptValue::Single(s)) if s == "dev.sh"),
+            "the profile entry's build fields SHALL win"
+        );
+        assert_eq!(os_of(app), vec!["ios:latest"]);
+        assert_eq!(
+            app.permissions.get("location").map(String::as_str),
+            Some("allow")
+        );
+    }
+
+    #[test]
+    fn the_flows_default_devices_come_before_the_projects_profile_devices() {
+        let mut flow = flow_with_apps(vec![with_devices(app_p("app", None, None), "ios:17")]);
+        let proj = vec![proj_with_devices(
+            papp_p("app", "com.example.app", None, Some("dev")),
+            "android:latest",
+        )];
+        resolve_app_profiles(&mut flow, &proj, Some("dev")).expect("SHALL resolve");
+        assert_eq!(os_of(&flow.flow.apps[0]), vec!["ios:17"]);
+    }
+
+    #[test]
+    fn a_flow_profile_entrys_own_devices_and_permissions_win() {
+        let mut flow = flow_with_apps(vec![
+            with_permission(with_devices(app_p("app", None, None), "ios:17"), "camera"),
+            with_permission(
+                with_devices(app_p("app", Some("com.example.app"), Some("dev")), "ios:18"),
+                "photos",
+            ),
+        ]);
+        resolve_app_profiles(&mut flow, &[], Some("dev")).expect("SHALL resolve");
+        let app = &flow.flow.apps[0];
+        assert_eq!(os_of(app), vec!["ios:18"]);
+        assert!(app.permissions.contains_key("photos"));
+        assert!(!app.permissions.contains_key("camera"));
+    }
+
+    #[test]
+    fn a_profile_entry_without_devices_takes_the_project_defaults() {
+        let mut flow = flow_with_apps(vec![app_p("app", None, None)]);
+        let proj = vec![
+            proj_with_devices(papp_p("app", "com.example.app", None, None), "ios:latest"),
+            papp_p("app", "com.example.app", None, Some("dev")),
+        ];
+        resolve_app_profiles(&mut flow, &proj, Some("dev")).expect("SHALL resolve");
+        assert_eq!(os_of(&flow.flow.apps[0]), vec!["ios:latest"]);
+    }
+
+    #[test]
+    fn the_default_entrys_bundle_does_not_carry_to_a_profile() {
+        let mut flow = flow_with_apps(vec![app_p("app", Some("com.example.app"), None)]);
+        let proj = vec![papp_p("app", "com.example.dev", None, Some("dev"))];
+        resolve_app_profiles(&mut flow, &proj, Some("dev")).expect("SHALL resolve");
+        assert_eq!(flow.flow.apps[0].bundle, Some("com.example.dev".into()));
+    }
+
+    #[test]
+    fn a_session_pick_takes_devices_from_the_default_entry() {
+        let proj = vec![
+            proj_with_devices(papp_p("app", "com.example.app", None, None), "ios:latest"),
+            papp_p("app", "com.example.dev", None, Some("dev")),
+        ];
+        let picked = pick_project_apps(&proj, Some("dev"), Some("app")).expect("SHALL pick");
+        assert_eq!(picked[0].bundle, Some("com.example.dev".into()));
+        let os: Vec<String> = picked[0]
+            .devices
+            .iter()
+            .filter_map(|d| d.os.as_ref())
+            .flat_map(|os| os.to_vec())
+            .collect();
+        assert_eq!(os, vec!["ios:latest"]);
     }
 
     // A duplicate (name, profile) in one source is ambiguous → error.
