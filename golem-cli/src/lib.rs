@@ -1,4 +1,5 @@
 pub mod a11y_extract;
+pub mod agent;
 pub mod cache;
 pub mod check_cmd;
 pub mod cli;
@@ -36,7 +37,15 @@ use golem_orchestrator::{ipc, project};
 #[allow(clippy::disallowed_macros)]
 pub async fn run_cli(cli: Cli) -> anyhow::Result<i32> {
     match cli.command {
-        Commands::Run(args) => {
+        Commands::Run(mut args) => {
+            let (outputs, output_note) = agent::run_outputs(
+                &args.outputs,
+                agent::marker(|name| std::env::var(name).ok()),
+            );
+            args.outputs = outputs;
+            if let Some(note) = output_note {
+                eprintln!("{note}");
+            }
             let rerun_ctx = golem_report::rerun::RerunContext {
                 args: rerun_args(&args),
                 cwd: std::env::current_dir()
@@ -847,8 +856,9 @@ fn plural(n: u32) -> &'static str {
 }
 
 /// The flags of `args` that change what a flow does, for a rerun to
-/// repeat. Device, coverage, repeat, output and build flags are left out:
-/// the rerun names its device itself and runs once.
+/// repeat, and the output formats unless they are the human view, so a
+/// rerun reads the same. Device, coverage, repeat and build flags are left
+/// out: the rerun names its device itself and runs once.
 fn rerun_args(args: &crate::cli::RunArgs) -> Vec<String> {
     let mut out = Vec::new();
     for var in &args.vars {
@@ -870,6 +880,11 @@ fn rerun_args(args: &crate::cli::RunArgs) -> Vec<String> {
         out.push("--dev".to_string());
         if args.dev_port != 8081 {
             out.extend(["--dev-port".to_string(), args.dev_port.to_string()]);
+        }
+    }
+    if args.outputs != ["human"] {
+        for output in &args.outputs {
+            out.extend(["--output".to_string(), output.clone()]);
         }
     }
     out
@@ -1713,6 +1728,8 @@ mod tests {
                 "--a11y",
                 "strict",
                 "--dev",
+                "--output",
+                "json",
             ]
         );
     }

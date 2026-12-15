@@ -555,8 +555,9 @@ pub struct RunArgs {
     #[arg(long)]
     pub start: Option<String>,
 
-    /// Output format for stdout (repeatable): human, json, junit, toon
-    #[arg(long = "output", default_value = "human")]
+    /// Output format for stdout (repeatable): human, json, junit, toon.
+    /// Default: toon when a coding agent runs golem, else human
+    #[arg(long = "output")]
     pub outputs: Vec<String>,
 
     /// Results directory (default: .golem/results)
@@ -931,17 +932,17 @@ mod tests {
         );
     }
 
-    // 17. `--output` defaults to ["human"] when omitted
+    // 17. `--output` omitted parses as no formats, which `agent::run_outputs`
+    // resolves, so an explicit `--output human` stays distinguishable.
     #[test]
-    fn run_output_default_is_human() {
+    fn run_output_omitted_is_empty() {
         let cli = parse(&["run"]);
         let Commands::Run(run) = cli.command else {
             panic!("expected Run");
         };
-        assert_eq!(
-            run.outputs,
-            vec!["human"],
-            "outputs SHALL default to [human] when --output omitted"
+        assert!(
+            run.outputs.is_empty(),
+            "outputs SHALL be empty when --output omitted"
         );
     }
 

@@ -48,7 +48,7 @@ golem run [FILES...] [OPTIONS]
 | | With `--device`, `--os` or `--type`, a query no device matches fails before the run and lists the devices. A flow whose device constraints no picked device fits fails |
 | `--tag <TAG>` | Filter flows by tag. Repeatable. Use `\|` within a value for OR. |
 | `--var <KEY=VALUE>` | Set a variable (highest priority, overrides flow vars). Repeatable. |
-| `--output <FORMAT>` | Stdout format: `human` (default), `json`, `junit`, `toon`. Repeatable. |
+| `--output <FORMAT>` | Stdout format: `human`, `json`, `junit`, `toon`. Repeatable. Default: `toon` when a coding agent runs golem, else `human` (see [Output formats](output-formats.md)). |
 | `--output-dir <PATH>` | Results directory (default: `.golem/results`). JSON + toon always written. |
 | `--no-results` | Disable all file output (screenshots, recordings, reports) |
 | `--seed <N>` | Deterministic seed for fake data generation. Seed shown in all output formats for reproducibility. |

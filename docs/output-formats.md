@@ -9,6 +9,22 @@ files are always written to `--output-dir` (default `.golem/results/`):
 `results.json` and `results.toon` always, plus `results.xml` when `junit` is
 requested.
 
+Without `--output`, `golem run` prints `human`, or `toon` when a coding agent
+runs it. golem knows an agent by a variable agents set in the shells they run
+commands in: `AI_AGENT` or `AGENT` (unless `0`, `false`, `no` or `off`), or
+one of `CLAUDE_CODE_CHILD_SESSION`, `CODEX_THREAD_ID`, `CODEX_CI`,
+`CODEX_SANDBOX`, `GEMINI_CLI`, `QWEN_CODE`, `COPILOT_AGENT`, `COPILOT_CLI`,
+`OPENCODE`, `GOOSE_TERMINAL`, `CURSOR_AGENT`, `PI_CODING_AGENT`, `CRUSH` and
+`AGENT_CONTEXT_OUT`. It then says so on stderr:
+
+```text
+output: toon (AI_AGENT is set); --output human for the console view
+```
+
+A variable that a terminal a person types in can have, such as `CLAUDECODE`,
+`TERM_PROGRAM` or `CI`, does not count, so a person always gets `human`. An
+agent that sets none of these gets `human` too; pass `--output toon`.
+
 ## `human` (default)
 
 Real-time colored output streamed to stderr. Shows step-by-step progress with timing, pass/fail symbols, and a suite summary.
@@ -72,7 +88,9 @@ and the run's own `--var`, `--profile`, `--start`, `--a11y`,
 ```
 
 `--var` values are repeated as typed, so a token passed that way shows here
-and in `results.json`. A run with no failures prints no block.
+and in `results.json`. A run with no failures prints no block. When the run's
+format is not `human`, the command repeats its `--output` too, so the rerun
+reads the same.
 
 ### Failure evidence
 
@@ -135,6 +153,8 @@ R:PASS 2/0/0
 A skipped step is `-action:target`, gaining the failure code of whatever was ignored when there is one — ` -accept_alert F408`. The code only: TOON is a scan format, and the prose is in the other outputs.
 
 A failed step is `!action:target d:ms code message`, followed by ` shot:path tree:path` for its [failure evidence](#failure-evidence) when it was saved.
+
+A failed flow's [rerun command](#rerun-failed-flows) comes just before its `R:` line, as ` rerun golem run …`.
 
 After a block's steps, ` >target arm:N d:waited condition` (or ` >target else d:…`, ` >target next d:…`) says which block its branch went to and what decided it.
 

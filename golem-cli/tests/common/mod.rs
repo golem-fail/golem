@@ -219,6 +219,8 @@ pub struct StubOpts {
     /// letting the CLI start one itself. Both are production paths; this is
     /// what tells them apart.
     pub daemon: bool,
+    /// An agent marker to set for the run, as a coding agent's shell would.
+    pub agent_marker: Option<&'static str>,
 }
 
 /// `run_stub` with the knobs exposed. See [`StubOpts`].
@@ -239,6 +241,18 @@ pub fn run_stub_opts(stub_script_toml: &str, extra_args: &[&str], opts: StubOpts
     let prev_cwd = std::env::current_dir().ok();
     let prev_home = std::env::var_os("HOME");
     let prev_socket = std::env::var_os("GOLEM_SOCKET");
+    // Run as a person would, whether or not an agent runs the tests: its
+    // marker would switch the default output to toon.
+    let prev_agent: Vec<(&str, std::ffi::OsString)> = golem_cli::agent::marker_names()
+        .filter_map(|name| std::env::var_os(name).map(|v| (name, v)))
+        .collect();
+    for (name, _) in &prev_agent {
+        std::env::remove_var(name);
+    }
+    let prev_marker = opts.agent_marker.map(|name| (name, std::env::var_os(name)));
+    if let Some(name) = opts.agent_marker {
+        std::env::set_var(name, "1");
+    }
     std::env::set_current_dir(&root).expect("set cwd");
     std::env::set_var("HOME", &root);
     std::env::remove_var("GOLEM_SOCKET");
@@ -339,6 +353,15 @@ pub fn run_stub_opts(stub_script_toml: &str, extra_args: &[&str], opts: StubOpts
         std::env::set_var("GOLEM_SOCKET", s);
     }
     std::env::remove_var("GOLEM_DAEMON_IN_PROCESS");
+    if let Some((name, prev)) = prev_marker {
+        match prev {
+            Some(v) => std::env::set_var(name, v),
+            None => std::env::remove_var(name),
+        }
+    }
+    for (name, value) in prev_agent {
+        std::env::set_var(name, value);
+    }
 
     RunResult {
         code,
