@@ -93,6 +93,8 @@ pub struct MockPlatformDriver {
     foreground: Mutex<Option<String>>,
     /// What `anr_packages_since` returns. Empty by default.
     anr_packages: Mutex<Vec<String>>,
+    /// What `dev_client_scheme` returns.
+    dev_client_scheme: Mutex<Option<String>>,
 }
 
 /// Map a caller-supplied method name to the canonical trait method name
@@ -130,6 +132,7 @@ impl MockPlatformDriver {
             tap_delay: Mutex::new(std::time::Duration::ZERO),
             companion_killing_permissions: Mutex::new(Vec::new()),
             anr_packages: Mutex::new(Vec::new()),
+            dev_client_scheme: Mutex::new(None),
         }
     }
 
@@ -306,6 +309,11 @@ impl MockPlatformDriver {
         *self.app_running.lock().expect("lock poisoned") = running;
     }
 
+    /// Set what `dev_client_scheme` returns.
+    pub fn set_dev_client_scheme(&self, scheme: Option<&str>) {
+        *self.dev_client_scheme.lock().expect("lock poisoned") = scheme.map(str::to_string);
+    }
+
     /// Set what `foreground_app` returns.
     pub fn set_foreground_app(&self, bundle: Option<&str>) {
         *self.foreground.lock().expect("lock poisoned") = bundle.map(str::to_string);
@@ -477,6 +485,14 @@ impl PlatformDriver for MockPlatformDriver {
 
     async fn foreground_app(&self) -> anyhow::Result<Option<String>> {
         Ok(self.foreground.lock().expect("lock poisoned").clone())
+    }
+
+    async fn dev_client_scheme(&self, _bundle_id: &str) -> anyhow::Result<Option<String>> {
+        Ok(self
+            .dev_client_scheme
+            .lock()
+            .expect("lock poisoned")
+            .clone())
     }
 
     async fn clear_app_data(&self, bundle_id: &str) -> anyhow::Result<()> {

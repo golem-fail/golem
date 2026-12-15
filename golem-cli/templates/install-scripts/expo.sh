@@ -19,10 +19,15 @@
 #         local: `expo prebuild` + a Release native build (embeds the JS bundle,
 #                so the app runs offline with no Metro). Fully local, no account.
 #         eas:   build in the cloud via EAS, download the artifact, install it.
+#     EXPO_BUILD_CONFIGURATION = "Release" (default) | "Debug"
+#                       for a local build. Debug loads its JS from a dev
+#                       server, for `golem run --dev`; with expo-dev-client
+#                       it is a dev client.
 #     EAS_PROFILE     = EAS build profile for cloud builds (default "preview").
 #                       For a simulator or emulator: not a dev client
 #                       ("developmentClient": false), with "ios": {
-#                       "simulator": true } and "android": { "buildType": "apk" }
+#                       "simulator": true } and "android": { "buildType": "apk" }.
+#                       Under `golem run --dev`, a development profile instead.
 #     EAS_MATCH       = which finished EAS build to reuse:
 #         commit (default): one built from the commit checked out here
 #         fingerprint:  one with this code's native fingerprint
@@ -59,6 +64,15 @@ IOS_SCHEME="{{IOS_SCHEME}}"       # iOS scheme; empty: read from the prebuilt pr
 # <<< golem:config
 
 BUILD_MODE="${EXPO_BUILD_MODE:-local}"
+CONFIGURATION="${EXPO_BUILD_CONFIGURATION:-Release}"
+case "$CONFIGURATION" in
+  Release) GRADLE_VARIANT=release ;;
+  Debug)   GRADLE_VARIANT=debug ;;
+  *)
+    echo "error: unknown EXPO_BUILD_CONFIGURATION='$CONFIGURATION' (expected 'Release' or 'Debug')" >&2
+    exit 1
+    ;;
+esac
 EAS_PROFILE="${EAS_PROFILE:-preview}"
 EAS_MATCH="${EAS_MATCH:-commit}"
 GOLEM_REBUILD="${GOLEM_REBUILD:-0}"
@@ -140,9 +154,9 @@ build_local() {
     ios)
       local products
       if golem_is_simulator "$DEVICE_ID"; then
-        products="$DERIVED_DATA/Build/Products/Release-iphonesimulator"
+        products="$DERIVED_DATA/Build/Products/$CONFIGURATION-iphonesimulator"
       else
-        products="$DERIVED_DATA/Build/Products/Release-iphoneos"
+        products="$DERIVED_DATA/Build/Products/$CONFIGURATION-iphoneos"
       fi
       if [[ "$MODE" != "install-only" ]]; then
         golem_ensure_deps "$PM_INSTALL"
@@ -177,10 +191,10 @@ build_local() {
         else
           dest="platform=iOS,id=$DEVICE_ID"
         fi
-        echo "building $scheme (Release) for $DEVICE_ID..." >&2
+        echo "building $scheme ($CONFIGURATION) for $DEVICE_ID..." >&2
         xcodebuild "${proj[@]}" \
           -scheme "$scheme" \
-          -configuration Release \
+          -configuration "$CONFIGURATION" \
           -destination "$dest" \
           -derivedDataPath "$DERIVED_DATA" \
           build 1>&2
@@ -194,12 +208,12 @@ build_local() {
         golem_ensure_deps "$PM_INSTALL"
         golem_hook pre_build
         ensure_prebuild android
-        echo "building Android (release)..." >&2
-        ( cd android && ./gradlew :app:assembleRelease ) 1>&2
+        echo "building Android ($GRADLE_VARIANT)..." >&2
+        ( cd android && ./gradlew ":app:assemble$CONFIGURATION" ) 1>&2
       else
         echo "install-only: reusing prior APK for $DEVICE_ID" >&2
       fi
-      install_android_artifact "$(golem_pick_apk android/app/build/outputs/apk/release)"
+      install_android_artifact "$(golem_pick_apk "android/app/build/outputs/apk/$GRADLE_VARIANT")"
       ;;
     *)
       echo "error: unknown platform $PLATFORM" >&2

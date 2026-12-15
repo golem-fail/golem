@@ -33,6 +33,18 @@ bundle = "fail.golem.teste"
 install_script = "scripts/install-app-e.sh"
 install_env = { EXPO_BUILD_MODE = "eas", EAS_PROFILE = "preview" }
 
+# `golem run --dev --profile dev`: a Debug build with expo-dev-client, which
+# --dev installs when it is missing, against the dev server golem starts when
+# none runs on the dev port.
+[[apps]]
+name = "app-e"
+profile = "dev"
+bundle = "fail.golem.teste"
+install_script = "scripts/install-app-e.sh"
+install_env = { EXPO_BUILD_CONFIGURATION = "Debug" }
+dev_server = "cd test-app-e && npx expo start"
+devices = [{ os = ["ios:latest", "android:latest"], type = "phone" }]
+
 # Capacitor app. scripts/install-test-app-c.sh generates the android/ and
 # ios/ projects when missing, then runs the rendered Capacitor template.
 [[apps]]

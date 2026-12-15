@@ -361,6 +361,13 @@ pub struct ProjectAppConfig {
     /// See [`AppConfig::profile`].
     #[serde(default)]
     pub profile: Option<String>,
+    /// Command that starts the app's JS dev server (`npx expo start`), run
+    /// by `golem run --dev` when no server answers on the dev port.
+    #[serde(default)]
+    pub dev_server: Option<String>,
+    /// Environment for `dev_server`, added to the caller's.
+    #[serde(default)]
+    pub dev_server_env: Option<HashMap<String, String>>,
 }
 
 #[derive(Deserialize, Debug, Clone)]

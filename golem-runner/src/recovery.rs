@@ -396,6 +396,10 @@ impl PlatformDriver for WitnessDriver<'_> {
         self.inner.foreground_app().await
     }
 
+    async fn dev_client_scheme(&self, bundle_id: &str) -> anyhow::Result<Option<String>> {
+        self.inner.dev_client_scheme(bundle_id).await
+    }
+
     async fn clear_app_data(&self, bundle_id: &str) -> anyhow::Result<()> {
         self.inner.clear_app_data(bundle_id).await
     }

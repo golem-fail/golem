@@ -217,6 +217,8 @@ mod tests {
     #[test]
     fn the_registry_becomes_the_step_app_list() {
         let apps = app_configs(&[golem_parser::ProjectAppConfig {
+            dev_server: None,
+            dev_server_env: None,
             name: "app".into(),
             bundle: Some("fail.golem.test".into()),
             devices: Vec::new(),

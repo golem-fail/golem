@@ -1,9 +1,8 @@
-//! Readiness probe for a developer-run JS dev server (Expo/Metro) under
-//! `golem run --dev`.
+//! The JS dev server (Expo/Metro) of `golem run --dev`: the readiness probe,
+//! and the `[[apps]]` `dev_server` the daemon starts when none answers.
 //!
-//! golem never starts the bundler. The developer runs `npx expo start`; this
-//! module only blocks until that server answers, so a suite fails with "no
-//! dev server" instead of a redbox misread as a missing selector.
+//! The probe blocks until a server answers, so a suite fails with "no dev
+//! server" instead of a redbox misread as a missing selector.
 
 use anyhow::Result;
 use std::time::{Duration, Instant};
@@ -31,9 +30,10 @@ pub fn body_is_ready(body: &str) -> bool {
 /// The message shown when no dev server answered in time.
 pub fn unavailable_message(port: u16, waited: Duration) -> String {
     format!(
-        "no dev server answered {} after {}s — `--dev` expects a bundler you \
-         started yourself. Run `npx expo start` in your Expo project (or pass \
-         `--dev-port` if it listens elsewhere), then re-run.",
+        "no dev server answered {} after {}s. Run `npx expo start` in your \
+         Expo project (or pass `--dev-port` if it listens elsewhere), or set \
+         `dev_server` on the app's [[apps]] entry for golem to start it, then \
+         re-run.",
         status_url(port),
         waited.as_secs(),
     )
@@ -172,6 +172,172 @@ pub async fn check_bundle(port: u16, platform: &str) -> Result<()> {
         )),
         None => Ok(()),
     }
+}
+
+/// The `dev_server` a `--dev` run starts when none answers: the one set on
+/// the `[[apps]]` entries the run's profile picks for the apps its flows use.
+/// One at most, as one dev port serves one server. `None` when no entry sets
+/// one, or the flows can't be read here (the run then reports them itself).
+pub fn configured_server(
+    apps: &[golem_parser::ProjectAppConfig],
+    profile: Option<&str>,
+    flow_paths: &[std::path::PathBuf],
+) -> Result<Option<ConfiguredServer>> {
+    if !apps.iter().any(|a| a.dev_server.is_some()) {
+        return Ok(None);
+    }
+    let used: std::collections::HashSet<String> = flow_paths
+        .iter()
+        .filter_map(|p| std::fs::read_to_string(p).ok())
+        .filter_map(|t| golem_parser::parse_flow(&t).ok())
+        .flat_map(|f| f.flow.apps.into_iter().map(|a| a.name))
+        .collect();
+    let picked = golem_orchestrator::plan::pick_project_apps(apps, profile, None)?;
+    let mut servers: Vec<ConfiguredServer> = picked
+        .into_iter()
+        .filter(|a| used.contains(&a.name))
+        .filter_map(|a| {
+            let command = a.dev_server?;
+            let mut env: Vec<(String, String)> =
+                a.dev_server_env.unwrap_or_default().into_iter().collect();
+            env.sort();
+            Some(ConfiguredServer {
+                app: a.name,
+                command,
+                env,
+            })
+        })
+        .collect();
+    servers.dedup_by(|a, b| a.command == b.command && a.env == b.env);
+    match servers.len() {
+        0 | 1 => Ok(servers.pop()),
+        _ => anyhow::bail!(
+            "the apps {} each set a different dev_server, and `--dev` serves one dev \
+             server on --dev-port; run their flows separately",
+            servers
+                .iter()
+                .map(|s| format!("\"{}\"", s.app))
+                .collect::<Vec<_>>()
+                .join(" and ")
+        ),
+    }
+}
+
+/// An `[[apps]]` entry's `dev_server`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfiguredServer {
+    pub app: String,
+    pub command: String,
+    pub env: Vec<(String, String)>,
+}
+
+/// Where a dev server the daemon starts writes its output. Beside the
+/// results, not in them: a server outlives the run that started it while
+/// the next run replaces the results.
+pub fn log_path(project_root: &std::path::Path, port: u16) -> std::path::PathBuf {
+    project_root
+        .join(".golem")
+        .join(format!("dev-server-{port}.log"))
+}
+
+/// The last `lines` lines of the log at `path`, for an error message.
+pub fn log_tail(path: &std::path::Path, lines: usize) -> String {
+    let text = std::fs::read_to_string(path).unwrap_or_default();
+    let all: Vec<&str> = text.lines().collect();
+    all[all.len().saturating_sub(lines)..].join("\n")
+}
+
+/// A run's hold on a dev server the daemon owns: the connection that asked
+/// for it. The daemon stops a server it started once every run holding one
+/// has closed its connection.
+pub struct Lease {
+    reader: tokio::io::BufReader<tokio::net::UnixStream>,
+    /// How the run got its server: `reused`, `joined` or `started`.
+    pub acquired: String,
+}
+
+impl Lease {
+    /// Ask the daemon on `stream` for a server on `port`, started by
+    /// `server` if none answers.
+    pub async fn acquire(
+        stream: tokio::net::UnixStream,
+        server: &ConfiguredServer,
+        port: u16,
+        project_root: &std::path::Path,
+    ) -> Result<Self> {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+        let mut msg = serde_json::json!({
+            "type": "dev_server",
+            "port": port,
+            "command": server.command,
+            "env": server.env,
+            "cwd": project_root.display().to_string(),
+            "log": log_path(project_root, port).display().to_string(),
+        });
+        golem_orchestrator::ipc::add_client_context(&mut msg);
+        let mut reader = tokio::io::BufReader::new(stream);
+        reader
+            .get_mut()
+            .write_all(format!("{msg}\n").as_bytes())
+            .await?;
+        let mut line = String::new();
+        reader.read_line(&mut line).await?;
+        let reply: serde_json::Value = serde_json::from_str(line.trim())
+            .map_err(|e| anyhow::anyhow!("invalid reply from the golem daemon: {e}"))?;
+        if reply["type"] != "dev_server" {
+            return Err(golem_events::coded(
+                golem_events::FailureCode::HostDevServerUnavailable,
+                anyhow::anyhow!(
+                    "could not start the dev server `{}`: {}",
+                    server.command,
+                    reply["message"].as_str().unwrap_or("unknown error")
+                ),
+            ));
+        }
+        Ok(Self {
+            reader,
+            acquired: reply["acquired"].as_str().unwrap_or_default().to_string(),
+        })
+    }
+
+    /// Resolves when the daemon reports that the server exited, with its
+    /// exit status; never for a server golem did not start.
+    pub async fn exited(&mut self) -> String {
+        use tokio::io::AsyncBufReadExt;
+        let mut line = String::new();
+        loop {
+            line.clear();
+            match self.reader.read_line(&mut line).await {
+                Ok(0) | Err(_) => return std::future::pending().await,
+                Ok(_) => {
+                    let msg: serde_json::Value =
+                        serde_json::from_str(line.trim()).unwrap_or_default();
+                    if msg["type"] == "dev_server_exited" {
+                        return msg["status"].as_str().unwrap_or("unknown").to_string();
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The H503 for a dev server golem started that exited or never answered,
+/// with the end of its log.
+pub fn started_server_failed(
+    what: &str,
+    server: &ConfiguredServer,
+    log: &std::path::Path,
+) -> anyhow::Error {
+    golem_events::coded(
+        golem_events::FailureCode::HostDevServerUnavailable,
+        anyhow::anyhow!(
+            "the dev server `{}` (app \"{}\") {what}. End of {}:\n{}",
+            server.command,
+            server.app,
+            log.display(),
+            log_tail(log, 20)
+        ),
+    )
 }
 
 #[cfg(test)]
@@ -367,5 +533,89 @@ mod tests {
         wait_until_ready(port, Duration::from_secs(5))
             .await
             .expect("a packager-status:running server SHALL read as ready");
+    }
+
+    fn app(
+        name: &str,
+        profile: Option<&str>,
+        server: Option<&str>,
+    ) -> golem_parser::ProjectAppConfig {
+        golem_parser::ProjectAppConfig {
+            name: name.to_string(),
+            bundle: None,
+            devices: vec![],
+            install_script: None,
+            install_timeout_ms: None,
+            install_env: None,
+            profile: profile.map(str::to_string),
+            dev_server: server.map(str::to_string),
+            dev_server_env: server.map(|_| {
+                [("EXPO_PUBLIC_TARGET".to_string(), "staging".to_string())]
+                    .into_iter()
+                    .collect()
+            }),
+        }
+    }
+
+    fn flows(dir: &std::path::Path, apps: &[&str]) -> Vec<std::path::PathBuf> {
+        apps.iter()
+            .map(|a| {
+                let path = dir.join(format!("{a}.test.toml"));
+                std::fs::write(
+                    &path,
+                    format!(
+                        "[flow]\nname = \"{a}\"\n[[flow.apps]]\nname = \"{a}\"\n[[block]]\nname = \"b\"\nsteps = []\n"
+                    ),
+                )
+                .expect("write flow");
+                path
+            })
+            .collect()
+    }
+
+    #[test]
+    fn configured_server_takes_the_profile_entry_of_an_app_the_flows_use() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let apps = [
+            app("app", None, None),
+            app("app", Some("dev"), Some("npx expo start")),
+            app("other", Some("dev"), Some("npx other start")),
+        ];
+        let paths = flows(dir.path(), &["app"]);
+        let server = configured_server(&apps, Some("dev"), &paths)
+            .expect("pick")
+            .expect("a server");
+        assert_eq!(server.app, "app");
+        assert_eq!(server.command, "npx expo start");
+        assert_eq!(
+            server.env,
+            vec![("EXPO_PUBLIC_TARGET".to_string(), "staging".to_string())]
+        );
+        assert_eq!(
+            configured_server(&apps, None, &paths).expect("pick"),
+            None,
+            "without the profile, the entry with no dev_server SHALL be picked"
+        );
+    }
+
+    #[test]
+    fn configured_server_refuses_two_different_servers_for_one_port() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let apps = [
+            app("app", None, Some("npx expo start")),
+            app("other", None, Some("npx other start")),
+        ];
+        let err = configured_server(&apps, None, &flows(dir.path(), &["app", "other"]))
+            .expect_err("SHALL refuse");
+        assert!(err.to_string().contains("\"app\" and \"other\""), "{err}");
+    }
+
+    #[test]
+    fn log_tail_keeps_the_last_lines() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("log");
+        std::fs::write(&path, "a\nb\nc\n").expect("write");
+        assert_eq!(log_tail(&path, 2), "b\nc");
+        assert_eq!(log_tail(&dir.path().join("missing"), 2), "");
     }
 }

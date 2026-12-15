@@ -596,6 +596,31 @@ fn validate_recording_name(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// The dev launcher's resources, in a Debug build's `.app` only.
+const IOS_DEV_LAUNCHER_BUNDLE: &str = "EXDevLauncher.bundle";
+
+/// The dev-client scheme of an app with these schemes, which `has_launcher`
+/// says carries [`IOS_DEV_LAUNCHER_BUNDLE`].
+fn ios_dev_client_scheme(schemes: &[String], has_launcher: bool) -> Option<String> {
+    has_launcher
+        .then(|| crate::expo_dev_client_scheme(schemes).map(str::to_string))
+        .flatten()
+}
+
+/// The schemes under `CFBundleURLTypes[].CFBundleURLSchemes` of an app's
+/// `Info.plist`, in order.
+fn info_plist_url_schemes(info: &plist::Value) -> Vec<String> {
+    info.as_dictionary()
+        .and_then(|d| d.get("CFBundleURLTypes"))
+        .and_then(plist::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t.as_dictionary()?.get("CFBundleURLSchemes")?.as_array())
+        .flatten()
+        .filter_map(|s| s.as_string().map(str::to_string))
+        .collect()
+}
+
 /// Guard for the recursive wipe in `clear_app_data`: only clear a path that is
 /// unmistakably a simulator app *data* container. Rejects empty, relative, or
 /// stray paths so a malformed/empty `get_app_container` result can never point
@@ -1398,6 +1423,23 @@ impl PlatformDriver for IosDriver {
         Ok(())
     }
 
+    async fn dev_client_scheme(&self, bundle_id: &str) -> Result<Option<String>> {
+        if self.physical {
+            return Ok(None);
+        }
+        let app = self
+            .simctl(&["get_app_container", &self.device_id, bundle_id, "app"])
+            .await?;
+        let app = std::path::Path::new(app.trim());
+        let plist = app.join("Info.plist");
+        let value = plist::Value::from_file(&plist)
+            .with_context(|| format!("reading {}", plist.display()))?;
+        Ok(ios_dev_client_scheme(
+            &info_plist_url_schemes(&value),
+            app.join(IOS_DEV_LAUNCHER_BUNDLE).is_dir(),
+        ))
+    }
+
     async fn open_url(&self, url: &str) -> Result<()> {
         self.simctl(&["openurl", &self.device_id, url]).await?;
         Ok(())
@@ -1796,6 +1838,49 @@ mod tests {
             out.push(path);
         }
         out
+    }
+
+    #[test]
+    fn info_plist_url_schemes_lists_every_registered_scheme() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>com.example.app</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict><key>CFBundleURLSchemes</key><array><string>com.example.app</string></array></dict>
+    <dict><key>CFBundleURLName</key><string>dev</string>
+          <key>CFBundleURLSchemes</key><array><string>exp+example-app</string></array></dict>
+  </array>
+</dict></plist>"#;
+        let value = plist::Value::from_reader_xml(xml.as_bytes()).expect("plist");
+        assert_eq!(
+            info_plist_url_schemes(&value),
+            vec!["com.example.app".to_string(), "exp+example-app".to_string()]
+        );
+    }
+
+    #[test]
+    fn ios_dev_client_scheme_needs_the_dev_launcher() {
+        let schemes = vec!["com.example.app".to_string(), "exp+example-app".to_string()];
+        assert_eq!(
+            ios_dev_client_scheme(&schemes, true).as_deref(),
+            Some("exp+example-app")
+        );
+        assert_eq!(
+            ios_dev_client_scheme(&schemes, false),
+            None,
+            "a Release build registers the scheme but has no launcher"
+        );
+        assert_eq!(ios_dev_client_scheme(&schemes[..1], true), None);
+    }
+
+    #[test]
+    fn info_plist_url_schemes_is_empty_without_url_types() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>CFBundleIdentifier</key><string>com.example.app</string></dict></plist>"#;
+        let value = plist::Value::from_reader_xml(xml.as_bytes()).expect("plist");
+        assert!(info_plist_url_schemes(&value).is_empty());
     }
 
     // -----------------------------------------------------------------------

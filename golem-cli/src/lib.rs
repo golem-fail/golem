@@ -169,8 +169,8 @@ pub async fn run_cli(cli: Cli) -> anyhow::Result<i32> {
             // skipping work entirely is the more concrete intent. Warn
             // loudly so the user knows their --rebuild was ignored.
             let rebuild = args.rebuild;
-            // `--dev` is a build-skip that also waits for a dev server, so
-            // it subsumes --no-build rather than sitting beside it.
+            // `--dev` skips the build like --no-build, except that the daemon
+            // still installs an app missing from the device.
             let no_build = args.no_build || args.dev;
             if let Some(msg) = rebuild_skip_conflict_warning(rebuild, args.no_build, args.dev) {
                 eprintln!("{msg}");
@@ -293,6 +293,7 @@ pub async fn run_cli(cli: Cli) -> anyhow::Result<i32> {
             // whose whole value is being told precisely what to start. The
             // bundler is always on the CLI's own host, so a client-side
             // probe asks the same question the devices will.
+            let mut dev_lease = None;
             if args.dev {
                 let wait = args
                     .dev_wait
@@ -304,7 +305,59 @@ pub async fn run_cli(cli: Cli) -> anyhow::Result<i32> {
                     })
                     .transpose()?
                     .unwrap_or(dev_server::DEFAULT_WAIT);
-                let waited = dev_server_preflight(args.dev_port, wait, has_human_output).await?;
+                // An `[[apps]]` `dev_server` is started by the daemon, which
+                // keeps it for every run that uses it; this connection is
+                // this run's hold on it.
+                let server = dev_server::configured_server(
+                    &config.project_apps,
+                    config.profile.as_deref(),
+                    &flow_paths,
+                )?;
+                if let Some(server) = &server {
+                    let stream = golem_orchestrator::daemon::connect_or_start(
+                        &ipc::socket_path(),
+                        daemon_starter().as_ref(),
+                        &golem_orchestrator::daemon::ClientOptions::current(),
+                    )
+                    .await?;
+                    let lease = dev_server::Lease::acquire(
+                        stream,
+                        server,
+                        args.dev_port,
+                        &config.project_root,
+                    )
+                    .await?;
+                    if has_human_output && lease.acquired == "started" {
+                        eprintln!(
+                            "  [dev] started `{}` (log: {})",
+                            server.command,
+                            dev_server::log_path(&config.project_root, args.dev_port).display()
+                        );
+                    }
+                    dev_lease = Some(lease);
+                }
+                let waited = match (dev_lease.as_mut(), &server) {
+                    (Some(lease), Some(server)) if lease.acquired != "reused" => {
+                        let log = dev_server::log_path(&config.project_root, args.dev_port);
+                        tokio::select! {
+                            waited = dev_server_preflight(args.dev_port, wait, has_human_output) => {
+                                waited.map_err(|_| dev_server::started_server_failed(
+                                    &format!("did not answer {} within {}s", dev_server::status_url(args.dev_port), wait.as_secs()),
+                                    server,
+                                    &log,
+                                ))?
+                            }
+                            status = lease.exited() => {
+                                return Err(dev_server::started_server_failed(
+                                    &format!("exited ({status})"),
+                                    server,
+                                    &log,
+                                ));
+                            }
+                        }
+                    }
+                    _ => dev_server_preflight(args.dev_port, wait, has_human_output).await?,
+                };
                 if has_human_output {
                     eprintln!(
                         "  [dev] dev server ready on port {} ({:.1}s)",
@@ -685,7 +738,7 @@ fn rebuild_skip_conflict_warning(rebuild: bool, no_build: bool, dev: bool) -> Op
     if dev {
         Some(
             "  [install] both --rebuild and --dev passed — \
-             --dev wins (skipping build+install)",
+             --dev wins (installing only an app that is missing)",
         )
     } else if no_build {
         Some(

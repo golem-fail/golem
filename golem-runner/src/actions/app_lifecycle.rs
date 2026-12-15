@@ -185,7 +185,7 @@ pub(crate) async fn handle_launch(
     // AppLifecycleFailed would mask the death code, and recovery — which keys
     // off `is_companion_death` — would never fire, hard-failing the step and
     // cascading every subsequent launch to connection-refused.
-    let warning = match driver.launch_app(bundle_id).await {
+    let warning = match crate::dev_client::launch_app(driver, bundle_id, ctx.dev).await {
         Err(e) if crate::recovery::is_companion_death_err(&e) => return Err(e),
         other => other.code(golem_events::FailureCode::AppLifecycleFailed)?,
     };

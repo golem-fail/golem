@@ -293,6 +293,49 @@ fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', r"'\''"))
 }
 
+/// The URL schemes in the `Schemes:` block of `dumpsys package`'s activity
+/// resolver table, in order. Each scheme heads its own line there, ending
+/// in `:`; the activity and filter lines under it are indented further.
+/// The scheme the dev launcher's sign-in activity registers. Its manifest is
+/// in the launcher's debug source set, so only a Debug build has it.
+const ANDROID_DEV_LAUNCHER_SCHEME: &str = "expo-dev-launcher";
+
+/// The dev-client scheme of an app with these schemes: it needs the dev
+/// launcher's own scheme too, which a release build does not register.
+fn android_dev_client_scheme(schemes: &[String]) -> Option<String> {
+    schemes
+        .iter()
+        .any(|s| s == ANDROID_DEV_LAUNCHER_SCHEME)
+        .then(|| crate::expo_dev_client_scheme(schemes).map(str::to_string))
+        .flatten()
+}
+
+fn dumpsys_url_schemes(dumpsys: &str) -> Vec<String> {
+    let mut schemes = Vec::new();
+    let mut lines = dumpsys.lines();
+    let Some(header) = lines.by_ref().find(|l| l.trim() == "Schemes:") else {
+        return schemes;
+    };
+    let header_indent = header.len() - header.trim_start().len();
+    let mut scheme_indent = None;
+    for line in lines {
+        if line.trim().is_empty() {
+            continue;
+        }
+        let indent = line.len() - line.trim_start().len();
+        if indent <= header_indent {
+            break;
+        }
+        let entry_indent = *scheme_indent.get_or_insert(indent);
+        if indent == entry_indent {
+            if let Some(name) = line.trim().strip_suffix(':') {
+                schemes.push(name.to_string());
+            }
+        }
+    }
+    schemes
+}
+
 /// First character `input text` cannot type, with its char index.
 ///
 /// `input text` handles printable ASCII only; newlines are fine because
@@ -1242,8 +1285,16 @@ impl PlatformDriver for AndroidDriver {
         Some(crate::ANDROID_BROWSER)
     }
 
+    async fn dev_client_scheme(&self, bundle_id: &str) -> Result<Option<String>> {
+        let out = self
+            .adb(&["shell", "dumpsys", "package", bundle_id])
+            .await?;
+        Ok(android_dev_client_scheme(&dumpsys_url_schemes(&out)))
+    }
+
     async fn open_url_in(&self, url: &str, bundle_id: &str) -> Result<()> {
         self.read_pages_of(bundle_id);
+        let quoted = shell_quote(url);
         let out = self
             .adb(&[
                 "shell",
@@ -1253,7 +1304,7 @@ impl PlatformDriver for AndroidDriver {
                 "-a",
                 "android.intent.action.VIEW",
                 "-d",
-                url,
+                &quoted,
                 "-p",
                 bundle_id,
             ])
@@ -1268,7 +1319,10 @@ impl PlatformDriver for AndroidDriver {
 
     async fn open_url(&self, url: &str) -> Result<()> {
         // `-W` waits for the activity the link starts to draw, so the settle
-        // below sees the app, not the launcher it is replacing.
+        // below sees the app, not the launcher it is replacing. Quoted: adb
+        // shell re-tokenises on the device, where a query's `&` would end
+        // the command.
+        let quoted = shell_quote(url);
         self.adb(&[
             "shell",
             "am",
@@ -1277,7 +1331,7 @@ impl PlatformDriver for AndroidDriver {
             "-a",
             "android.intent.action.VIEW",
             "-d",
-            url,
+            &quoted,
         ])
         .await?;
         // Wait for the WebView to settle before poking JS. After a
@@ -2466,6 +2520,65 @@ mod tests {
     // -----------------------------------------------------------------------
 
     // 6. A plain value with no special chars is wrapped in single quotes.
+    const DUMPSYS_DEV_CLIENT: &str = "\
+Activity Resolver Table:
+  Schemes:
+      expo-dev-launcher:
+        36e0769 com.example.app/expo.modules.devlauncher.compose.AuthActivity filter 5155ee
+          Action: \"android.intent.action.VIEW\"
+          Category: \"android.intent.category.BROWSABLE\"
+          Scheme: \"expo-dev-launcher\"
+      exp+example-app:
+        bc4c1a2 com.example.app/.MainActivity filter 8ef5f0
+          Action: \"android.intent.action.VIEW\"
+          Scheme: \"exp+example-app\"
+
+  Non-Data Actions:
+      android.intent.action.MAIN:
+        bc4c1a2 com.example.app/.MainActivity filter b11fe33
+";
+
+    #[test]
+    fn dumpsys_url_schemes_lists_the_resolver_table_schemes() {
+        assert_eq!(
+            dumpsys_url_schemes(DUMPSYS_DEV_CLIENT),
+            vec![
+                "expo-dev-launcher".to_string(),
+                "exp+example-app".to_string()
+            ]
+        );
+    }
+
+    #[test]
+    fn android_dev_client_scheme_needs_the_dev_launcher() {
+        let debug = dumpsys_url_schemes(DUMPSYS_DEV_CLIENT);
+        assert_eq!(
+            android_dev_client_scheme(&debug).as_deref(),
+            Some("exp+example-app")
+        );
+        let release = vec!["exp+example-app".to_string()];
+        assert_eq!(
+            android_dev_client_scheme(&release),
+            None,
+            "a release build registers the scheme but has no launcher"
+        );
+    }
+
+    #[test]
+    fn dumpsys_url_schemes_is_empty_without_a_schemes_block() {
+        let out =
+            "Activity Resolver Table:\n  Non-Data Actions:\n      android.intent.action.MAIN:\n";
+        assert!(dumpsys_url_schemes(out).is_empty());
+    }
+
+    #[test]
+    fn shell_quote_keeps_a_query_string_one_word() {
+        assert_eq!(
+            shell_quote("exp+a://expo-development-client/?url=x&disableFab=1"),
+            "'exp+a://expo-development-client/?url=x&disableFab=1'"
+        );
+    }
+
     #[test]
     fn shell_quote_wraps_plain_value() {
         assert_eq!(

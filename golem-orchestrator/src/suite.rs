@@ -1667,7 +1667,7 @@ async fn execute_flow_run(
                     stub_fail_on_runs: stub_fail_on_runs_c,
                     no_teardown: cfg.no_teardown,
                     browser_headed: cfg.browser_headed,
-                    dev: cfg.dev,
+                    dev: cfg.dev.then_some(cfg.dev_port),
                     child_env: child_env_c,
                     handoff: handoff_c,
                 },
@@ -2264,6 +2264,13 @@ async fn setup_slot(
     }
 }
 
+/// Whether a `--dev` run installs an app missing from `device`: only where
+/// golem can see that it is missing. Elsewhere (a physical iPhone) it trusts
+/// the device, as `--no-build` does.
+fn dev_installs_missing(dev: bool, device: &DeviceInfo) -> bool {
+    dev && golem_runner::installed_state::queryable(device)
+}
+
 /// What to tell someone whose `--dev` run found no app on the device.
 ///
 /// The suggested command is per-platform: golem's `ios`/`android` are also
@@ -2389,11 +2396,24 @@ async fn preinstall_for_device_scoped(
         // --no-build path: trust the device. If the bundle is installed,
         // mark Succeeded and move on. If not, mark FailedScript with an
         // actionable message — the per-flow install check will turn that
-        // into a loud flow failure.
+        // into a loud flow failure. Under --dev a missing app is installed
+        // instead (below), when the device can say it is missing.
+        let mut dev_install = false;
         if no_build {
             let info = golem_runner::installed_state::query(device, &entry.bundle_id).await;
             let key = (device.udid.clone(), entry.bundle_id.clone());
-            if info.installed {
+            if !info.installed && dev_installs_missing(dev, device) {
+                emitter.emit(golem_events::EventKind::InstallCacheMiss {
+                    app_name: entry.app_name.clone(),
+                    bundle_id: entry.bundle_id.clone(),
+                    target: target.clone(),
+                    reason: "dev: not installed on the device".to_string(),
+                });
+                // The daemon outlives a run: its outcome for this device can
+                // still say "installed" for an app removed since.
+                install_cache.forget(&key).await;
+                dev_install = true;
+            } else if info.installed {
                 emitter.emit(golem_events::EventKind::InstallSkipped {
                     app_name: entry.app_name.clone(),
                     bundle_id: entry.bundle_id.clone(),
@@ -2423,13 +2443,15 @@ async fn preinstall_for_device_scoped(
                     )
                     .await;
             }
-            continue;
+            if !dev_install {
+                continue;
+            }
         }
 
         // Strict cache gate (default): only consult on cache reads when
         // not --rebuild. `rebuild=true` skips the read but still writes
         // after a successful build, so the next run benefits.
-        if !rebuild {
+        if !rebuild && !dev_install {
             match evaluate_cache_gates(install_cache, device, &entry.bundle_id, fingerprint).await {
                 CacheVerdict::Hit { label: _ } => {
                     // On hit, the label (e.g. `git:abc1234`) is just the
@@ -2450,11 +2472,18 @@ async fn preinstall_for_device_scoped(
                         .await;
                     continue;
                 }
-                CacheVerdict::Miss { reason, on_device } => {
+                CacheVerdict::Miss {
+                    reason,
+                    device_differs,
+                } => {
                     // The daemon outlives a run, so its outcome for this
-                    // device can say "installed" for an app removed since.
+                    // device can say "installed" for an app removed or
+                    // replaced since, as by a `--dev` install. A device that
+                    // cannot be queried (a physical iPhone) always looks
+                    // empty: there the outcome is all that stops a reinstall
+                    // on every run.
                     let key = (device.udid.clone(), entry.bundle_id.clone());
-                    if !on_device
+                    if device_differs
                         && golem_runner::installed_state::queryable(device)
                         && matches!(
                             install_cache.get(&key).await,
@@ -2527,7 +2556,11 @@ async fn preinstall_for_device_scoped(
         )
         .await;
 
-        if install_result.is_ok() {
+        // A dev install is recorded nowhere: the persistent entry is keyed by
+        // device and bundle, not by profile, so a later plain run would take
+        // the dev build for its own. The entry it leaves stale fails that
+        // run's install-time gate instead, and the run reinstalls.
+        if install_result.is_ok() && !dev_install {
             // Capture device-side install state immediately after the
             // install — `device_install_time` lets the next run detect
             // an external reinstall that bumps the device's mtime.
@@ -3686,7 +3719,8 @@ struct FlowRunPolicy {
     stub_fail_on_runs: Option<Vec<u32>>,
     no_teardown: bool,
     browser_headed: bool,
-    dev: bool,
+    /// `--dev`: the dev server's port.
+    dev: Option<u16>,
     child_env: Option<Arc<golem_common::command::ChildEnv>>,
     handoff: Option<HandoffRequest>,
 }
@@ -4860,6 +4894,34 @@ mod tests {
                 "a bad project/flow value SHALL NOT fail the run"
             );
         }
+    }
+
+    #[test]
+    fn dev_installs_a_missing_app_only_where_the_device_can_say_it_is_missing() {
+        let device = |platform, physical| DeviceInfo {
+            physical,
+            ..device("dev-target", platform, golem_devices::DeviceType::Phone, 26)
+        };
+        assert!(dev_installs_missing(
+            true,
+            &device(golem_devices::Platform::Ios, false)
+        ));
+        assert!(dev_installs_missing(
+            true,
+            &device(golem_devices::Platform::Android, false)
+        ));
+        assert!(dev_installs_missing(
+            true,
+            &device(golem_devices::Platform::Android, true)
+        ));
+        assert!(!dev_installs_missing(
+            true,
+            &device(golem_devices::Platform::Ios, true)
+        ));
+        assert!(!dev_installs_missing(
+            false,
+            &device(golem_devices::Platform::Ios, false)
+        ));
     }
 
     // --- `--dev` messaging -----------------------------------------------
