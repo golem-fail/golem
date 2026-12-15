@@ -59,7 +59,7 @@ cargo run -- run e2e/<flow>.test.toml --platform android|ios
 ```
 Versions never go backwards; final commit may skip numbers.
 
-Parallel worktrees: give each its own daemon with `export GOLEM_SOCKET=$PWD/.golem/d.sock`. Each worktree's build differs, so on a shared socket each one drains the other's daemon and waits for its runs.
+Own daemon for a dev build: `export GOLEM_SOCKET=$PWD/.golem/d.sock`. golem normally shares one daemon per user, on `~/.golem/golem.sock`; this gives the dev build its own. Use it whenever another golem may run on this machine: another worktree, or an install from Homebrew or npm. On a shared socket, a different build of the same version drains the running daemon and waits for its runs, and an older version fails while a newer daemon is up. Two daemons don't coordinate devices, so give each its own device or platform.
 
 ## E2E failure
 Spawn subagent → report cause/summary → check [GitHub Issues](https://github.com/golem-fail/golem/issues) + `docs/roadmap.md` (known?).
