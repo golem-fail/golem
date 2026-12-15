@@ -567,7 +567,7 @@ pub async fn run_cli(cli: Cli) -> anyhow::Result<i32> {
             .await?;
         }
 
-        Commands::McpConfig(args) => {
+        Commands::Config(args) => {
             return policy_cmd::run(&args);
         }
 

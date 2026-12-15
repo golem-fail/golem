@@ -4926,7 +4926,7 @@ Items (help("codes", item)):
 - registry: Every code with its meaning and fix
 ```
 
-<details><summary><code>help("codes", "registry")</code> · Registry · 6419 chars</summary>
+<details><summary><code>help("codes", "registry")</code> · Registry · 6415 chars</summary>
 
 Source: [src/error-codes/10-registry.md](src/error-codes/10-registry.md)
 
@@ -4949,7 +4949,7 @@ Source: [src/error-codes/10-registry.md](src/error-codes/10-registry.md)
 | `F504` | The flow ran past `max_runtime`. | Raise `max_runtime`, or find the slow or looping blocks. |
 | `F508` | The flow ran more than `max_steps` steps, usually in a loop. | Fix the `next` or branch loop, or raise `max_steps`. |
 | `F509` | A block ran more times than its `max_iterations`. | Fix the loop that re-enters the block, or raise its `max_iterations`. |
-| `S001` | The user's `golem mcp` policy denies this action. | Tell the user; the user changes the policy with `golem mcp-config`. |
+| `S001` | The user's `golem mcp` policy denies this action. | Tell the user; the user changes the policy with `golem config`. |
 | `S002` | This action needs the user's permission. | Ask the user; if the user agrees, call act again with the same step. |
 | `P400` | The `action` is not a known action. | Fix the spelling; see the actions reference. |
 | `P404` | A block, subflow or fixture that the flow names does not exist. | Fix the name or path in `next`, `goto`, `run_flow` or `load_fixture`. |

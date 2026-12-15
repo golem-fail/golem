@@ -27,9 +27,9 @@ pub enum Commands {
     Probe(ProbeArgs),
     /// Run an MCP server over stdio, so an LLM client can drive a device
     Mcp(McpArgs),
-    /// Show or change what an LLM may run through `golem mcp`: allow, ask
-    /// or deny for each action class
-    McpConfig(McpConfigArgs),
+    /// Show or change your golem settings in ~/.golem/config.toml: what an
+    /// LLM may run through `golem mcp`, and whether sessions show windows
+    Config(ConfigArgs),
     /// A device session that stays open between commands, held by the daemon
     Session(SessionArgs),
     /// List available devices
@@ -215,16 +215,31 @@ pub struct InstallScriptArgs {
 }
 
 #[derive(clap::Args, Debug)]
-pub struct McpConfigArgs {
-    /// With no command, change the policy interactively
+pub struct ConfigArgs {
+    /// With no command, change the MCP policy interactively
     #[command(subcommand)]
-    pub command: Option<McpConfigCommand>,
+    pub command: Option<ConfigCommand>,
 }
 
 #[derive(Subcommand, Debug)]
-pub enum McpConfigCommand {
-    /// Print the policy that applies in this project
+pub enum ConfigCommand {
+    /// Print the settings that apply in this project
     Show,
+    /// What an LLM may run through `golem mcp`
+    Mcp {
+        #[command(subcommand)]
+        command: McpPolicyCommand,
+    },
+    /// Show the device and the browser of each session_open in windows (on)
+    /// or run them hidden (off, the default)
+    Headed {
+        /// on or off
+        state: String,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+pub enum McpPolicyCommand {
     /// Set an action class or one action to allow, ask or deny. Making the
     /// policy looser needs a terminal
     Set {
@@ -233,12 +248,6 @@ pub enum McpConfigCommand {
         name: String,
         /// allow, ask or deny
         mode: String,
-    },
-    /// Show the device and the browser of each session_open in windows (on)
-    /// or run them hidden (off, the default)
-    Headed {
-        /// on or off
-        state: String,
     },
 }
 

@@ -667,7 +667,7 @@ impl GolemMcp {
             "profile": p.profile,
             "wait_ms": self.soft_timeout().as_millis() as u64,
         });
-        // Read on each open, so a change with golem mcp-config applies to
+        // Read on each open, so a change with golem config applies to
         // the next session.
         let policy = match self.options.policy.policy(&project_root) {
             Ok(p) => p,

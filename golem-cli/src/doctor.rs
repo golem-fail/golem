@@ -234,12 +234,12 @@ fn evaluate_runtime(f: &Facts) -> Vec<Check> {
         Some(Ok((summary, notes))) => checks.push(Check::warn(
             "golem mcp policy",
             &format!("{summary}; {}", notes.join("; ")),
-            "make shell at least as strict as each other class: golem mcp-config",
+            "make shell at least as strict as each other class: golem config mcp set shell <mode>",
         )),
         Some(Err(reason)) => checks.push(Check::fail(
             "golem mcp policy",
             reason,
-            "fix [mcp.policy] in ~/.golem/config.toml or golem.toml, or run golem mcp-config",
+            "fix [mcp.policy] in ~/.golem/config.toml or golem.toml, or run golem config",
         )),
     }
 
