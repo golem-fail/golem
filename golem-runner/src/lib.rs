@@ -92,6 +92,7 @@ pub mod secrets;
 pub mod single_step;
 pub mod subflow;
 pub mod teardown;
+pub mod updates_check;
 
 #[cfg(test)]
 mod tests {

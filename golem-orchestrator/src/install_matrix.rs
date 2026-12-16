@@ -169,6 +169,8 @@ mod tests {
         let apps = vec![ProjectAppConfig {
             dev_server: None,
             dev_server_env: None,
+            updates: None,
+            updates_port: None,
             name: "app".into(),
             bundle: Some("com.app".into()),
             devices: Vec::new(),
@@ -210,6 +212,8 @@ mod tests {
             ProjectAppConfig {
                 dev_server: None,
                 dev_server_env: None,
+                updates: None,
+                updates_port: None,
                 name: "client".into(),
                 bundle: Some("com.c".into()),
                 devices: Vec::new(),
@@ -221,6 +225,8 @@ mod tests {
             ProjectAppConfig {
                 dev_server: None,
                 dev_server_env: None,
+                updates: None,
+                updates_port: None,
                 name: "supplier".into(),
                 bundle: Some("com.s".into()),
                 devices: Vec::new(),

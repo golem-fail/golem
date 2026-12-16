@@ -19,12 +19,21 @@ use super::commands::{
 /// Set up ADB reverse so the Android emulator can reach the host's
 /// registration server.
 pub async fn setup_adb_reverse(device: &DeviceInfo, host_port: u16) -> Result<()> {
+    setup_adb_reverse_to(device, host_port, host_port).await
+}
+
+/// `adb reverse`: the device's `device_port` reaches the host's `host_port`.
+pub async fn setup_adb_reverse_to(
+    device: &DeviceInfo,
+    device_port: u16,
+    host_port: u16,
+) -> Result<()> {
     let output = tokio::process::Command::new("adb")
         .args([
             "-s",
             &device.udid,
             "reverse",
-            &format!("tcp:{host_port}"),
+            &format!("tcp:{device_port}"),
             &format!("tcp:{host_port}"),
         ])
         .output()

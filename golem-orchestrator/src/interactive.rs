@@ -219,6 +219,8 @@ mod tests {
         let apps = app_configs(&[golem_parser::ProjectAppConfig {
             dev_server: None,
             dev_server_env: None,
+            updates: None,
+            updates_port: None,
             name: "app".into(),
             bundle: Some("fail.golem.test".into()),
             devices: Vec::new(),

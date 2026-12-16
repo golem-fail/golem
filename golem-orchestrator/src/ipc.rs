@@ -409,6 +409,8 @@ struct ServerShared {
     session_slots: std::sync::Arc<crate::session::Slots>,
     /// The dev servers started for `--dev` runs.
     dev_servers: crate::dev_server::DevServers,
+    /// The update servers of apps with `updates` set.
+    updates_servers: crate::updates::UpdatesServers,
 }
 
 impl OrchestratorServer {
@@ -513,6 +515,11 @@ pub async fn start_server(path: &Path, identity: &Identity) -> Result<Orchestrat
         named: crate::session_ipc::Named::default(),
         session_slots: std::sync::Arc::new(crate::session::Slots::from_env()),
         dev_servers: crate::dev_server::DevServers::default(),
+        updates_servers: crate::updates::UpdatesServers::new(serde_json::json!({
+            "golem": identity.version,
+            "binary": identity.binary,
+            "socket": path.display().to_string(),
+        })),
     };
     let active_clients = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
     let idle_since = std::sync::Arc::new(std::sync::Mutex::new(Some(std::time::Instant::now())));
@@ -1257,6 +1264,7 @@ async fn handle_submit(
         child_env: parse_child_env(cfg).map(std::sync::Arc::new),
         handoff: None,
         pin_udids,
+        updates_servers: shared.updates_servers.clone(),
     };
 
     let mut runner = SuiteRunner::with_resource_manager(

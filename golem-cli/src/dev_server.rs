@@ -554,6 +554,8 @@ mod tests {
                     .into_iter()
                     .collect()
             }),
+            updates: None,
+            updates_port: None,
         }
     }
 

@@ -67,7 +67,39 @@ impl ProjectConfig {
             .with_context(|| format!("failed to read {}", path.display()))?;
         let config: ProjectConfig = toml::from_str(&content)
             .with_context(|| format!("failed to parse {}", path.display()))?;
+        config
+            .check_updates()
+            .with_context(|| format!("in {}", path.display()))?;
         Ok((config, Some(path)))
+    }
+
+    /// `updates` needs a port, a port needs `updates`, and no two apps share
+    /// a port: each app's build asks its own port for its own update.
+    fn check_updates(&self) -> Result<()> {
+        let mut ports = std::collections::HashMap::new();
+        for app in &self.apps {
+            match (app.updates, app.updates_port) {
+                (Some(_), None) => anyhow::bail!(
+                    "app '{}' sets updates but no updates_port: give the port in the build's update URL",
+                    app.name
+                ),
+                (None, Some(_)) => anyhow::bail!(
+                    "app '{}' sets updates_port but not updates = \"expo\"",
+                    app.name
+                ),
+                (Some(_), Some(port)) => {
+                    // One app's profiles may share a port: a run uses one.
+                    if let Some(other) = ports.insert(port, &app.name).filter(|o| *o != &app.name) {
+                        anyhow::bail!(
+                            "apps '{other}' and '{}' both use updates_port {port}; each needs its own",
+                            app.name
+                        );
+                    }
+                }
+                (None, None) => {}
+            }
+        }
+        Ok(())
     }
 }
 
@@ -329,5 +361,50 @@ install_script = { ios = "i.sh", android = "a.sh" }
             inner.canonicalize().expect("canonicalize"),
             "closest ancestor with golem.toml SHALL win"
         );
+    }
+
+    fn load(toml: &str) -> Result<ProjectConfig> {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        std::fs::write(tmp.path().join("golem.toml"), toml).expect("write");
+        ProjectConfig::load_from(tmp.path()).map(|(c, _)| c)
+    }
+
+    #[test]
+    fn an_app_takes_updates_with_its_port() {
+        let config = load("[[apps]]\nname = \"app\"\nupdates = \"expo\"\nupdates_port = 8090\n")
+            .expect("valid");
+        assert_eq!(
+            config.apps[0].updates,
+            Some(golem_parser::UpdatesKind::Expo)
+        );
+        assert_eq!(config.apps[0].updates_port, Some(8090));
+        let plain = load("[[apps]]\nname = \"app\"\n").expect("valid");
+        assert_eq!(plain.apps[0].updates, None);
+    }
+
+    #[test]
+    fn updates_settings_that_cannot_work_are_refused() {
+        for (toml, says) in [
+            (
+                "[[apps]]\nname = \"a\"\nupdates = \"expo\"\n",
+                "no updates_port",
+            ),
+            (
+                "[[apps]]\nname = \"a\"\nupdates_port = 8090\n",
+                "not updates",
+            ),
+            (
+                "[[apps]]\nname = \"a\"\nupdates = \"codepush\"\nupdates_port = 1\n",
+                "expo",
+            ),
+            (
+                "[[apps]]\nname = \"a\"\nupdates = \"expo\"\nupdates_port = 8090\n\
+                 [[apps]]\nname = \"b\"\nupdates = \"expo\"\nupdates_port = 8090\n",
+                "both use updates_port 8090",
+            ),
+        ] {
+            let err = format!("{:#}", load(toml).expect_err(toml));
+            assert!(err.contains(says), "{toml}: {err}");
+        }
     }
 }

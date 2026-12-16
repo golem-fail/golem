@@ -383,11 +383,14 @@ async fn launch_first_app(
     bundle: &str,
     timeout: std::time::Duration,
     lifecycle: &str,
-    dev: Option<u16>,
+    ctx: &ExecutionContext<'_>,
 ) -> Result<()> {
-    let launch = crate::dev_client::launch_app(driver, bundle, dev);
+    let watch = crate::updates_check::begin(ctx.updates.as_deref(), driver, bundle).await;
+    let launch = crate::dev_client::launch_app(driver, bundle, ctx.dev);
     let err = match tokio::time::timeout(timeout, launch).await {
-        Ok(Ok(_)) => return Ok(()),
+        // Outside the launch timeout: the app may wait for the update for
+        // longer than a launch takes.
+        Ok(Ok(_)) => return crate::updates_check::verify(watch).await,
         Ok(Err(e)) => e.context(format!(
             "app_lifecycle {lifecycle}: failed to launch {bundle}"
         )),
@@ -580,7 +583,7 @@ pub async fn execute_flow<'a>(
             }
             if let Some(app) = apps.first() {
                 let bundle = required_bundle(app, &platform)?;
-                launch_first_app(driver, bundle, lifecycle_timeout, "reset", ctx.dev).await?;
+                launch_first_app(driver, bundle, lifecycle_timeout, "reset", ctx).await?;
             }
         }
         golem_parser::AppLifecycle::Launch => {
@@ -589,7 +592,7 @@ pub async fn execute_flow<'a>(
             }
             if let Some(app) = apps.first() {
                 let bundle = required_bundle(app, &platform)?;
-                launch_first_app(driver, bundle, lifecycle_timeout, "launch", ctx.dev).await?;
+                launch_first_app(driver, bundle, lifecycle_timeout, "launch", ctx).await?;
             }
         }
         golem_parser::AppLifecycle::Manual => {}
@@ -774,6 +777,7 @@ pub async fn execute_flow<'a>(
                 // the child's own `[flow.options].record` if set.
                 inherited_record_default: ctx.inherited_record_default,
                 dev: ctx.dev,
+                updates: ctx.updates.clone(),
                 // Sub-flows share the parent's recovery hook so a companion
                 // death inside a run_flow child recovers the same way.
                 recovery: ctx.recovery,

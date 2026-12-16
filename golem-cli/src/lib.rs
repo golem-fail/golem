@@ -273,6 +273,8 @@ pub async fn run_cli(cli: Cli) -> anyhow::Result<i32> {
                 child_env: None,
                 handoff: None,
                 pin_udids,
+                // The daemon serves updates; this config only goes on the wire.
+                updates_servers: Default::default(),
             };
 
             // Parse `--max-device-wait` into milliseconds for the wire. An

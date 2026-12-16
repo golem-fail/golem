@@ -37,6 +37,7 @@
 | `A502` | golem could not read the app's state after the install. | Check that the app installed; install it again. |
 | `A503` | The app did not launch or stop. | Check the bundle id and the app's crash log (`app_logs`). |
 | `A504` | The app's process exited: it crashed, often at launch. | Read the crash in the app's log (`app_logs`, or `golem session logs`). |
+| `A505` | The app did not take the update golem served. | Read the message: check the build's updates.url port, plain HTTP to localhost, and that the export matches the build's runtime version. |
 | `D404` | No device matches. | Boot or connect a device; `golem devices` lists them. |
 | `D408` | The device did not finish booting in time. | Boot the simulator or emulator by hand once, and check its image. |
 | `D409` | Every matching device stayed busy past `--max-device-wait`. | Free a device, add a device, or raise `--max-device-wait`. |
@@ -49,6 +50,7 @@
 | `D507` | The companion connection closed during a request. | Check whether the step had its effect, then try again. |
 | `D520` | A device driver operation failed. | Read the message; for `press`, use a button that the device has. |
 | `H404` | A tool or file that golem needs is missing. | Install what the message names; `golem doctor` checks the host. |
+| `H409` | An app's `updates_port` is taken. | Stop what holds the port (the message names it), or give the app another `updates_port` and rebuild it. |
 | `H424` | `browse_*` steps found no Chrome or Chromium. | Install Chrome, or set `$CHROME` to the browser binary. |
 | `H429` | golem has no free ports. | Run fewer devices at once, or free ports. |
 | `H501` | This golem build has no browser support. | Use a default build (without `--no-default-features`). |
