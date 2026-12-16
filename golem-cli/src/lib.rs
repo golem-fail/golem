@@ -454,11 +454,10 @@ pub async fn run_cli(cli: Cli) -> anyhow::Result<i32> {
 
             // Exit with appropriate code. Skipped flows (coverage-group
             // reclassify + install preconditions) don't fail the suite;
-            // only genuine failures do. Use `is_failed` (not the
-            // simpler `all_passed` from the submit-wire) so install-
-            // precondition skips are correctly fatal and coverage-group
-            // skips are correctly tolerated.
-            let any_failed = report.flows.iter().any(|f| f.is_failed());
+            // only genuine failures do (`is_failed`). The daemon's verdict
+            // counts too: the report here is rebuilt from events, so a
+            // failure no event carried would otherwise exit 0.
+            let any_failed = report.flows.iter().any(|f| f.is_failed()) || !outcome.all_passed;
             if any_failed {
                 // Auto-invoke doctor when the run never acquired a device (a
                 // missing-runtime-dep dead-end: no adb/simctl, no booted device),
