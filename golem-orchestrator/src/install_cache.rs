@@ -29,6 +29,7 @@ pub(crate) enum CacheVerdict {
 pub(crate) fn gate_decision(
     entry: Option<&golem_runner::installer::PersistedInstall>,
     current_fingerprint: &golem_runner::fingerprint::Fingerprint,
+    current_settings: &str,
     info: &golem_runner::installed_state::DeviceInstallInfo,
 ) -> CacheVerdict {
     if !current_fingerprint.is_some() {
@@ -51,6 +52,14 @@ pub(crate) fn gate_decision(
                 entry.fingerprint.short_label(),
                 current_fingerprint.short_label(),
             ),
+        };
+    }
+    if entry.settings != current_settings {
+        return CacheVerdict::Miss {
+            device_differs: !info.installed,
+            reason: "installed with other settings (another app entry, install script or \
+                     install_env)"
+                .into(),
         };
     }
     if !info.installed {
@@ -85,7 +94,8 @@ pub(crate) fn gate_decision(
 /// Gates:
 /// 1. Persistent entry exists for `(udid, bundle)` with a non-`None`
 ///    fingerprint
-/// 2. Stored fingerprint equals the current source fingerprint
+/// 2. Stored fingerprint equals the current source fingerprint, and stored
+///    install settings equal the app's
 /// 3. Device reports the bundle present AND its current install time
 ///    matches the stored `device_install_time` (when available) — catches
 ///    external reinstalls
@@ -98,10 +108,11 @@ pub(crate) async fn evaluate_cache_gates(
     device: &DeviceInfo,
     bundle_id: &str,
     current_fingerprint: &golem_runner::fingerprint::Fingerprint,
+    current_settings: &str,
 ) -> CacheVerdict {
     let entry = cache.get_persistent(&device.udid, bundle_id).await;
     let info = golem_runner::installed_state::query(device, bundle_id).await;
-    gate_decision(entry.as_ref(), current_fingerprint, &info)
+    gate_decision(entry.as_ref(), current_fingerprint, current_settings, &info)
 }
 
 /// Pick the free candidate with the most install-cache `Succeeded` hits
@@ -181,6 +192,7 @@ mod tests {
             device_install_time: install_time,
             installed_version: None,
             installed_at: chrono::Utc::now(),
+            settings: "s".into(),
         }
     }
 
@@ -209,11 +221,20 @@ mod tests {
     }
 
     #[test]
+    fn gate_decision_other_install_settings_miss() {
+        let entry = make_entry(fp_git("a"), None);
+        let v = gate_decision(Some(&entry), &fp_git("a"), "test", &info_present(None));
+        let r = miss_reason(v);
+        assert!(r.contains("other settings"), "got: {r}");
+    }
+
+    #[test]
     fn gate_decision_none_fingerprint_misses_with_reason() {
         let entry = make_entry(fp_git("a"), None);
         let v = gate_decision(
             Some(&entry),
             &golem_runner::fingerprint::Fingerprint::None,
+            "s",
             &info_present(None),
         );
         let r = miss_reason(v);
@@ -222,7 +243,7 @@ mod tests {
 
     #[test]
     fn gate_decision_no_entry_misses_with_reason() {
-        let v = gate_decision(None, &fp_git("a"), &info_present(None));
+        let v = gate_decision(None, &fp_git("a"), "s", &info_present(None));
         let r = miss_reason(v);
         assert!(r.contains("no prior cache entry"), "got: {r}");
     }
@@ -230,7 +251,12 @@ mod tests {
     #[test]
     fn gate_decision_fingerprint_mismatch_reports_both_sides() {
         let entry = make_entry(fp_git("aaaaaaaaaaa"), None);
-        let v = gate_decision(Some(&entry), &fp_git("bbbbbbbbbbb"), &info_present(None));
+        let v = gate_decision(
+            Some(&entry),
+            &fp_git("bbbbbbbbbbb"),
+            "s",
+            &info_present(None),
+        );
         let r = miss_reason(v);
         assert!(r.contains("fingerprint changed"), "got: {r}");
         assert!(
@@ -253,7 +279,7 @@ mod tests {
             (Some(&entry), fp_git("b"), &info_present(None), false),
             (Some(&installed_at_1000), fp_git("a"), &reinstalled, true),
         ] {
-            match gate_decision(entry, &fp, info) {
+            match gate_decision(entry, &fp, "s", info) {
                 CacheVerdict::Miss { device_differs, .. } => assert_eq!(device_differs, want),
                 hit => panic!("expected a miss: {hit:?}"),
             }
@@ -264,7 +290,7 @@ mod tests {
     fn gate_decision_bundle_absent_misses_with_reason() {
         let entry = make_entry(fp_git("a"), None);
         let info = golem_runner::installed_state::DeviceInstallInfo::not_installed();
-        let v = gate_decision(Some(&entry), &fp_git("a"), &info);
+        let v = gate_decision(Some(&entry), &fp_git("a"), "s", &info);
         let r = miss_reason(v);
         assert!(r.contains("no longer installed"), "got: {r}");
     }
@@ -274,7 +300,7 @@ mod tests {
         // When install-time isn't recorded on either side, fingerprint match
         // alone is sufficient.
         let entry = make_entry(fp_git("a"), None);
-        let v = gate_decision(Some(&entry), &fp_git("a"), &info_present(None));
+        let v = gate_decision(Some(&entry), &fp_git("a"), "s", &info_present(None));
         assert!(matches!(v, CacheVerdict::Hit { .. }));
     }
 
@@ -282,7 +308,7 @@ mod tests {
     fn gate_decision_install_time_match_hits() {
         let t = chrono::Utc::now();
         let entry = make_entry(fp_git("a"), Some(t));
-        let v = gate_decision(Some(&entry), &fp_git("a"), &info_present(Some(t)));
+        let v = gate_decision(Some(&entry), &fp_git("a"), "s", &info_present(Some(t)));
         assert!(matches!(v, CacheVerdict::Hit { .. }));
     }
 
@@ -291,7 +317,12 @@ mod tests {
         let t = chrono::Utc::now();
         let drifted = t + chrono::Duration::seconds(10);
         let entry = make_entry(fp_git("a"), Some(t));
-        let v = gate_decision(Some(&entry), &fp_git("a"), &info_present(Some(drifted)));
+        let v = gate_decision(
+            Some(&entry),
+            &fp_git("a"),
+            "s",
+            &info_present(Some(drifted)),
+        );
         let r = miss_reason(v);
         assert!(r.contains("install-time differs"), "got: {r}");
         assert!(
@@ -305,7 +336,7 @@ mod tests {
         let t = chrono::Utc::now();
         let close = t + chrono::Duration::seconds(1);
         let entry = make_entry(fp_git("a"), Some(t));
-        let v = gate_decision(Some(&entry), &fp_git("a"), &info_present(Some(close)));
+        let v = gate_decision(Some(&entry), &fp_git("a"), "s", &info_present(Some(close)));
         assert!(
             matches!(v, CacheVerdict::Hit { .. }),
             "1s drift SHALL be within tolerance"
@@ -319,7 +350,12 @@ mod tests {
         let t = chrono::Utc::now();
         let earlier = t - chrono::Duration::seconds(30);
         let entry = make_entry(fp_git("a"), Some(t));
-        let v = gate_decision(Some(&entry), &fp_git("a"), &info_present(Some(earlier)));
+        let v = gate_decision(
+            Some(&entry),
+            &fp_git("a"),
+            "s",
+            &info_present(Some(earlier)),
+        );
         let r = miss_reason(v);
         assert!(
             r.contains("install-time differs"),
@@ -333,7 +369,7 @@ mod tests {
         let t = chrono::Utc::now();
         let edge = t + chrono::Duration::seconds(2);
         let entry = make_entry(fp_git("a"), Some(t));
-        let v = gate_decision(Some(&entry), &fp_git("a"), &info_present(Some(edge)));
+        let v = gate_decision(Some(&entry), &fp_git("a"), "s", &info_present(Some(edge)));
         assert!(
             matches!(v, CacheVerdict::Hit { .. }),
             "exactly 2s drift SHALL be within the inclusive tolerance"
@@ -346,7 +382,7 @@ mod tests {
         let t = chrono::Utc::now();
         let over = t + chrono::Duration::seconds(3);
         let entry = make_entry(fp_git("a"), Some(t));
-        let v = gate_decision(Some(&entry), &fp_git("a"), &info_present(Some(over)));
+        let v = gate_decision(Some(&entry), &fp_git("a"), "s", &info_present(Some(over)));
         let r = miss_reason(v);
         assert!(
             r.contains("install-time differs"),
@@ -360,7 +396,7 @@ mod tests {
         //    drift gate is skipped — fingerprint+presence carry the decision.
         let t = chrono::Utc::now();
         let entry = make_entry(fp_git("a"), None);
-        let v = gate_decision(Some(&entry), &fp_git("a"), &info_present(Some(t)));
+        let v = gate_decision(Some(&entry), &fp_git("a"), "s", &info_present(Some(t)));
         assert!(
             matches!(v, CacheVerdict::Hit { .. }),
             "missing stored install-time SHALL skip the drift gate"
@@ -372,7 +408,7 @@ mod tests {
         // 5. Symmetric to above: stored time present, device time None.
         let t = chrono::Utc::now();
         let entry = make_entry(fp_git("a"), Some(t));
-        let v = gate_decision(Some(&entry), &fp_git("a"), &info_present(None));
+        let v = gate_decision(Some(&entry), &fp_git("a"), "s", &info_present(None));
         assert!(
             matches!(v, CacheVerdict::Hit { .. }),
             "missing device install-time SHALL skip the drift gate"
@@ -384,7 +420,7 @@ mod tests {
         // 6. Gate ordering: a missing entry is reported before the
         //    not-installed gate even when the device also lacks the bundle.
         let info = golem_runner::installed_state::DeviceInstallInfo::not_installed();
-        let v = gate_decision(None, &fp_git("a"), &info);
+        let v = gate_decision(None, &fp_git("a"), "s", &info);
         let r = miss_reason(v);
         assert!(
             r.contains("no prior cache entry"),
@@ -399,6 +435,7 @@ mod tests {
         let v = gate_decision(
             None,
             &golem_runner::fingerprint::Fingerprint::None,
+            "s",
             &info_present(None),
         );
         let r = miss_reason(v);
@@ -411,7 +448,12 @@ mod tests {
     #[test]
     fn gate_decision_hit_label_is_fingerprint_short_label() {
         let entry = make_entry(fp_git("abc1234567"), None);
-        let v = gate_decision(Some(&entry), &fp_git("abc1234567"), &info_present(None));
+        let v = gate_decision(
+            Some(&entry),
+            &fp_git("abc1234567"),
+            "s",
+            &info_present(None),
+        );
         match v {
             CacheVerdict::Hit { label } => {
                 assert!(
@@ -866,6 +908,7 @@ mod tests {
             &android_device("emulator-5554"),
             "com.x",
             &fp_git("a"),
+            "s",
         )
         .await;
         assert!(
@@ -904,6 +947,7 @@ mod tests {
             &android_device("emulator-5554"),
             "com.x",
             &fp_git("new"),
+            "s",
         )
         .await;
         assert!(
@@ -930,6 +974,7 @@ mod tests {
             &android_device("emulator-5554"),
             "com.x",
             &fp_git("a"),
+            "s",
         )
         .await;
         assert!(

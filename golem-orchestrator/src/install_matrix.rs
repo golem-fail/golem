@@ -33,6 +33,14 @@ pub struct InstallEntry {
     pub install_env: Vec<(String, String)>,
 }
 
+impl InstallEntry {
+    /// What this install builds besides the source; see
+    /// [`golem_runner::installer::install_settings`].
+    pub fn settings(&self) -> String {
+        golem_runner::installer::install_settings(&self.script_path, &self.install_env)
+    }
+}
+
 /// Walk every `FlowRun.slots[*].apps` and emit one `InstallEntry` per
 /// unique `(slot.platform, app_name)`. Apps missing a bundle or a
 /// platform-matching `install_script` are silently skipped — the per-flow

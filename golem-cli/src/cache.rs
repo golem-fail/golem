@@ -149,6 +149,7 @@ mod tests {
             device_install_time: device_install_time.map(ts),
             installed_version: None,
             installed_at: ts(installed_at),
+            settings: String::new(),
         }
     }
 
