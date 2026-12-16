@@ -36,6 +36,7 @@ use golem_orchestrator::{ipc, project};
 // The command dispatcher: stdout is each command's output.
 #[allow(clippy::disallowed_macros)]
 pub async fn run_cli(cli: Cli) -> anyhow::Result<i32> {
+    golem_common::http::install_crypto_provider();
     match cli.command {
         Commands::Run(mut args) => {
             let (outputs, output_note) = agent::run_outputs(

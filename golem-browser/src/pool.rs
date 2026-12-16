@@ -397,6 +397,7 @@ async fn launch(config: &PoolConfig) -> Result<Running> {
         .build()
         .map_err(|e| anyhow!("invalid browser config: {e}"))?;
 
+    golem_common::http::install_crypto_provider();
     let (mut browser, mut handler) = Browser::launch(browser_config)
         .await
         .context("launching browser")?;

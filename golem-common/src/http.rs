@@ -14,11 +14,22 @@ pub fn tls_config() -> rustls::ClientConfig {
         .with_no_client_auth()
 }
 
+/// Make ring the process's rustls crypto provider, if none is yet.
+///
+/// reqwest is compiled without a provider of its own, so a client that sets
+/// up its own TLS panics when built unless one is installed. golem's clients
+/// come from [`client_builder`], but a dependency's do not: chromiumoxide
+/// builds one to connect to the browser it launches.
+pub fn install_crypto_provider() {
+    // An error means a provider is already installed, which is all this needs.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+}
+
 /// A reqwest client builder with golem's TLS settings.
 ///
-/// Build every client from this, not `reqwest::Client::builder()`: reqwest is
-/// compiled without a crypto provider, so a client that sets up its own TLS
-/// panics when built.
+/// Build every client from this, not `reqwest::Client::builder()`: it carries
+/// its provider and roots itself, so it works whether or not
+/// [`install_crypto_provider`] has run.
 #[allow(clippy::disallowed_methods)]
 pub fn client_builder() -> reqwest::ClientBuilder {
     let mut tls = tls_config();
@@ -38,6 +49,14 @@ pub fn client() -> reqwest::Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[allow(clippy::disallowed_methods)]
+    fn a_dependencys_own_client_builds_once_the_provider_is_installed() {
+        install_crypto_provider();
+        install_crypto_provider();
+        reqwest::Client::new();
+    }
 
     #[test]
     fn a_client_builds_without_a_process_wide_crypto_provider() {

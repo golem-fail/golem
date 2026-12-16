@@ -974,6 +974,7 @@ dependencies = [
  "anyhow",
  "chromiumoxide",
  "futures",
+ "golem-common",
  "golem-element",
  "golem-events",
  "golem-parser",
