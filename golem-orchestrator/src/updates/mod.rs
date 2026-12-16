@@ -24,6 +24,15 @@ pub struct AppUpdates {
     pub dir: PathBuf,
 }
 
+impl AppUpdates {
+    /// Whether the install script has exported for `platform`. The install
+    /// cache cannot say: a build installed before `updates` was set, or an
+    /// export folder deleted since, leaves nothing to serve.
+    pub fn has_export(&self, platform: &str) -> bool {
+        self.dir.join(platform).join("metadata.json").is_file()
+    }
+}
+
 /// The apps that take updates, by name, under the run's `--profile`. Each
 /// profile has its own folder, so two runs of one project on different
 /// profiles do not overwrite each other's export.
@@ -89,6 +98,21 @@ mod tests {
                 dir: PathBuf::from("/p/.golem/updates/a/default"),
             }
         );
+    }
+
+    #[test]
+    fn an_export_counts_once_its_metadata_is_written() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let updates = AppUpdates {
+            port: 8090,
+            dir: tmp.path().to_path_buf(),
+        };
+        assert!(!updates.has_export("ios"));
+        std::fs::create_dir_all(tmp.path().join("ios")).expect("mkdir");
+        assert!(!updates.has_export("ios"), "an empty folder is no export");
+        std::fs::write(tmp.path().join("ios/metadata.json"), "{}").expect("write");
+        assert!(updates.has_export("ios"));
+        assert!(!updates.has_export("android"));
     }
 
     #[test]

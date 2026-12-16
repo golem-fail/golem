@@ -1,0 +1,32 @@
+[flow]
+name = "Expo updates"
+tags = ["cross-platform", "expo", "updates"]
+
+# Run with `--profile updates`: a Release build of test-app-e's test variant,
+# which golem gives the checkout's JS as an expo-updates update. Every launch
+# must run that JS, not the JS the build embedded: golem fails a launch that
+# did not take the update (A505), and the app says where its JS came from.
+[[flow.apps]]
+name = "app-e"
+[[flow.apps.devices]]
+os = ["ios:latest", "android:latest"]
+type = "phone"
+
+[[block]]
+name = "first launch"
+steps = [
+  { action = "assert_visible", on_text = "Launch: update" },
+]
+
+# A relaunch reports the update it already runs; `clear_data` removes the
+# downloaded update, so the next launch fetches it again.
+[[block]]
+name = "relaunch"
+steps = [
+  { action = "stop", app = "app-e" },
+  { action = "launch", app = "app-e" },
+  { action = "assert_visible", on_text = "Launch: update" },
+  { action = "clear_data", app = "app-e" },
+  { action = "launch", app = "app-e" },
+  { action = "assert_visible", on_text = "Launch: update" },
+]

@@ -70,3 +70,5 @@ If the dev server does not answer, golem fails with `H503`. Use `--dev` for loca
 - A step that fails while React Native's error overlay shows reports `A501` with the overlay's message. This covers the native redbox (the bundle never ran; Android only, an iOS simulator stays blank) and the JS LogBox (the app threw after it mounted; both platforms, with the source position, `boom at App.tsx (35:43)`).
 
 golem ignores a LogBox that is minimized to its badge, or that shows a console warning or error: the app under it still works.
+
+To run the checkout's JS on a reused build, see [expo-updates](#expo-updates).

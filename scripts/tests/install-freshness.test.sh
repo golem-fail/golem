@@ -70,8 +70,14 @@ run_expo() {
     PM_INSTALL="record_install"
     PM_RUNNER="record_prebuild"
     record_install() { echo "install" >> "$dir/actions"; mkdir -p node_modules; }
-    # `$PM_RUNNER prebuild --platform ios` → record_prebuild prebuild --platform ios
-    record_prebuild() { echo "prebuild:$3" >> "$dir/actions"; mkdir -p "$3"; }
+    # `$PM_RUNNER prebuild --platform ios` → record_prebuild prebuild --platform ios;
+    # `$PM_RUNNER config …` prints the resolved config, here from APP_VARIANT.
+    record_prebuild() {
+      case "$1" in
+        config) printf '{"variant":"%s"}' "${APP_VARIANT:-}" ;;
+        *) echo "prebuild:$3" >> "$dir/actions"; mkdir -p "$3" ;;
+      esac
+    }
     eval "$script"
   )
   cat "$dir/actions" 2>/dev/null | tr '\n' ' ' | sed 's/ $//'
@@ -176,6 +182,11 @@ check_eq "a dependency change regenerates the native project" \
 
 printf '{"expo":{"name":"renamed"}}' > "$d4/app.json"
 check_eq "an app config change regenerates it too" \
+  "prebuild:ios" "$(run_expo "$d4" 'ensure_prebuild ios')"
+
+check_eq "a config the environment changes regenerates it" \
+  "prebuild:ios" "$(APP_VARIANT=test run_expo "$d4" 'ensure_prebuild ios')"
+check_eq "…and switching back does too" \
   "prebuild:ios" "$(run_expo "$d4" 'ensure_prebuild ios')"
 
 check_eq "the other platform is tracked separately" \
