@@ -1431,28 +1431,6 @@ async fn install_on_open(
     let _ = install_cache
         .load_persistent(req.project_root.join(".golem/install-cache.json"))
         .await;
-    let built_from = install_cache
-        .get_persistent(&device.udid, bundle)
-        .await
-        .map(|e| e.fingerprint);
-    match install_step(req.install, on_device, built_from.as_ref(), &fingerprint) {
-        InstallStep::Leave => return Ok(None),
-        InstallStep::LeaveStale => {
-            return Ok(Some(format!(
-                "{} on the device was built from other source than the working tree; \
-                 open with install \"always\" to rebuild it (golem's install templates \
-                 keep the app's data)",
-                app.name
-            )))
-        }
-        InstallStep::Install => {}
-    }
-    if let Ok(mut s) = status.lock() {
-        if let Status::Busy(r) = &mut *s {
-            r.phase = format!("installing {} (a build can take minutes)", app.name);
-        }
-    }
-    install_cache.begin_run(&fingerprint, false).await;
     let mut install_env: Vec<(String, String)> = app
         .install_env
         .iter()
@@ -1471,6 +1449,39 @@ async fn install_on_open(
         device_constraints: Vec::new(),
         install_env,
     };
+    let settings = entry.settings();
+    let recorded = install_cache.get_persistent(&device.udid, bundle).await;
+    let built_from = recorded.as_ref().map(|e| e.fingerprint.clone());
+    // Another profile of the app installs the same bundle from the same
+    // source; its build is not this one's.
+    let other_settings = recorded.is_some_and(|e| e.settings != settings);
+    match install_step(
+        req.install,
+        on_device,
+        built_from.as_ref(),
+        &fingerprint,
+        other_settings,
+    ) {
+        InstallStep::Leave => return Ok(None),
+        InstallStep::LeaveStale => {
+            return Ok(Some(format!(
+                "{} on the device was built from other source than the working tree, or \
+                 for another app entry (profile, install script or install_env); \
+                 open with install \"always\" to rebuild it (golem's install templates \
+                 keep the app's data)",
+                app.name
+            )))
+        }
+        InstallStep::Install => {}
+    }
+    if let Ok(mut s) = status.lock() {
+        if let Status::Busy(r) = &mut *s {
+            r.phase = format!("installing {} (a build can take minutes)", app.name);
+        }
+    }
+    install_cache
+        .begin_run(&fingerprint, &format!("{bundle}:{settings}"), false)
+        .await;
     let (events, _subs) = golem_events::channel::event_channel();
     crate::suite::install_app(
         device,
@@ -1551,13 +1562,14 @@ fn install_step(
     on_device: Option<bool>,
     built_from: Option<&golem_runner::fingerprint::Fingerprint>,
     current: &golem_runner::fingerprint::Fingerprint,
+    other_settings: bool,
 ) -> InstallStep {
     match (mode, on_device) {
         (InstallMode::Never, _) | (InstallMode::Auto, None) => InstallStep::Leave,
         (InstallMode::Always, _) | (InstallMode::Auto, Some(false)) => InstallStep::Install,
         (InstallMode::Auto, Some(true)) => {
-            let stale =
-                current.is_some() && built_from.is_some_and(|b| b.is_some() && b != current);
+            let stale = other_settings
+                || current.is_some() && built_from.is_some_and(|b| b.is_some() && b != current);
             if stale {
                 InstallStep::LeaveStale
             } else {
@@ -4323,7 +4335,7 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
         };
         let (now, old) = (git("b"), git("a"));
         let step = |mode, on_device, built_from: Option<&Fingerprint>| {
-            install_step(mode, on_device, built_from, &now)
+            install_step(mode, on_device, built_from, &now, false)
         };
         use InstallMode::{Always, Auto, Never};
         assert_eq!(step(Auto, Some(false), None), InstallStep::Install);
@@ -4345,7 +4357,12 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
             "an unknown recorded source SHALL NOT be called stale"
         );
         assert_eq!(
-            install_step(Auto, Some(true), Some(&old), &Fingerprint::None),
+            install_step(Auto, Some(true), Some(&now), &now, true),
+            InstallStep::LeaveStale,
+            "another app entry's build of the same source SHALL be left, and named"
+        );
+        assert_eq!(
+            install_step(Auto, Some(true), Some(&old), &Fingerprint::None, false),
             InstallStep::Leave,
             "with no current fingerprint nothing SHALL be called stale"
         );

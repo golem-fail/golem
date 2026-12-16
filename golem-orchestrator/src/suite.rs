@@ -688,11 +688,15 @@ impl SuiteRunner {
         } else {
             golem_runner::fingerprint::Fingerprint::None
         });
-        if needs_cache {
-            self.install_cache
-                .begin_run(&fingerprint, self.config.rebuild)
-                .await;
-        }
+        let mut settings: Vec<String> = parsed
+            .install_matrix
+            .iter()
+            .map(|e| format!("{}:{}", e.bundle_id, e.settings()))
+            .collect();
+        settings.sort();
+        self.install_cache
+            .begin_run(&fingerprint, &settings.join(","), self.config.rebuild)
+            .await;
         if self.config.verbose && needs_cache {
             golem_common::diag::info(format!(
                 "[install] source fingerprint: {}",
@@ -2504,7 +2508,15 @@ async fn preinstall_for_device_scoped(
         // not --rebuild. `rebuild=true` skips the read but still writes
         // after a successful build, so the next run benefits.
         if !rebuild && !dev_install {
-            match evaluate_cache_gates(install_cache, device, &entry.bundle_id, fingerprint).await {
+            match evaluate_cache_gates(
+                install_cache,
+                device,
+                &entry.bundle_id,
+                fingerprint,
+                &entry.settings(),
+            )
+            .await
+            {
                 CacheVerdict::Hit { label: _ } => {
                     // On hit, the label (e.g. `git:abc1234`) is just the
                     // source-fingerprint identity — informational at best,
@@ -2622,6 +2634,7 @@ async fn preinstall_for_device_scoped(
                 device_install_time: info.install_time,
                 installed_version: info.version,
                 installed_at: chrono::Utc::now(),
+                settings: entry.settings(),
             };
             // Only write when the fingerprint is meaningful — a `None`
             // fingerprint matches no future read, so storing it is wasted

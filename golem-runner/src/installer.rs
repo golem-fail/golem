@@ -8,6 +8,7 @@
 //!   tracked via a shared `InstallCache`.
 //! - Exit 0 = success. Nonzero = flow failure. Stderr is streamed via event system.
 
+use sha1::{Digest, Sha1};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -137,6 +138,28 @@ pub struct PersistedInstall {
     pub installed_version: Option<String>,
     /// Wall-clock time golem completed the install. For human inspection.
     pub installed_at: DateTime<Utc>,
+    /// [`install_settings`] of the app at install. Empty in entries written
+    /// before it was recorded, which then match no app.
+    #[serde(default)]
+    pub settings: String,
+}
+
+/// An identity for what an app's install builds besides the source: its
+/// script and `install_env`. Two apps in golem.toml with one bundle id, such
+/// as a default and a test profile, build different apps from the same
+/// source, and must not take each other's install.
+pub fn install_settings(script: &Path, install_env: &[(String, String)]) -> String {
+    let mut h = Sha1::new();
+    h.update(script.to_string_lossy().as_bytes());
+    let mut env: Vec<&(String, String)> = install_env.iter().collect();
+    env.sort();
+    for (k, v) in env {
+        h.update([0]);
+        h.update(k.as_bytes());
+        h.update([b'=']);
+        h.update(v.as_bytes());
+    }
+    format!("{:x}", h.finalize())
 }
 
 /// On-disk cache file shape. Keyed by `<udid>:<bundle>`.
@@ -182,10 +205,10 @@ pub struct InstallCache {
     /// Path to the JSON cache file. `None` disables persistence (loads /
     /// saves are no-ops).
     persistent_path: Arc<Mutex<Option<PathBuf>>>,
-    /// The source fingerprint the in-memory outcomes above were reached
-    /// under. The daemon shares one cache across runs, so a run whose source
-    /// differs must not reuse them.
-    outcomes_fingerprint: Arc<Mutex<Option<crate::fingerprint::Fingerprint>>>,
+    /// The source fingerprint and install settings the in-memory outcomes
+    /// above were reached under. The daemon shares one cache across runs, so
+    /// a run whose source or settings differ must not reuse them.
+    outcomes_fingerprint: Arc<Mutex<Option<(crate::fingerprint::Fingerprint, String)>>>,
 }
 
 impl InstallCache {
@@ -193,19 +216,31 @@ impl InstallCache {
         Self::default()
     }
 
-    /// Start a run's installs. Keeps the outcomes earlier runs reached (an
-    /// app installed by one run is not installed again by the next) only
-    /// when the source is the same, and never for `--rebuild`. Without this,
-    /// a run whose source changed got a cache miss, then reused the earlier
-    /// run's outcome and built nothing.
-    pub async fn begin_run(&self, fingerprint: &crate::fingerprint::Fingerprint, rebuild: bool) {
+    /// Start a run's installs. Keeps the installs earlier runs made (an app
+    /// installed by one run is not installed again by the next) only when
+    /// the source and the run's `settings` (its apps' [`install_settings`])
+    /// are the same, and never for `--rebuild`. Without this, a run whose
+    /// source changed got a cache miss, then reused the earlier run's outcome
+    /// and built nothing. A failure is never kept: the next run tries again.
+    pub async fn begin_run(
+        &self,
+        fingerprint: &crate::fingerprint::Fingerprint,
+        settings: &str,
+        rebuild: bool,
+    ) {
         let mut last = self.outcomes_fingerprint.lock().await;
-        let same = fingerprint.is_some() && last.as_ref() == Some(fingerprint);
-        if !same || rebuild {
-            self.inner.lock().await.clear();
-            self.build_outcomes.lock().await.clear();
-        }
-        *last = Some(fingerprint.clone());
+        let current = (fingerprint.clone(), settings.to_string());
+        let same = fingerprint.is_some() && last.as_ref() == Some(&current);
+        let keep = same && !rebuild;
+        self.inner
+            .lock()
+            .await
+            .retain(|_, o| keep && matches!(o, InstallOutcome::Succeeded));
+        self.build_outcomes
+            .lock()
+            .await
+            .retain(|_, o| keep && matches!(o, BuildOutcome::Succeeded));
+        *last = Some(current);
     }
 
     pub async fn get(&self, key: &InstallKey) -> Option<InstallOutcome> {
@@ -640,18 +675,72 @@ mod tests {
         rebuild: bool,
     ) -> (Option<InstallOutcome>, bool) {
         let cache = InstallCache::new();
-        cache.begin_run(first, false).await;
+        cache.begin_run(first, "s", false).await;
         let key = ("udid".to_string(), "app".to_string());
         cache.set(key.clone(), InstallOutcome::Succeeded).await;
         if let BuildRole::Build(slot) = cache.acquire_build("ios", "app").await {
             slot.record_success().await;
         }
-        cache.begin_run(second, rebuild).await;
+        cache.begin_run(second, "s", rebuild).await;
         let built = matches!(
             cache.acquire_build("ios", "app").await,
             BuildRole::Installed(_)
         );
         (cache.get(&key).await, built)
+    }
+
+    #[tokio::test]
+    async fn a_run_with_other_install_settings_installs_again() {
+        let cache = InstallCache::new();
+        cache.begin_run(&git_fp("x"), "default", false).await;
+        let key = ("udid".to_string(), "app".to_string());
+        cache.set(key.clone(), InstallOutcome::Succeeded).await;
+        cache.begin_run(&git_fp("x"), "test", false).await;
+        assert!(cache.get(&key).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_failed_install_is_not_kept_for_the_next_run() {
+        let cache = InstallCache::new();
+        cache.begin_run(&git_fp("x"), "s", false).await;
+        let failed = ("udid".to_string(), "failed".to_string());
+        let ok = ("udid".to_string(), "ok".to_string());
+        cache
+            .set(failed.clone(), InstallOutcome::FailedScript("no".into()))
+            .await;
+        cache.set(ok.clone(), InstallOutcome::Succeeded).await;
+        if let BuildRole::Build(slot) = cache.acquire_build("ios", "failed").await {
+            slot.record_failure("no".into()).await;
+        }
+        cache.begin_run(&git_fp("x"), "s", false).await;
+        assert!(cache.get(&failed).await.is_none());
+        assert!(matches!(
+            cache.get(&ok).await,
+            Some(InstallOutcome::Succeeded)
+        ));
+        assert!(matches!(
+            cache.acquire_build("ios", "failed").await,
+            BuildRole::Build(_)
+        ));
+    }
+
+    #[test]
+    fn install_settings_differ_by_script_and_env_not_env_order() {
+        let a = [
+            ("A".to_string(), "1".to_string()),
+            ("B".to_string(), "2".to_string()),
+        ];
+        let b = [
+            ("B".to_string(), "2".to_string()),
+            ("A".to_string(), "1".to_string()),
+        ];
+        let s = Path::new("scripts/install.sh");
+        assert_eq!(install_settings(s, &a), install_settings(s, &b));
+        assert_ne!(install_settings(s, &a), install_settings(s, &a[..1]));
+        assert_ne!(
+            install_settings(s, &a),
+            install_settings(Path::new("scripts/other.sh"), &a)
+        );
     }
 
     #[tokio::test]
@@ -792,6 +881,7 @@ mod tests {
             device_install_time: None,
             installed_version: Some("0.1.0".into()),
             installed_at: chrono::Utc::now(),
+            settings: String::new(),
         };
         cache
             .set_persistent("u-1", "com.x", entry.clone())
@@ -816,6 +906,7 @@ mod tests {
             device_install_time: None,
             installed_version: None,
             installed_at: chrono::Utc::now(),
+            settings: String::new(),
         };
 
         let cache_a = InstallCache::new();
@@ -904,6 +995,7 @@ mod tests {
             device_install_time: None,
             installed_version: None,
             installed_at: chrono::Utc::now(),
+            settings: String::new(),
         };
         // Should not error, just nothing happens.
         cache
@@ -928,6 +1020,7 @@ mod tests {
             device_install_time: None,
             installed_version: None,
             installed_at: chrono::Utc::now(),
+            settings: String::new(),
         };
         cache
             .set_persistent("u-1", "com.x", entry)
@@ -1682,6 +1775,7 @@ mod tests {
             device_install_time: None,
             installed_version: None,
             installed_at: chrono::Utc::now(),
+            settings: String::new(),
         };
         cache
             .set_persistent("u-1", "com.x", entry)
