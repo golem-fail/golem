@@ -333,7 +333,8 @@ pub async fn stream_human(
     // `(device, bundle)`) and a flow that finished carrying an install code.
     let mut install_blocked: usize = 0;
 
-    while let Ok(event) = rx.recv().await {
+    let mut missed = 0;
+    while let Some(event) = golem_events::channel::recv_lossy(&mut rx, &mut missed).await {
         let ts = format_timestamp(event.wall_time, use_color);
         let is_flow_started = matches!(event.kind, EventKind::FlowStarted { .. });
         let dp = if !multi_device || event.device_id.0 == "suite" {
@@ -1230,6 +1231,9 @@ pub async fn stream_human(
             }
             _ => {}
         }
+    }
+    if missed > 0 {
+        eprintln!("             ({missed} events not shown: the display fell behind the run)");
     }
 }
 

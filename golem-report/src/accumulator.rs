@@ -546,8 +546,12 @@ pub async fn accumulate_events(
     mut rx: broadcast::Receiver<Event>,
     accumulator: &tokio::sync::Mutex<ReportAccumulator>,
 ) {
-    while let Ok(event) = rx.recv().await {
+    let mut missed = 0;
+    while let Some(event) = golem_events::channel::recv_lossy(&mut rx, &mut missed).await {
         accumulator.lock().await.process(&event);
+    }
+    if missed > 0 {
+        eprintln!("  [report] fell behind the run and missed {missed} events");
     }
 }
 
