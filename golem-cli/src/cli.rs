@@ -40,6 +40,8 @@ pub enum Commands {
     Create(CreateArgs),
     /// Scaffold an app install script (interactive; `--list` names the templates, `--print <framework>` writes one)
     InstallScript(InstallScriptArgs),
+    /// List the runs kept in .golem/results/, newest first
+    Results(ResultsArgs),
     /// Inspect the persistent install cache
     Cache(CacheArgs),
     /// Read the embedded audit out of an annotated a11y screenshot: list the
@@ -80,6 +82,17 @@ pub struct A11yExtractArgs {
     pub png: PathBuf,
 
     /// Print the raw embedded `Golem-Audit` JSON instead of the human report.
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(clap::Args, Debug)]
+pub struct ResultsArgs {
+    /// Print only the newest run's folder: `cd "$(golem results --latest)"`
+    #[arg(long, conflicts_with = "json")]
+    pub latest: bool,
+
+    /// Print the list as JSON
     #[arg(long)]
     pub json: bool,
 }
@@ -569,7 +582,8 @@ pub struct RunArgs {
     #[arg(long = "output")]
     pub outputs: Vec<String>,
 
-    /// Results directory (default: .golem/results)
+    /// Results directory, overwritten by each run (default: a new folder per
+    /// run in .golem/results/)
     #[arg(long = "output-dir")]
     pub output_dir: Option<String>,
 

@@ -213,7 +213,7 @@ pub fn run_stub(stub_script_toml: &str, extra_args: &[&str]) -> RunResult {
 /// Knobs the default `run_stub` fixes. Kept out of `run_stub`'s signature so
 /// the existing call sites stay readable — only the composition tests need
 /// to vary these.
-#[derive(Default, Clone, Copy)]
+#[derive(Default)]
 pub struct StubOpts {
     /// Connect to a daemon already listening when the CLI runs, rather than
     /// letting the CLI start one itself. Both are production paths; this is
@@ -221,14 +221,22 @@ pub struct StubOpts {
     pub daemon: bool,
     /// An agent marker to set for the run, as a coding agent's shell would.
     pub agent_marker: Option<&'static str>,
+    /// Run again in the project of an earlier run, rather than a fresh one.
+    pub again: Option<RunResult>,
 }
 
 /// `run_stub` with the knobs exposed. See [`StubOpts`].
 pub fn run_stub_opts(stub_script_toml: &str, extra_args: &[&str], opts: StubOpts) -> RunResult {
     let _guard = ENV_LOCK.lock().expect("env lock");
 
-    let tmp = tempfile::TempDir::new().expect("temp dir");
-    let root = tmp.path().to_path_buf();
+    let (tmp, root) = match opts.again {
+        Some(prev) => (prev._tmp, prev.dir),
+        None => {
+            let tmp = tempfile::TempDir::new().expect("temp dir");
+            let root = tmp.path().to_path_buf();
+            (tmp, root)
+        }
+    };
     std::fs::write(root.join("golem.toml"), golem_toml()).expect("write golem.toml");
     std::fs::write(root.join("fixture.test.toml"), fixture_flow()).expect("write flow");
     std::fs::write(root.join("browser.test.toml"), browser_flow()).expect("write browser flow");
@@ -241,6 +249,9 @@ pub fn run_stub_opts(stub_script_toml: &str, extra_args: &[&str], opts: StubOpts
     let prev_cwd = std::env::current_dir().ok();
     let prev_home = std::env::var_os("HOME");
     let prev_socket = std::env::var_os("GOLEM_SOCKET");
+    // The user config is `$HOME/.golem/config.toml`, inside the project.
+    let prev_config = std::env::var_os("GOLEM_CONFIG");
+    std::env::remove_var("GOLEM_CONFIG");
     // Run as a person would, whether or not an agent runs the tests: its
     // marker would switch the default output to toon.
     let prev_agent: Vec<(&str, std::ffi::OsString)> = golem_cli::agent::marker_names()
@@ -352,6 +363,9 @@ pub fn run_stub_opts(stub_script_toml: &str, extra_args: &[&str], opts: StubOpts
     if let Some(s) = prev_socket {
         std::env::set_var("GOLEM_SOCKET", s);
     }
+    if let Some(c) = prev_config {
+        std::env::set_var("GOLEM_CONFIG", c);
+    }
     std::env::remove_var("GOLEM_DAEMON_IN_PROCESS");
     if let Some((name, prev)) = prev_marker {
         match prev {
@@ -372,10 +386,21 @@ pub fn run_stub_opts(stub_script_toml: &str, extra_args: &[&str], opts: StubOpts
     }
 }
 
-/// Read + parse a `results.json` under the run's results directory.
-/// `subdir` is e.g. `"run_1"` for `--repeat`, or `""` for the flat layout.
+/// The folder of the newest run under `.golem/results/`.
+pub fn run_dir(res: &RunResult) -> PathBuf {
+    let root = res.dir.join(".golem").join("results");
+    golem_report::history::list_runs(&root)
+        .unwrap_or_else(|e| panic!("list {}: {e}", root.display()))
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| panic!("no run folder under {}", root.display()))
+        .path
+}
+
+/// Read + parse a `results.json` in the newest run's folder.
+/// `subdir` is e.g. `"run_1"` for `--repeat`, or `""` for the run's own.
 pub fn read_results_json(res: &RunResult, subdir: &str) -> serde_json::Value {
-    let mut path = res.dir.join(".golem").join("results");
+    let mut path = run_dir(res);
     if !subdir.is_empty() {
         path = path.join(subdir);
     }

@@ -5,9 +5,11 @@
 ← [Back to README](../README.md)
 
 Specify with `--output FORMAT`. Multiple formats can run simultaneously. Result
-files are always written to `--output-dir` (default `.golem/results/`):
-`results.json` and `results.toon` always, plus `results.xml` when `junit` is
-requested.
+files are always written to the run's folder, `.golem/results/<run-id>/`, or to
+`--output-dir`: `results.json` and `results.toon` always, plus `results.xml`
+when `junit` is requested. [`golem results`](cli-reference.md#golem-results)
+lists the runs kept, and `golem results --latest` prints the newest one's
+folder.
 
 Without `--output`, `golem run` prints `human`, or `toon` when a coding agent
 runs it. golem knows an agent by a variable agents set in the shells they run
@@ -102,15 +104,15 @@ prints them under the error:
 
 ```text
 │                     EF408 Step timed out after 10000ms
-╰                     evidence: .golem/results/login/iPhone_17/screenshots/5_main_0_4_error.png, .golem/results/login/iPhone_17/screenshots/5_main_0_4_error_tree.json
+╰                     evidence: .golem/results/01kcf3v2h8…/login/iPhone_17/screenshots/5_main_0_4_error.png, .golem/results/01kcf3v2h8…/login/iPhone_17/screenshots/5_main_0_4_error_tree.json
 ```
 
 The run then ends with the results folder and one `evidence:` line per failed
 flow, after the rerun block, so `golem run … | tail` shows them:
 
 ```text
-             Results: .golem/results/  (json, toon)
-             evidence: .golem/results/login/iPhone_17/screenshots/5_main_0_4_error.png, …_error_tree.json  (login, iPhone 17)
+             Results: .golem/results/01kcf3v2h8…/  (json, toon)
+             evidence: .golem/results/01kcf3v2h8…/login/iPhone_17/screenshots/5_main_0_4_error.png, …_error_tree.json  (login, iPhone 17)
 ```
 
 With `--no-results` nothing is saved, and no evidence is named. A failed step in
