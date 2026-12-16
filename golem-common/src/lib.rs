@@ -14,6 +14,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub mod command;
 pub mod diag;
 pub mod host_queue;
+#[cfg(feature = "http")]
+pub mod http;
 pub mod secrets;
 
 static DEBUG: AtomicBool = AtomicBool::new(false);

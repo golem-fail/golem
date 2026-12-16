@@ -100,7 +100,7 @@ async fn installed_dev_client_scheme(driver: &dyn PlatformDriver, bundle: &str) 
 /// dev client's launcher and the app are the same process.
 async fn wait_for_bundle(port: u16, bundle: &str, timeout: Duration) -> Result<()> {
     let url = format!("http://127.0.0.1:{port}/json/list");
-    let client = reqwest::Client::builder()
+    let client = golem_common::http::client_builder()
         .timeout(Duration::from_secs(5))
         .build()?;
     let deadline = tokio::time::Instant::now() + timeout;

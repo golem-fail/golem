@@ -35,7 +35,7 @@ golem-vars = { path = "../golem-vars" }
 golem-report = { path = "../golem-report" }
 golem-events = { path = "../golem-events" }
 golem-orchestrator = { path = "../golem-orchestrator" }
-golem-common = { path = "../golem-common" }
+golem-common = { path = "../golem-common", features = ["http"] }
 clap = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
