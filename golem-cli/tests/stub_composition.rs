@@ -15,7 +15,7 @@ use common::{read_results_json, run_stub, run_stub_opts, RunResult, StubOpts};
 
 /// Every file written under the run's results directory, relative to it.
 fn result_files(res: &RunResult) -> Vec<String> {
-    let base = res.dir.join(".golem").join("results");
+    let base = common::run_dir(res);
     let mut out = Vec::new();
     collect(&base, &base, &mut out);
     out.sort();
@@ -71,7 +71,7 @@ fn trace_writes_a_screenshot_and_tree_at_every_boundary() {
 
     // Every captured tree is real JSON, not a truncated write.
     for rel in trace.iter().filter(|f| f.ends_with(".json")) {
-        let text = std::fs::read_to_string(r.dir.join(".golem/results").join(rel))
+        let text = std::fs::read_to_string(common::run_dir(&r).join(rel))
             .unwrap_or_else(|e| panic!("read {rel}: {e}"));
         serde_json::from_str::<serde_json::Value>(&text)
             .unwrap_or_else(|e| panic!("{rel} SHALL be valid JSON: {e}"));
@@ -90,7 +90,7 @@ fn trace_writes_a_step_sidecar_next_to_the_recording() {
         .find(|f| f.contains("/recordings/") && f.ends_with("_steps.json"))
         .unwrap_or_else(|| panic!("--trace SHALL write a step sidecar; files={files:?}"));
 
-    let text = std::fs::read_to_string(r.dir.join(".golem/results").join(sidecar))
+    let text = std::fs::read_to_string(common::run_dir(&r).join(sidecar))
         .expect("sidecar SHALL be readable");
     let v: serde_json::Value = serde_json::from_str(&text).expect("sidecar SHALL be valid JSON");
     assert!(

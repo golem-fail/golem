@@ -829,6 +829,59 @@ struct SubmitConfigFields {
     pin_udids: Option<Vec<String>>,
 }
 
+/// For a submit with `run_history` (no `--output-dir`): create the run's
+/// folder, locked as in progress, then prune the older runs. Neither step
+/// fails the run; a folder that could not be created is created unlocked by
+/// the first result write.
+fn begin_run_history(
+    history: &serde_json::Value,
+    no_results: bool,
+) -> Option<golem_report::history::RunLock> {
+    let root = PathBuf::from(history["root"].as_str()?);
+    let token = history["token"].as_str()?;
+    if !golem_report::history::is_token(token) {
+        eprintln!("  [orchestrator] run_history token {token:?} is not a run token; ignored");
+        return None;
+    }
+    let lock = if no_results {
+        None
+    } else {
+        match golem_report::history::begin_run(&root, token) {
+            Ok((_, lock)) => Some(lock),
+            Err(e) => {
+                eprintln!(
+                    "  [orchestrator] could not create the run folder under {}: {e}",
+                    root.display()
+                );
+                None
+            }
+        }
+    };
+    let limits = golem_report::history::Limits {
+        keep: history["keep"]
+            .as_u64()
+            .map(|n| usize::try_from(n).unwrap_or(usize::MAX)),
+        max_age: history["max_age_secs"]
+            .as_u64()
+            .map(std::time::Duration::from_secs),
+    };
+    match golem_report::history::prune(&root, limits, std::time::SystemTime::now()) {
+        Ok(pruned) => {
+            for (path, e) in pruned.failed {
+                eprintln!(
+                    "  [orchestrator] could not delete old run {}: {e}",
+                    path.display()
+                );
+            }
+        }
+        Err(e) => eprintln!(
+            "  [orchestrator] could not list the runs in {}: {e}",
+            root.display()
+        ),
+    }
+    lock
+}
+
 /// Parse the submit message's `config` JSON object into the
 /// JSON-derived `SuiteConfig` fields. Pure: no I/O except the
 /// `project_root` default which reads `current_dir` when the field is
@@ -1076,6 +1129,10 @@ async fn handle_submit(
             .keep_devices
             .store(true, std::sync::atomic::Ordering::Release);
     }
+
+    // Held until this function returns, after the result files are written:
+    // a run folder is in progress, and safe from pruning, while it is locked.
+    let _run_lock = begin_run_history(&cfg["run_history"], no_results);
 
     // Re-read the project's golem.toml from the client's project_root so
     // apps pick up bundle IDs, install scripts, and device defaults the

@@ -17,6 +17,7 @@
 
 pub mod accumulator;
 pub mod flake;
+pub mod history;
 pub mod human;
 pub mod json;
 pub mod junit;

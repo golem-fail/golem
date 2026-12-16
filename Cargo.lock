@@ -1160,6 +1160,7 @@ dependencies = [
  "chrono",
  "golem-common",
  "golem-events",
+ "rand 0.10.2",
  "serde",
  "serde_json",
  "tempfile",

@@ -15,6 +15,7 @@ mod mcp_context;
 pub mod policy_cmd;
 pub mod probe_cmd;
 mod project_setup;
+pub mod results_cmd;
 pub mod scaffold;
 pub mod session_cmd;
 mod terminal;
@@ -156,13 +157,20 @@ pub async fn run_cli(cli: Cli) -> anyhow::Result<i32> {
                 .unwrap_or(cwd);
 
             // Absolute: the daemon that writes there runs from `/`, not
-            // from this directory.
-            let output_dir = absolute(
-                &args
-                    .output_dir
-                    .map(std::path::PathBuf::from)
-                    .unwrap_or_else(|| std::path::PathBuf::from(".golem/results")),
-            );
+            // from this directory. Without `--output-dir`, each run gets its
+            // own folder, which the daemon creates (see `run_history_json`).
+            let (output_dir, run_history) = match args.output_dir {
+                Some(dir) => (absolute(Path::new(&dir)), None),
+                None => {
+                    let root = results_cmd::results_root();
+                    let token = golem_report::history::new_token(std::time::SystemTime::now());
+                    let limits = results_cmd::read_limits(&policy_cmd::user_config_path()?)?;
+                    (
+                        root.join(&token),
+                        Some(run_history_json(&root, &token, limits)),
+                    )
+                }
+            };
 
             // Parse stdout output formats.
             let stdout_formats: Vec<golem_report::output::OutputFormat> = args
@@ -296,6 +304,9 @@ pub async fn run_cli(cli: Cli) -> anyhow::Result<i32> {
             );
             ipc::add_client_context(&mut config_json);
             config_json["rerun"] = serde_json::json!(rerun_ctx);
+            if let Some(history) = run_history {
+                config_json["run_history"] = history;
+            }
 
             // `--dev` preflight. Probed here rather than server-side so the
             // H503 tag survives: a suite error crossing the daemon socket is
@@ -484,6 +495,7 @@ pub async fn run_cli(cli: Cli) -> anyhow::Result<i32> {
         }
 
         Commands::Check(args) => return check_cmd::run(&args),
+        Commands::Results(args) => return results_cmd::run(&args),
         Commands::Tree(args) => {
             tree::run(&args).await?;
         }
@@ -833,6 +845,21 @@ fn build_config_json(
         // empty) activates it; null/absent = real devices. Always null in a
         // release binary. Carried inline so the server needs no file access.
         "stub_fail_on_runs": config.stub_fail_on_runs,
+    })
+}
+
+/// The `run_history` of a submit: where the daemon creates the run's folder,
+/// and the limits it prunes the older runs by.
+fn run_history_json(
+    root: &Path,
+    token: &str,
+    limits: golem_report::history::Limits,
+) -> serde_json::Value {
+    serde_json::json!({
+        "root": root.display().to_string(),
+        "token": token,
+        "keep": limits.keep,
+        "max_age_secs": limits.max_age.map(|d| d.as_secs()),
     })
 }
 

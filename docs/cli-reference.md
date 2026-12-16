@@ -17,6 +17,7 @@
 - [`golem init`](#golem-init)
 - [`golem create <name>`](#golem-create-name)
 - [`golem install-script`](#golem-install-script)
+- [`golem results`](#golem-results)
 - [`golem a11y-extract <png>`](#golem-a11y-extract-png)
 - [`golem doctor`](#golem-doctor)
 - [The daemon](#the-daemon)
@@ -49,7 +50,7 @@ golem run [FILES...] [OPTIONS]
 | `--tag <TAG>` | Filter flows by tag. Repeatable. Use `\|` within a value for OR. |
 | `--var <KEY=VALUE>` | Set a variable (highest priority, overrides flow vars). Repeatable. |
 | `--output <FORMAT>` | Stdout format: `human`, `json`, `junit`, `toon`. Repeatable. Default: `toon` when a coding agent runs golem, else `human` (see [Output formats](output-formats.md)). |
-| `--output-dir <PATH>` | Results directory (default: `.golem/results`). JSON + toon always written. |
+| `--output-dir <PATH>` | Results directory, overwritten by each run and never pruned. Default: a new folder per run, `.golem/results/<run-id>/` (see [`golem results`](#golem-results)). JSON + toon always written. |
 | `--no-results` | Disable all file output (screenshots, recordings, reports) |
 | `--seed <N>` | Deterministic seed for fake data generation. Seed shown in all output formats for reproducibility. |
 | `--start <BLOCK>` | Start execution at a named block (skips app lifecycle, assumes app in correct state) |
@@ -86,7 +87,7 @@ golem run flows/ --device "iPhone 17"
 golem run flows/login.test.toml --var EMAIL=test@example.com --var PASSWORD=secret
 
 # Multiple output targets
-golem run flows/ --output json --output junit   # json+junit to stdout, all results to .golem/results/
+golem run flows/ --output json --output junit   # json+junit to stdout, all results to .golem/results/<run-id>/
 
 # Filter by tag
 golem run flows/ --tag smoke
@@ -411,6 +412,28 @@ A script that already exists is not overwritten: in a terminal, golem offers to 
 Without a terminal and without `--print` or `--template`, the command fails at once, and names the forms that work without one.
 
 See [App Install](app-install.md) for the full resolution and execution model.
+
+## `golem results`
+
+List the runs kept in `.golem/results/`, newest first: each run's start time, id, flows passed and failed, and duration. A run with no results yet shows `running`, or `incomplete` when it stopped before writing them. It reads the folder directly; no daemon is needed.
+
+```bash
+golem results                        # the list
+golem results --json                 # the list as JSON: id, path, started_at, status, passed, failed, duration_ms
+cd "$(golem results --latest)"       # the newest run's folder
+```
+
+**Layout.** Each `golem run` without `--output-dir` writes to its own folder, `.golem/results/<run-id>/`, so runs are kept side by side. Inside it the layout is one folder per flow and device, as with `--output-dir`. Run ids sort by start time, so the folders list oldest first.
+
+**Limits.** Old runs are deleted when a run starts, by two optional settings in `~/.golem/config.toml` (or the file `GOLEM_CONFIG` names):
+
+```toml
+[results]
+keep = 50          # keep at most this many runs (default: no limit)
+max_age = "90d"    # delete runs that started longer ago than this: d, h or m (default: "90d"; "off" or 0 turns it off)
+```
+
+Set both, either or neither. With both, a run is deleted when either limit says so, oldest first. Deleting touches only run folders under `.golem/results/`: never an `--output-dir`, never a run in progress (it counts towards `keep`), and never anything else in the folder.
 
 ## `golem a11y-extract <png>`
 
