@@ -1,0 +1,98 @@
+//! Each run writes its events to `events.jsonl` in its folder as they happen.
+//!
+//! nextest-SLOW by nature: each case drives full runs.
+
+mod common;
+
+use common::{run_dir, run_stub, run_stub_opts, RunResult, StubOpts};
+use golem_events::{EventKind, WireEvent};
+
+fn log(res: &RunResult) -> Vec<WireEvent> {
+    let path = run_dir(res).join("events.jsonl");
+    std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("read {}: {e}", path.display()))
+        .lines()
+        .map(|l| serde_json::from_str(l).expect("each line SHALL be one event"))
+        .collect()
+}
+
+#[test]
+fn a_run_logs_every_event_in_order_numbered_by_line() {
+    let r = run_stub("", &[]);
+    assert_eq!(r.code, 0, "stderr: {}", r.stderr);
+    let events = log(&r);
+
+    let seqs: Vec<u64> = events.iter().map(|e| e.seq).collect();
+    let lines: Vec<u64> = (1..=events.len() as u64).collect();
+    assert_eq!(seqs, lines, "seq SHALL be the line number");
+
+    let position = |pred: &dyn Fn(&EventKind) -> bool| {
+        events
+            .iter()
+            .position(|e| pred(&e.kind))
+            .unwrap_or_else(|| panic!("event missing; log: {events:?}"))
+    };
+    let started = position(&|k| matches!(k, EventKind::FlowStarted { .. }));
+    let step = position(&|k| matches!(k, EventKind::StepFinished { .. }));
+    let finished = position(&|k| matches!(k, EventKind::FlowFinished { success: true, .. }));
+    assert!(
+        started < step && step < finished,
+        "events SHALL be in order"
+    );
+}
+
+#[test]
+fn the_log_is_written_while_the_run_is_going() {
+    // The flow's only step reads the log of its own run: the step can only
+    // pass if the events before it are already on disk.
+    let first = run_stub("", &[]);
+    std::fs::write(
+        first.dir.join("probe.test.toml"),
+        common::slow_flow().replace(
+            r#"run = "sleep 0.5""#,
+            r#"run = "grep -q FlowStarted \"$(ls -d .golem/results/*/ | tail -1)events.jsonl\"""#,
+        ),
+    )
+    .expect("write probe flow");
+    let r = run_stub_opts(
+        "",
+        &["--flow", "probe.test.toml"],
+        StubOpts {
+            again: Some(first),
+            ..StubOpts::default()
+        },
+    );
+    assert_eq!(
+        r.code, 0,
+        "the probe step SHALL find the log; stderr: {}",
+        r.stderr
+    );
+}
+
+#[test]
+fn no_results_writes_no_log() {
+    let r = run_stub("", &["--no-results"]);
+    assert_eq!(r.code, 0, "stderr: {}", r.stderr);
+    let results = r.dir.join(".golem/results");
+    let logs: Vec<_> = walk(&results)
+        .into_iter()
+        .filter(|p| p.ends_with("events.jsonl"))
+        .collect();
+    assert!(logs.is_empty(), "{logs:?}");
+}
+
+fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.extend(walk(&path));
+        } else {
+            out.push(path);
+        }
+    }
+    out
+}
