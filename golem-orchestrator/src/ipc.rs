@@ -1232,6 +1232,7 @@ async fn handle_submit(
                         serde_json::json!({
                             "flow_name": f.flow_name,
                             "success": f.success,
+                            "failed": f.is_failed(),
                             "warnings": f.warnings,
                             "duration_ms": f.duration_ms,
                             "device_name": f.device_name,
@@ -1414,10 +1415,11 @@ pub async fn submit_and_wait(
             }
             Some("done") => {
                 queue_wait = queue_wait_from_json(&response["queue_wait"]);
-                // Final result — check pass/fail.
+                // The daemon's verdict, which holds even for a failure the
+                // event stream never carried.
                 if let Some(flows) = response["report"]["flows"].as_array() {
                     for flow in flows {
-                        if flow["success"].as_bool() != Some(true) {
+                        if flow["failed"].as_bool() != Some(false) {
                             all_passed = false;
                         }
                     }
@@ -1908,5 +1910,62 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A daemon that answers a submit with `done` and nothing else.
+    async fn fake_daemon(server: UnixStream, flows: serde_json::Value) {
+        let (read, mut write) = server.into_split();
+        let mut submit = String::new();
+        BufReader::new(read)
+            .read_line(&mut submit)
+            .await
+            .expect("read submit");
+        let done = serde_json::json!({
+            "type": "done",
+            "report": { "flows": flows, "total_duration_ms": 0 },
+        });
+        write
+            .write_all(&wire_line(&done))
+            .await
+            .expect("write done");
+    }
+
+    async fn submit_to(flows: serde_json::Value) -> SubmitOutcome {
+        let (client, server) = UnixStream::pair().expect("pair");
+        let daemon = tokio::spawn(fake_daemon(server, flows));
+        let outcome = submit_and_wait(
+            client,
+            &[PathBuf::from("x.test.toml")],
+            &serde_json::json!({}),
+            false,
+            false,
+            false,
+        )
+        .await
+        .expect("submit");
+        daemon.await.expect("daemon");
+        outcome
+    }
+
+    #[tokio::test]
+    async fn a_failure_only_the_daemon_knows_of_still_fails_the_run() {
+        // No event carried this failure, so the events build no failed flow;
+        // only the daemon's verdict in `done` says so.
+        let outcome = submit_to(serde_json::json!([
+            { "flow_name": "x.test", "success": false, "failed": true }
+        ]))
+        .await;
+        assert!(outcome.report.flows.is_empty());
+        assert!(!outcome.all_passed);
+    }
+
+    #[tokio::test]
+    async fn a_skipped_flow_does_not_fail_the_run() {
+        let outcome = submit_to(serde_json::json!([
+            { "flow_name": "a", "success": true, "failed": false },
+            { "flow_name": "b", "success": false, "failed": false }
+        ]))
+        .await;
+        assert!(outcome.all_passed);
     }
 }

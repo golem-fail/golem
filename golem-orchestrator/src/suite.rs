@@ -868,6 +868,7 @@ impl SuiteRunner {
         let max_concurrency = self.config.max_concurrency.filter(|n| *n > 0);
         let run_gate = max_concurrency.map(|n| Arc::new(tokio::sync::Semaphore::new(n)));
         let mut handles = Vec::new();
+        let mut handle_paths = Vec::new();
         let used_devices: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
         for run in parsed.flow_runs.iter() {
             let Some(pf) = parsed.flows.get(run.flow_idx) else {
@@ -875,6 +876,7 @@ impl SuiteRunner {
             };
             let flow = pf.flow.clone();
             let path = pf.path.clone();
+            handle_paths.push(path.clone());
             let slots = run.slots.clone();
 
             let rm = resource_mgr.clone();
@@ -1017,7 +1019,9 @@ impl SuiteRunner {
         let mut reports_with_group: Vec<(FlowReport, Option<usize>)> = Vec::new();
         let mut cancel = self.cancel.clone();
         let mut handles = handles.into_iter();
+        let mut handle_paths = handle_paths.into_iter();
         while let Some(mut handle) = handles.next() {
+            let handle_path = handle_paths.next();
             let joined = tokio::select! {
                 joined = &mut handle => joined,
                 () = cancelled(&mut cancel) => {
@@ -1034,9 +1038,25 @@ impl SuiteRunner {
                     }
                 }
                 Err(e) => {
+                    let flow_name = handle_path
+                        .as_deref()
+                        .and_then(|p| p.file_stem())
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("unknown")
+                        .to_string();
+                    // The client builds its report and exit code from
+                    // events, so a failure it never hears of would pass.
+                    suite_tx.emit(
+                        golem_events::DeviceId("suite".into()),
+                        golem_events::EventKind::FlowCouldNotRun {
+                            flow_name: flow_name.clone(),
+                            reason: format!("Task panicked: {e}"),
+                            code: golem_events::FailureCode::Uncoded,
+                        },
+                    );
                     reports_with_group.push((
                         FlowReport {
-                            flow_name: "unknown".to_string(),
+                            flow_name,
                             success: false,
                             step_results: Vec::new(),
                             warnings: Vec::new(),
@@ -1539,6 +1559,16 @@ async fn execute_flow_run(
     }
 
     if device_setups.is_empty() {
+        // The client builds its report and exit code from events, so a
+        // failure the stream never hears of would pass there.
+        event_tx.emit(
+            golem_events::DeviceId("suite".into()),
+            golem_events::EventKind::FlowCouldNotRun {
+                flow_name: flow_name.clone(),
+                reason: "No devices available for any target platform".to_string(),
+                code: golem_events::FailureCode::DeviceNotFound,
+            },
+        );
         return vec![FlowReport {
             flow_name,
             success: false,
@@ -1604,8 +1634,10 @@ async fn execute_flow_run(
     let barrier = golem_runner::barrier::FailureBarrier::new();
     let flow_dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
     let mut handles = Vec::new();
+    let mut runs_on = Vec::new();
     for (device, port) in device_setups {
         let platform = device.platform;
+        runs_on.push((format!("{platform}/{}", device.name), device.os_major));
         let flow_c = flow.clone();
         let flow_name_c = flow_name.clone();
         let flow_dir_c = flow_dir.clone();
@@ -1681,10 +1713,25 @@ async fn execute_flow_run(
     }
 
     let mut reports = Vec::new();
-    for h in handles {
+    for (h, (device_label, os_major)) in handles.into_iter().zip(runs_on) {
         match h.await {
             Ok(r) => reports.push(r),
             Err(e) => {
+                // The flow's FlowStarted went out; without a FlowFinished the
+                // client would count it as passed.
+                event_tx.emit(
+                    golem_events::DeviceId(device_label.clone()),
+                    golem_events::EventKind::FlowFinished {
+                        flow_name: flow_name.clone(),
+                        success: false,
+                        duration_ms: start.elapsed().as_millis() as u64,
+                        seed: cfg.seed.unwrap_or_default(),
+                        os_major,
+                        code: Some(golem_events::FailureCode::Uncoded),
+                        repeat: cfg.repeat_ctx,
+                        reason: Some(format!("Task panicked: {e}")),
+                    },
+                );
                 reports.push(FlowReport {
                     flow_name: flow_name.clone(),
                     success: false,
