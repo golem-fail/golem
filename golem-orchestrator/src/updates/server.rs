@@ -78,6 +78,9 @@ pub struct Served {
     fetches: Mutex<Vec<Fetch>>,
     changed: tokio::sync::Notify,
     identity: serde_json::Value,
+    /// When this port began serving: each export's update time and part of
+    /// its id.
+    since: chrono::DateTime<chrono::Utc>,
     /// Held by an iOS launch until its check ends: simulators reach the port
     /// alike, so a request in that window is that launch's.
     launch_lock: Arc<tokio::sync::Mutex<()>>,
@@ -91,6 +94,7 @@ impl Served {
             fetches: Mutex::new(Vec::new()),
             changed: tokio::sync::Notify::new(),
             identity,
+            since: chrono::Utc::now(),
             launch_lock: Arc::default(),
         }
     }
@@ -136,8 +140,8 @@ impl Served {
         self.changed.notify_waiters();
     }
 
-    fn export(&self, platform: &str) -> Result<Export> {
-        Export::load(&self.root.join(platform), platform)
+    pub(crate) fn export(&self, platform: &str) -> Result<Export> {
+        Export::load(&self.root.join(platform), platform, self.since)
     }
 
     /// Whether `host` is this port on loopback, by name or address. A web
@@ -651,9 +655,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         write_export(&tmp.path().join("ios"), "ios", b"bundle", "rv1");
         let (_servers, lease, port) = serving(tmp.path()).await;
-        let id = Export::load(&tmp.path().join("ios"), "ios")
-            .expect("load")
-            .id;
+        let id = lease.served().export("ios").expect("load").id;
 
         let (status, headers, body) = get(Req {
             port,
@@ -691,9 +693,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         write_export(&tmp.path().join("ios"), "ios", b"bundle", "rv1");
         let (_servers, lease, port) = serving(tmp.path()).await;
-        let id = Export::load(&tmp.path().join("ios"), "ios")
-            .expect("load")
-            .id;
+        let id = lease.served().export("ios").expect("load").id;
 
         let mut req = manifest_req(port, "rv1");
         req.headers.push(("expo-current-update-id", id.clone()));

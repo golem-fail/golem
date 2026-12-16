@@ -24,10 +24,13 @@ const BOUNDARY: &str = "golem-expo-updates";
 pub struct Export {
     dir: PathBuf,
     pub runtime_version: String,
-    /// The update id, derived from the export's contents: an unchanged export
-    /// keeps its id, so the app does not download it again.
+    /// The update id: the export's contents and when golem began serving
+    /// them. An app that stored the same contents from an earlier run, under
+    /// that run's older time, would refuse them as older than its build.
     pub id: String,
-    /// When the export was written: `metadata.json`'s modification time.
+    /// When golem began serving: later than the build the app runs, and than
+    /// any update it stored before, which expo-updates requires of an update
+    /// it loads.
     created_at: String,
     /// The bundle's path, relative to the export folder.
     pub launch_asset: String,
@@ -46,8 +49,8 @@ struct ExportFile {
 }
 
 impl Export {
-    /// Read the export for `platform` in `dir`.
-    pub fn load(dir: &Path, platform: &str) -> Result<Self> {
+    /// Read the export for `platform` in `dir`, served since `since`.
+    pub fn load(dir: &Path, platform: &str, since: chrono::DateTime<chrono::Utc>) -> Result<Self> {
         let metadata_path = dir.join(METADATA_FILE);
         let metadata_bytes = std::fs::read(&metadata_path)
             .with_context(|| format!("reading {}", metadata_path.display()))?;
@@ -78,16 +81,16 @@ impl Export {
             files.push(ExportFile::read(dir, path, Some(ext))?);
         }
 
+        let created_at = since.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let mut identity = metadata_bytes.clone();
-        for part in [config_bytes.as_slice(), runtime_version.as_bytes()] {
+        for part in [
+            config_bytes.as_slice(),
+            runtime_version.as_bytes(),
+            created_at.as_bytes(),
+        ] {
             identity.push(0);
             identity.extend_from_slice(part);
         }
-        let created_at = std::fs::metadata(&metadata_path)
-            .and_then(|m| m.modified())
-            .map(chrono::DateTime::<chrono::Utc>::from)
-            .with_context(|| format!("reading the time of {}", metadata_path.display()))?
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
 
         Ok(Self {
             dir: dir.to_path_buf(),
@@ -248,7 +251,7 @@ pub(crate) mod tests {
     fn the_manifest_lists_the_bundle_and_assets_with_their_hashes() {
         let tmp = tempfile::tempdir().expect("tempdir");
         write_export(tmp.path(), "ios", b"bundle-1", "rv1");
-        let export = Export::load(tmp.path(), "ios").expect("load");
+        let export = Export::load(tmp.path(), "ios", t0()).expect("load");
         let m = export.manifest("http://localhost:8090", "ios");
 
         assert_eq!(m["runtimeVersion"], "rv1");
@@ -278,7 +281,7 @@ pub(crate) mod tests {
     fn the_public_config_is_the_manifests_expo_client() {
         let tmp = tempfile::tempdir().expect("tempdir");
         write_export(tmp.path(), "android", b"b", "rv1");
-        let m = Export::load(tmp.path(), "android")
+        let m = Export::load(tmp.path(), "android", t0())
             .expect("load")
             .manifest("http://localhost:8090", "android");
         assert_eq!(
@@ -287,17 +290,26 @@ pub(crate) mod tests {
         );
     }
 
+    pub(crate) fn t0() -> chrono::DateTime<chrono::Utc> {
+        chrono::DateTime::parse_from_rfc3339("2026-01-02T03:04:05.678Z")
+            .expect("time")
+            .into()
+    }
+
     #[test]
     fn the_id_is_a_uuid_that_changes_only_with_the_export() {
         let tmp = tempfile::tempdir().expect("tempdir");
         write_export(tmp.path(), "ios", b"bundle-1", "rv1");
-        let first = Export::load(tmp.path(), "ios").expect("load").id;
+        let first = Export::load(tmp.path(), "ios", t0()).expect("load").id;
         assert_eq!(first.len(), 36);
         assert_eq!(first.matches('-').count(), 4);
 
         // Rewriting the same export keeps the id.
         write_export(tmp.path(), "ios", b"bundle-1", "rv1");
-        assert_eq!(Export::load(tmp.path(), "ios").expect("load").id, first);
+        assert_eq!(
+            Export::load(tmp.path(), "ios", t0()).expect("load").id,
+            first
+        );
 
         // The metadata names the bundle by hash, so new JS means new metadata.
         let metadata = std::fs::read_to_string(tmp.path().join(METADATA_FILE)).expect("read");
@@ -311,35 +323,46 @@ pub(crate) mod tests {
             tmp.path().join("_expo/static/js/ios/index-abd.hbc"),
         )
         .expect("copy");
-        let new_js = Export::load(tmp.path(), "ios").expect("load").id;
+        let new_js = Export::load(tmp.path(), "ios", t0()).expect("load").id;
         assert_ne!(new_js, first);
+
+        // And with each new serving of the same export.
+        write_export(tmp.path(), "ios", b"bundle-1", "rv1");
+        let later = t0() + chrono::Duration::seconds(1);
+        assert_ne!(
+            Export::load(tmp.path(), "ios", later).expect("load").id,
+            first
+        );
 
         // So does a change to the public config alone, or to the runtime.
         write_export(tmp.path(), "ios", b"bundle-1", "rv1");
         std::fs::write(tmp.path().join(EXPO_CONFIG_FILE), r#"{"name":"other"}"#).expect("w");
-        assert_ne!(Export::load(tmp.path(), "ios").expect("load").id, first);
+        assert_ne!(
+            Export::load(tmp.path(), "ios", t0()).expect("load").id,
+            first
+        );
         write_export(tmp.path(), "ios", b"bundle-1", "rv2");
-        assert_ne!(Export::load(tmp.path(), "ios").expect("load").id, first);
+        assert_ne!(
+            Export::load(tmp.path(), "ios", t0()).expect("load").id,
+            first
+        );
     }
 
     #[test]
-    fn created_at_is_when_the_export_was_written() {
+    fn created_at_is_when_golem_began_serving() {
         let tmp = tempfile::tempdir().expect("tempdir");
         write_export(tmp.path(), "ios", b"b", "rv1");
-        let before = chrono::Utc::now() - chrono::Duration::seconds(5);
-        let m = Export::load(tmp.path(), "ios")
+        let m = Export::load(tmp.path(), "ios", t0())
             .expect("load")
             .manifest("http://localhost:1", "ios");
-        let created = chrono::DateTime::parse_from_rfc3339(m["createdAt"].as_str().expect("str"))
-            .expect("rfc3339");
-        assert!(created > before, "{created}");
+        assert_eq!(m["createdAt"], "2026-01-02T03:04:05.678Z");
     }
 
     #[test]
     fn only_files_the_manifest_lists_are_served() {
         let tmp = tempfile::tempdir().expect("tempdir");
         write_export(tmp.path(), "ios", b"b", "rv1");
-        let export = Export::load(tmp.path(), "ios").expect("load");
+        let export = Export::load(tmp.path(), "ios", t0()).expect("load");
         let (path, ty) = export.file("assets/0b218d03").expect("listed");
         assert_eq!(path, tmp.path().join("assets/0b218d03"));
         assert_eq!(ty, "image/png");
@@ -351,11 +374,11 @@ pub(crate) mod tests {
     fn an_export_for_the_other_platform_or_without_its_files_is_refused() {
         let tmp = tempfile::tempdir().expect("tempdir");
         write_export(tmp.path(), "ios", b"b", "rv1");
-        let err = Export::load(tmp.path(), "android").expect_err("no android bundle");
+        let err = Export::load(tmp.path(), "android", t0()).expect_err("no android bundle");
         assert!(format!("{err:#}").contains("no android bundle"), "{err:#}");
 
         std::fs::remove_file(tmp.path().join(RUNTIME_VERSION_FILE)).expect("rm");
-        assert!(Export::load(tmp.path(), "ios").is_err());
+        assert!(Export::load(tmp.path(), "ios", t0()).is_err());
     }
 
     #[test]
