@@ -9,6 +9,14 @@ edition = "2021"
 tokio = { workspace = true }
 async-trait = { workspace = true }
 libc = "0.2"
+reqwest = { workspace = true, optional = true }
+rustls = { workspace = true, optional = true }
+webpki-roots = { workspace = true, optional = true }
+
+[features]
+# The HTTP client every crate that makes requests builds on; off by default so
+# the crates that make none don't compile reqwest.
+http = ["dep:reqwest", "dep:rustls", "dep:webpki-roots"]
 
 [dev-dependencies]
 # `test-util` enables `tokio::test(start_paused = true)` so host_queue's

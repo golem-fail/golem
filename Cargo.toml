@@ -40,7 +40,12 @@ tokio = { version = "1", features = ["full"] }
 clap = { version = "4", features = ["derive"] }
 uuid = { version = "1", features = ["v4"] }
 rand = { version = "0.10", features = ["chacha"] }
-reqwest = { version = "0.12", default-features = false, features = ["charset", "http2", "rustls-tls"] }
+# No crypto provider of reqwest's own: golem_common::http hands it a rustls
+# config on ring, the provider golem-email's IMAP TLS already uses. reqwest's
+# `rustls` feature would add aws-lc-rs as a second one.
+reqwest = { version = "0.13", default-features = false, features = ["charset", "http2", "rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+webpki-roots = "1"
 chrono = "0.4"
 async-trait = "0.1"
 sha1 = "0.10"

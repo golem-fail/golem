@@ -224,11 +224,7 @@ async fn fetch_inbox_async(
     use futures_util::TryStreamExt;
     use std::sync::Arc;
 
-    let mut root_store = rustls::RootCertStore::empty();
-    root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let config = rustls::ClientConfig::builder()
-        .with_root_certificates(root_store)
-        .with_no_client_auth();
+    let config = golem_common::http::tls_config();
     let server_name = rustls::pki_types::ServerName::try_from(host.to_string())
         .with_context(|| format!("invalid IMAP host name {host:?}"))?;
 

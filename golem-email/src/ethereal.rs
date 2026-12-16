@@ -69,7 +69,7 @@ pub(crate) struct ReqwestHttpClient {
 impl ReqwestHttpClient {
     pub(crate) fn new() -> Self {
         Self {
-            client: reqwest::Client::new(),
+            client: golem_common::http::client(),
         }
     }
 }

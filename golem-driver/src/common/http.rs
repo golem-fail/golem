@@ -168,7 +168,7 @@ impl CompanionClient {
         Self {
             base_url: std::sync::RwLock::new(format!("http://localhost:{port}")),
             default_query: std::sync::RwLock::new(String::new()),
-            client: reqwest::Client::new(),
+            client: golem_common::http::client(),
             request_timeout_ms: std::sync::atomic::AtomicU64::new(0),
             hierarchy_pace: std::sync::Mutex::new(None),
         }

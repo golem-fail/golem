@@ -16,8 +16,8 @@ serde_json = { workspace = true }
 async-imap = { version = "0.11", default-features = false, features = ["runtime-tokio"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 futures-util = "0.3"
-rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
-webpki-roots = "1"
+rustls = { workspace = true }
+golem-common = { path = "../golem-common", features = ["http"] }
 
 [dev-dependencies]
 # Live-only (ignored) e2e gate: send a message via the provisioned Ethereal

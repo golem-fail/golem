@@ -55,7 +55,7 @@ pub struct ReqwestTransport {
 impl Default for ReqwestTransport {
     fn default() -> Self {
         Self {
-            client: reqwest::Client::new(),
+            client: golem_common::http::client(),
         }
     }
 }

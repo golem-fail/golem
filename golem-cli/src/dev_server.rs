@@ -44,7 +44,7 @@ pub fn unavailable_message(port: u16, waited: Duration) -> String {
 /// Returns how long the wait took, so the caller can tell "already up" from
 /// "we waited". The error is tagged `H503`.
 pub async fn wait_until_ready(port: u16, timeout: Duration) -> Result<Duration> {
-    let client = reqwest::Client::builder()
+    let client = golem_common::http::client_builder()
         .timeout(POLL_INTERVAL)
         .build()
         .map_err(|e| {
@@ -147,7 +147,7 @@ fn strip_ansi(s: &str) -> String {
 /// (404), a body that isn't Metro's, a request that fails outright. The probe
 /// exists to turn a known breakage into a good message, never to invent one.
 pub async fn check_bundle(port: u16, platform: &str) -> Result<()> {
-    let client = match reqwest::Client::builder()
+    let client = match golem_common::http::client_builder()
         .timeout(std::time::Duration::from_secs(120))
         .build()
     {

@@ -9,4 +9,9 @@ disallowed-macros = [
 disallowed-methods = [
     { path = "std::io::stdout", reason = "stdout belongs to the command renderers; use stderr or an event" },
     { path = "tokio::io::stdout", reason = "stdout belongs to the command renderers; use stderr or an event" },
+    # reqwest is built without a crypto provider, so a client that sets up its
+    # own TLS panics when built.
+    { path = "reqwest::Client::new", reason = "use golem_common::http::client()" },
+    { path = "reqwest::Client::builder", reason = "use golem_common::http::client_builder()" },
+    { path = "reqwest::ClientBuilder::new", reason = "use golem_common::http::client_builder()" },
 ]
