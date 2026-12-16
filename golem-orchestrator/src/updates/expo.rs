@@ -24,13 +24,14 @@ const BOUNDARY: &str = "golem-expo-updates";
 pub struct Export {
     dir: PathBuf,
     pub runtime_version: String,
-    /// The update id: the export's contents and when golem began serving
-    /// them. An app that stored the same contents from an earlier run, under
-    /// that run's older time, would refuse them as older than its build.
+    /// The update id: the export's contents and its time. An app that stored
+    /// the same contents from an earlier run, under that run's older time,
+    /// would refuse them as older than its build.
     pub id: String,
-    /// When golem began serving: later than the build the app runs, and than
-    /// any update it stored before, which expo-updates requires of an update
-    /// it loads.
+    /// The later of when golem began serving and when the export was written
+    /// (after any build in this run): later than the build the app runs, and
+    /// than any update it stored before, which expo-updates requires of an
+    /// update it loads.
     created_at: String,
     /// The bundle's path, relative to the export folder.
     pub launch_asset: String,
@@ -81,7 +82,13 @@ impl Export {
             files.push(ExportFile::read(dir, path, Some(ext))?);
         }
 
-        let created_at = since.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let written = std::fs::metadata(&metadata_path)
+            .and_then(|m| m.modified())
+            .map(chrono::DateTime::<chrono::Utc>::from)
+            .with_context(|| format!("reading the time of {}", metadata_path.display()))?;
+        let created_at = since
+            .max(written)
+            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
         let mut identity = metadata_bytes.clone();
         for part in [
             config_bytes.as_slice(),
@@ -290,8 +297,9 @@ pub(crate) mod tests {
         );
     }
 
+    /// A serving start later than any export a test writes.
     pub(crate) fn t0() -> chrono::DateTime<chrono::Utc> {
-        chrono::DateTime::parse_from_rfc3339("2026-01-02T03:04:05.678Z")
+        chrono::DateTime::parse_from_rfc3339("2100-01-02T03:04:05.678Z")
             .expect("time")
             .into()
     }
@@ -348,14 +356,33 @@ pub(crate) mod tests {
         );
     }
 
+    fn created_at(dir: &Path, since: chrono::DateTime<chrono::Utc>) -> String {
+        Export::load(dir, "ios", since)
+            .expect("load")
+            .manifest("http://localhost:1", "ios")["createdAt"]
+            .as_str()
+            .expect("str")
+            .to_string()
+    }
+
     #[test]
-    fn created_at_is_when_golem_began_serving() {
+    fn created_at_is_when_golem_began_serving_if_the_export_is_older() {
         let tmp = tempfile::tempdir().expect("tempdir");
         write_export(tmp.path(), "ios", b"b", "rv1");
-        let m = Export::load(tmp.path(), "ios", t0())
-            .expect("load")
-            .manifest("http://localhost:1", "ios");
-        assert_eq!(m["createdAt"], "2026-01-02T03:04:05.678Z");
+        let later = chrono::Utc::now() + chrono::Duration::hours(1);
+        assert_eq!(
+            created_at(tmp.path(), later),
+            later.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+        );
+    }
+
+    #[test]
+    fn created_at_is_when_the_export_was_written_if_after_serving_began() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let before = chrono::Utc::now() - chrono::Duration::seconds(5);
+        write_export(tmp.path(), "ios", b"b", "rv1");
+        let created = created_at(tmp.path(), chrono::DateTime::UNIX_EPOCH);
+        assert!(created.as_str() > before.to_rfc3339().as_str(), "{created}");
     }
 
     #[test]
