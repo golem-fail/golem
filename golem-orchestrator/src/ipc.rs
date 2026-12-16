@@ -829,6 +829,27 @@ struct SubmitConfigFields {
     pin_udids: Option<Vec<String>>,
 }
 
+/// The run's `events.jsonl` in `output_dir`; none with `--no-results`, or
+/// when it cannot be created, which does not fail the run.
+fn open_event_log(
+    output_dir: &std::path::Path,
+    no_results: bool,
+) -> Option<golem_report::event_log::EventLog> {
+    if no_results {
+        return None;
+    }
+    match golem_report::event_log::EventLog::create(output_dir) {
+        Ok(log) => Some(log),
+        Err(e) => {
+            eprintln!(
+                "  [orchestrator] could not create the event log in {}: {e}",
+                output_dir.display()
+            );
+            None
+        }
+    }
+}
+
 /// For a submit with `run_history` (no `--output-dir`): create the run's
 /// folder, locked as in progress, then prune the older runs. Neither step
 /// fails the run; a folder that could not be created is created unlocked by
@@ -1155,19 +1176,39 @@ async fn handle_submit(
     // Create an event channel for streaming to the client.
     let (fwd_tx, fwd_rx) = golem_events::channel::event_channel();
 
-    // Spawn a task that serializes events and writes them to the socket.
+    // Spawn a task that serializes events, writes them to the socket, and
+    // logs them to the run's events.jsonl.
     let event_writer = writer.clone();
     let mut event_rx = fwd_rx.subscribe();
     drop(fwd_rx); // don't need the subscription factory after this
+    let mut event_log = open_event_log(&output_dir, no_results);
     let stream_handle = tokio::spawn(async move {
+        let mut client_gone = false;
         while let Ok(event) = event_rx.recv().await {
+            if let Some(log) = event_log.as_mut() {
+                if let Err(e) = log.write(&event) {
+                    eprintln!(
+                        "  [orchestrator] stopped writing {}: {e}",
+                        log.path().display()
+                    );
+                    event_log = None;
+                }
+            }
+            // The log outlives the client: a run goes on after a client
+            // disconnects, and its log is what is left to read.
+            if client_gone {
+                continue;
+            }
             let wire: golem_events::WireEvent = (&event).into();
             if let Ok(json_str) = serde_json::to_string(&wire) {
                 let line = format!("{{\"type\":\"event\",\"event\":{json_str}}}");
                 let mut w = event_writer.lock().await;
                 if w.write_all(&wire_line(&line)).await.is_err() {
-                    break; // client disconnected
+                    client_gone = true;
                 }
+            }
+            if client_gone && event_log.is_none() {
+                break;
             }
         }
     });

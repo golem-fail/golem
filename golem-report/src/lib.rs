@@ -16,6 +16,7 @@
 #![deny(clippy::unwrap_used)]
 
 pub mod accumulator;
+pub mod event_log;
 pub mod flake;
 pub mod history;
 pub mod human;
