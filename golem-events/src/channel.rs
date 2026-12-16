@@ -61,6 +61,22 @@ impl EventSubscriptions {
     }
 }
 
+/// The next event, or `None` once every sender is gone. A receiver that fell
+/// more than the channel's capacity behind goes on from the oldest event it
+/// still holds, and adds the events it missed to `missed`.
+///
+/// `while let Ok(e) = rx.recv().await` would stop at the first lag, and drop
+/// every later event, the suite's summary among them.
+pub async fn recv_lossy(rx: &mut broadcast::Receiver<Event>, missed: &mut u64) -> Option<Event> {
+    loop {
+        match rx.recv().await {
+            Ok(event) => return Some(event),
+            Err(broadcast::error::RecvError::Lagged(n)) => *missed += n,
+            Err(broadcast::error::RecvError::Closed) => return None,
+        }
+    }
+}
+
 // ── Tests ────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -366,6 +382,28 @@ mod tests {
             matches!(recovered.kind, EventKind::SuiteStarted { .. }),
             "recovered event SHALL be a retained SuiteStarted"
         );
+    }
+
+    #[tokio::test]
+    async fn recv_lossy_goes_on_past_a_lag_and_counts_what_it_missed() {
+        let (sender, subs) = event_channel();
+        let mut rx = subs.subscribe();
+        let dev = DeviceId("dev".into());
+        for _ in 0..(CHANNEL_CAPACITY + 3) {
+            sender.emit(dev.clone(), EventKind::SuiteStarted { flow_count: 1 });
+        }
+        let mut missed = 0;
+        let first = recv_lossy(&mut rx, &mut missed).await.expect("an event");
+        assert_eq!(missed, 3);
+        assert_eq!(first.seq, 3);
+
+        let mut last = first.seq;
+        drop((sender, subs));
+        while let Some(e) = recv_lossy(&mut rx, &mut missed).await {
+            last = e.seq;
+        }
+        assert_eq!(last, (CHANNEL_CAPACITY + 2) as u64);
+        assert_eq!(missed, 3);
     }
 
     // 5. The have-a-receiver -> drop -> none -> re-subscribe transition: the

@@ -1184,7 +1184,9 @@ async fn handle_submit(
     let mut event_log = open_event_log(&output_dir, no_results);
     let stream_handle = tokio::spawn(async move {
         let mut client_gone = false;
-        while let Ok(event) = event_rx.recv().await {
+        let mut missed = 0;
+        while let Some(event) = golem_events::channel::recv_lossy(&mut event_rx, &mut missed).await
+        {
             if let Some(log) = event_log.as_mut() {
                 if let Err(e) = log.write(&event) {
                     eprintln!(
@@ -1210,6 +1212,11 @@ async fn handle_submit(
             if client_gone && event_log.is_none() {
                 break;
             }
+        }
+        if missed > 0 {
+            eprintln!(
+                "  [orchestrator] fell behind the run and did not stream or log {missed} events"
+            );
         }
     });
 
