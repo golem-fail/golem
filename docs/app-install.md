@@ -417,36 +417,13 @@ To run the checkout's JS on a reused build, see [expo-updates](#expo-updates).
 
    The app needs `expo-updates`. The variant's config differs from your other profiles', so it has its own fingerprint and its own builds: one per platform each time native code changes. Don't sign its updates.
 
-2. On Android, a release build refuses plain HTTP, even to `localhost`. This plugin allows it to `localhost` and `127.0.0.1` only. Save it as `plugins/golem-localhost-cleartext.js`:
+2. On Android, a release build refuses plain HTTP, even to `localhost`. golem has a config plugin that allows it to `localhost` and `127.0.0.1` only. Write it into the app's project directory, where step 1's config looks for it:
 
-   ```js
-   const { withAndroidManifest, withDangerousMod } = require('expo/config-plugins');
-   const fs = require('fs');
-   const path = require('path');
-
-   const XML = `<?xml version="1.0" encoding="utf-8"?>
-   <network-security-config>
-     <domain-config cleartextTrafficPermitted="true">
-       <domain includeSubdomains="false">localhost</domain>
-       <domain includeSubdomains="false">127.0.0.1</domain>
-     </domain-config>
-   </network-security-config>
-   `;
-
-   module.exports = (config) => {
-     config = withDangerousMod(config, ['android', async (c) => {
-       const dir = path.join(c.modRequest.platformProjectRoot, 'app/src/main/res/xml');
-       fs.mkdirSync(dir, { recursive: true });
-       fs.writeFileSync(path.join(dir, 'golem_network_security_config.xml'), XML);
-       return c;
-     }]);
-     return withAndroidManifest(config, (c) => {
-       c.modResults.manifest.application[0].$['android:networkSecurityConfig'] =
-         '@xml/golem_network_security_config';
-       return c;
-     });
-   };
+   ```bash
+   golem install-script --expo-updates-plugin
    ```
+
+   It writes `plugins/golem-localhost-cleartext.js` (pass a directory to write it elsewhere), and leaves a file that differs from it alone unless you add `--force`.
 
    iOS needs nothing: Expo's generated `Info.plist` already allows local networking. An app whose config overrides `ios.infoPlist` must keep `NSAppTransportSecurity.NSAllowsLocalNetworking` set to `true`.
 

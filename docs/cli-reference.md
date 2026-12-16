@@ -403,7 +403,8 @@ Scaffold an install script for an app in your project. In a terminal, golem asks
 | `--app <name>` | With `--template`: the app's name in `[[apps]]` (default `app`). |
 | `--path <dir>` | With `--template`: the app's project directory. For `native-ios`, the `.xcodeproj` or `.xcworkspace`, or a directory that has one. |
 | `--upgrade [<path>]` | Rewrite a script from this golem's template, keeping the lines between its `golem:config` markers. With no path, every `install_script` in `golem.toml`. |
-| `--force` | With `--upgrade`: also replace a script that was changed outside its config block (add `--template <framework>` when its stamp line is gone). When scaffolding: overwrite an existing file. |
+| `--expo-updates-plugin [<dir>]` | Write the Expo config plugin that lets an Android release build fetch updates from golem over plain HTTP to `localhost`, to `<dir>/plugins/golem-localhost-cleartext.js` (default dir `.`). See [expo-updates](app-install.md#expo-updates). |
+| `--force` | With `--upgrade`: also replace a script that was changed outside its config block (add `--template <framework>` when its stamp line is gone). When scaffolding, or with `--expo-updates-plugin`: overwrite an existing file. |
 
 In a monorepo, run `--template` once for each app, with its own `--app` and `--path`.
 
