@@ -18,6 +18,9 @@ pub const RUNTIME_VERSION_FILE: &str = "runtimeVersion";
 /// `expo config --type public --json`, written beside the export.
 pub const EXPO_CONFIG_FILE: &str = "expoConfig.json";
 const METADATA_FILE: &str = "metadata.json";
+/// The files an export is read from besides those its metadata lists, which
+/// a new export always rewrites.
+pub const STAMPED_FILES: [&str; 3] = [METADATA_FILE, RUNTIME_VERSION_FILE, EXPO_CONFIG_FILE];
 const BOUNDARY: &str = "golem-expo-updates";
 
 /// One platform's export, read and hashed.

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use axum::extract::{Path as UrlPath, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -86,6 +86,23 @@ pub struct Served {
     /// Held by an iOS launch until its check ends: simulators reach the port
     /// alike, so a request in that window is that launch's.
     launch_lock: Arc<tokio::sync::Mutex<()>>,
+    /// Each platform's export as last read, with the files it was read from
+    /// as they were then.
+    exports: Mutex<HashMap<String, (ExportStamp, Arc<Export>)>>,
+}
+
+/// The modification time and size of each file the install script writes
+/// last: a new export, swapped into place, changes them.
+type ExportStamp = Vec<Option<(std::time::SystemTime, u64)>>;
+
+fn export_stamp(dir: &Path) -> ExportStamp {
+    expo::STAMPED_FILES
+        .iter()
+        .map(|name| {
+            let meta = std::fs::metadata(dir.join(name)).ok()?;
+            Some((meta.modified().ok()?, meta.len()))
+        })
+        .collect()
 }
 
 impl Served {
@@ -98,6 +115,7 @@ impl Served {
             identity,
             since: chrono::Utc::now(),
             launch_lock: Arc::default(),
+            exports: Mutex::default(),
         }
     }
 
@@ -142,8 +160,30 @@ impl Served {
         self.changed.notify_waiters();
     }
 
-    pub(crate) fn export(&self, platform: &str) -> Result<Export> {
-        Export::load(&self.root.join(platform), platform, self.since)
+    /// The export for `platform`, read again only when it changed: reading
+    /// hashes every file, and an app asks for each asset in turn.
+    pub(crate) async fn export(&self, platform: &str) -> Result<Arc<Export>> {
+        let dir = self.root.join(platform);
+        let stamp = export_stamp(&dir);
+        if let Some((read, export)) = self
+            .exports
+            .lock()
+            .ok()
+            .and_then(|e| e.get(platform).cloned())
+        {
+            if read == stamp {
+                return Ok(export);
+            }
+        }
+        let (name, since) = (platform.to_string(), self.since);
+        let export = tokio::task::spawn_blocking(move || Export::load(&dir, &name, since))
+            .await
+            .context("reading the export")??;
+        let export = Arc::new(export);
+        if let Ok(mut exports) = self.exports.lock() {
+            exports.insert(platform.to_string(), (stamp, export.clone()));
+        }
+        Ok(export)
     }
 
     /// Whether `host` is this port on loopback, by name or address. A web
@@ -209,7 +249,7 @@ async fn manifest(State((served, source)): State<Shared>, headers: HeaderMap) ->
         );
     };
 
-    let export = match served.export(platform) {
+    let export = match served.export(platform).await {
         Ok(export) => export,
         Err(e) => {
             let error = format!("{e:#}");
@@ -278,7 +318,7 @@ async fn asset(
     let Some(platform) = platform_of(&platform) else {
         return status(StatusCode::NOT_FOUND, "no such platform");
     };
-    let export = match served.export(platform) {
+    let export = match served.export(platform).await {
         Ok(export) => export,
         Err(e) => return status(StatusCode::NOT_FOUND, format!("{e:#}")),
     };
@@ -663,7 +703,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         write_export(&tmp.path().join("ios"), "ios", b"bundle", "rv1");
         let (_servers, lease, port) = serving(tmp.path()).await;
-        let id = lease.served().export("ios").expect("load").id;
+        let id = lease.served().export("ios").await.expect("load").id.clone();
 
         let (status, headers, body) = get(Req {
             port,
@@ -701,7 +741,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         write_export(&tmp.path().join("ios"), "ios", b"bundle", "rv1");
         let (_servers, lease, port) = serving(tmp.path()).await;
-        let id = lease.served().export("ios").expect("load").id;
+        let id = lease.served().export("ios").await.expect("load").id.clone();
 
         let mut req = manifest_req(port, "rv1");
         req.headers.push(("expo-current-update-id", id.clone()));
@@ -757,6 +797,24 @@ mod tests {
                 ..
             }
         ));
+    }
+
+    #[tokio::test]
+    async fn an_export_is_read_again_only_when_it_changes() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dir = tmp.path().join("ios");
+        write_export(&dir, "ios", b"bundle", "rv1");
+        let served = Served::new(0, tmp.path().to_path_buf(), serde_json::json!({}));
+        let first = served.export("ios").await.expect("load");
+        let again = served.export("ios").await.expect("load");
+        assert!(
+            Arc::ptr_eq(&first, &again),
+            "an unchanged export SHALL not be read again"
+        );
+
+        write_export(&dir, "ios", b"new bundle", "rv-two");
+        let next = served.export("ios").await.expect("load");
+        assert_eq!(next.runtime_version, "rv-two");
     }
 
     #[tokio::test]
