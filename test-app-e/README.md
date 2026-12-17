@@ -24,6 +24,18 @@ cargo run -- run e2e/expo_lifecycle.test.toml --platform ios|android
 Generated native dirs (`ios/`, `android/`), `node_modules/`, and `.expo/` are
 gitignored — `expo prebuild` regenerates the native projects on demand.
 
+## Updates from golem (`--profile updates`)
+
+`APP_VARIANT=test` (golem.toml's `updates` profile) builds a test variant
+(`app.config.js`) that asks `http://localhost:8090/manifest` for an
+expo-updates update, with `plugins/golem-localhost-cleartext.js` allowing that
+plain-HTTP request on Android. golem exports the checkout's JS and serves it,
+and the app shows `Launch: update` when it runs that JS:
+
+```
+cargo run -- run e2e/expo_updates.test.toml --profile updates --platform ios|android
+```
+
 ## EAS cloud build (unverified)
 
 The `expo.sh` template also supports EAS cloud builds (`EXPO_BUILD_MODE=eas`,

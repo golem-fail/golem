@@ -43,6 +43,11 @@
 #   golem builtins (golem injects these; the GOLEM_ prefix is reserved for them):
 #     GOLEM_REBUILD   = "1" under `golem run --rebuild`; the EAS branch forces a
 #                       fresh build then instead of reusing a matching one.
+#     GOLEM_UPDATES_DIR = set for an app with `updates = "expo"` in golem.toml.
+#                       After installing, the script exports the checkout's JS
+#                       there (`expo export`, one folder per platform), with the
+#                       environment the build had, and golem serves it to the
+#                       app as an update.
 #
 # Exit 0 on success; nonzero on failure (stderr surfaces to golem).
 
@@ -98,6 +103,18 @@ cd "$EXPO_DIR"
 # re-runs rather than trusting a project generated from a tree that is gone.
 GOLEM_PREBUILD_INPUTS=("${GOLEM_DEP_INPUTS[@]}" app.json app.config.js app.config.ts)
 
+# The config files, and the config they resolve to: an app.config.js that
+# reads the environment (APP_VARIANT, EAS_BUILD_PROFILE) resolves to another
+# native project without any file changing.
+prebuild_hash() {
+  local resolved
+  resolved=$($PM_RUNNER config --type public --json) || {
+    echo "error: expo config failed, so the app config could not be read" >&2
+    return 1
+  }
+  { golem_hash "${GOLEM_PREBUILD_INPUTS[@]}"; printf '%s' "$resolved"; } | shasum | cut -d' ' -f1
+}
+
 # ── shared install helpers ──────────────────────────────────────────
 install_ios_artifact() {
   local app="$1"
@@ -138,15 +155,52 @@ install_android_artifact() {
 ensure_prebuild() {
   local platform="$1"
   local want
-  want=$(golem_hash "${GOLEM_PREBUILD_INPUTS[@]}")
+  want=$(prebuild_hash) || return 1
   if [[ ! -d "$platform" ]] || golem_stale "prebuild-$platform" "$want"; then
     echo "expo prebuild ($platform)..." >&2
     $PM_RUNNER prebuild --platform "$platform" 1>&2 || return 1
     # Re-hash after, for the same reason: prebuild may touch the config it
     # was generated from.
-    golem_stamp "prebuild-$platform" "$(golem_hash "${GOLEM_PREBUILD_INPUTS[@]}")"
+    local got
+    got=$(prebuild_hash) || return 1
+    golem_stamp "prebuild-$platform" "$got"
   fi
 }
+
+# The command that prints the runtime version this code resolves to, as
+# expo-updates computes it, among other output.
+RESOLVE_RUNTIME_VERSION=("${PM_RUNNER% expo}" expo-updates runtimeversion:resolve --platform "$PLATFORM")
+
+# The runtime version, from that command's output on stdin.
+parse_runtime_version() {
+  node -e '
+      let t = "";
+      process.stdin.on("data", d => (t += d)).on("end", () => {
+        const line = t.trim().split("\n").pop() || "{}";
+        const rv = JSON.parse(line).runtimeVersion;
+        if (!rv) process.exit(1);
+        console.log(rv);
+      });'
+}
+
+resolve_runtime_version() {
+  "${RESOLVE_RUNTIME_VERSION[@]}" 2>/dev/null | parse_runtime_version
+}
+
+# For a local build that golem serves updates to, the runtime version is
+# resolved once and given to both the build and the export. A fingerprint
+# taken during the native build differs from one taken after it: Gradle
+# writes into node_modules/expo-updates/expo-updates-gradle-plugin, which
+# the fingerprint hashes.
+pin_runtime_version() {
+  [[ -n "${GOLEM_UPDATES_DIR:-}" ]] || return 0
+  PINNED_RUNTIME_VERSION=$(resolve_runtime_version) || {
+    echo "error: could not resolve the runtime version (is expo-updates installed?)" >&2
+    return 1
+  }
+  export EXPO_UPDATES_FINGERPRINT_OVERRIDE="$PINNED_RUNTIME_VERSION"
+}
+PINNED_RUNTIME_VERSION=""
 
 # ── local build ─────────────────────────────────────────────────────
 build_local() {
@@ -162,6 +216,7 @@ build_local() {
         golem_ensure_deps "$PM_INSTALL"
         golem_hook pre_build
         ensure_prebuild ios
+        pin_runtime_version || exit 1
         local proj
         local ws
         ws=$(find ios -maxdepth 1 -name "*.xcworkspace" -print -quit 2>/dev/null || true)
@@ -208,8 +263,16 @@ build_local() {
         golem_ensure_deps "$PM_INSTALL"
         golem_hook pre_build
         ensure_prebuild android
+        pin_runtime_version || exit 1
         echo "building Android ($GRADLE_VARIANT)..." >&2
-        ( cd android && ./gradlew ":app:assemble$CONFIGURATION" ) 1>&2
+        local tasks=(":app:assemble$CONFIGURATION")
+        # Gradle counts expo-updates' runtime version task as up to date
+        # when only its inputs outside Gradle changed (the pinned value
+        # among them), and the APK would keep a stale runtime version.
+        if [[ -n "${GOLEM_UPDATES_DIR:-}" ]]; then
+          tasks=(":app:create${CONFIGURATION}UpdatesResources" --rerun "${tasks[@]}")
+        fi
+        ( cd android && ./gradlew "${tasks[@]}" ) 1>&2
       else
         echo "install-only: reusing prior APK for $DEVICE_ID" >&2
       fi
@@ -347,6 +410,72 @@ build_eas() {
   esac
 }
 
+# ── update export ───────────────────────────────────────────────────
+# The environment the build had, for an export: Metro inlines EXPO_PUBLIC_*
+# values, and the config computes the runtime version from it. A local build
+# had this shell's; an EAS build had its profile's `env` in eas.json, and the
+# EAS environment variables when the profile names an `environment`.
+export_env() {
+  if [[ "$BUILD_MODE" != "eas" ]]; then
+    "$@"
+    return
+  fi
+  # The profile's `environment` (maybe empty), then its `env`, one KEY=VALUE
+  # per line.
+  local profile environment
+  profile=$(node -e '
+    const fs = require("fs");
+    let p = {};
+    try {
+      p = (JSON.parse(fs.readFileSync("eas.json", "utf8")).build || {})[process.argv[1]] || {};
+    } catch (e) {}
+    console.log(p.environment || "");
+    for (const [k, v] of Object.entries(p.env || {})) console.log(`${k}=${v}`);
+  ' "$EAS_PROFILE") || return 1
+  environment=$(head -n 1 <<< "$profile")
+  local assignments
+  assignments=$(tail -n +2 <<< "$profile")
+  local env_args=(EAS_BUILD_PROFILE="$EAS_PROFILE")
+  local line
+  while IFS= read -r line; do
+    [[ -n "$line" ]] && env_args+=("$line")
+  done <<< "$assignments"
+  if [[ -n "$environment" ]]; then
+    env "${env_args[@]}" eas env:exec "$environment" "$(printf '%q ' "$@")" --non-interactive
+  else
+    env "${env_args[@]}" "$@"
+  fi
+}
+
+# Export the checkout's JS into $GOLEM_UPDATES_DIR/<platform>, beside the
+# runtime version it was made for and the public config. Written to a new
+# folder and swapped in, so a run on another device never reads half of it.
+export_update() {
+  local out="$GOLEM_UPDATES_DIR/$PLATFORM"
+  local next="$out.next"
+  rm -rf "$next"
+  mkdir -p "$GOLEM_UPDATES_DIR"
+  echo "expo export ($PLATFORM) for golem's update server..." >&2
+  export_env $PM_RUNNER export --platform "$PLATFORM" --output-dir "$next" 1>&2 || return 1
+  local rv="$PINNED_RUNTIME_VERSION"
+  if [[ -z "$rv" ]]; then
+    rv=$(export_env "${RESOLVE_RUNTIME_VERSION[@]}" 2>/dev/null | parse_runtime_version) || {
+      echo "error: could not resolve the runtime version (is expo-updates installed?)" >&2
+      return 1
+    }
+  fi
+  echo "$rv" > "$next/runtimeVersion"
+  export_env $PM_RUNNER config --type public --json > "$next/expoConfig.json" || return 1
+  if ! node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))' "$next/expoConfig.json" 2>/dev/null; then
+    echo "error: expo config printed more than its JSON, so golem cannot serve this export: $next/expoConfig.json" >&2
+    return 1
+  fi
+  rm -rf "$out.old"
+  if [[ -d "$out" ]]; then mv "$out" "$out.old"; fi
+  mv "$next" "$out"
+  rm -rf "$out.old"
+}
+
 case "$BUILD_MODE" in
   local) build_local ;;
   eas)   build_eas ;;
@@ -355,6 +484,12 @@ case "$BUILD_MODE" in
     exit 1
     ;;
 esac
+
+# install-only reuses the build the first device made, and that pass exported.
+if [[ -n "${GOLEM_UPDATES_DIR:-}" && "$MODE" != "install-only" ]]; then
+  golem_ensure_deps "$PM_INSTALL"
+  export_update
+fi
 
 golem_hook post_install
 

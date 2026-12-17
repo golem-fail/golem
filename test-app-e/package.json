@@ -6,6 +6,7 @@
     "expo": "~57.0.4",
     "expo-dev-client": "~57.0.22",
     "expo-status-bar": "~57.0.0",
+    "expo-updates": "~57.0.29",
     "react": "19.2.3",
     "react-native": "0.86.0"
   },

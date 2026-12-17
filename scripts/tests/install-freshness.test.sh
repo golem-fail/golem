@@ -70,8 +70,19 @@ run_expo() {
     PM_INSTALL="record_install"
     PM_RUNNER="record_prebuild"
     record_install() { echo "install" >> "$dir/actions"; mkdir -p node_modules; }
-    # `$PM_RUNNER prebuild --platform ios` → record_prebuild prebuild --platform ios
-    record_prebuild() { echo "prebuild:$3" >> "$dir/actions"; mkdir -p "$3"; }
+    # `$PM_RUNNER prebuild --platform ios` → record_prebuild prebuild --platform ios;
+    # `$PM_RUNNER config …` prints the resolved config, here from APP_VARIANT.
+    record_prebuild() {
+      case "$1" in
+        config)
+          if [[ "${FAKE_CONFIG_FAIL:-}" == always || ( "${FAKE_CONFIG_FAIL:-}" == after-prebuild && -d ios ) ]]; then
+            echo "config error: bad plugin" >&2
+            return 1
+          fi
+          printf '{"variant":"%s"}' "${APP_VARIANT:-}" ;;
+        *) echo "prebuild:$3" >> "$dir/actions"; mkdir -p "$3" ;;
+      esac
+    }
     eval "$script"
   )
   cat "$dir/actions" 2>/dev/null | tr '\n' ' ' | sed 's/ $//'
@@ -178,6 +189,11 @@ printf '{"expo":{"name":"renamed"}}' > "$d4/app.json"
 check_eq "an app config change regenerates it too" \
   "prebuild:ios" "$(run_expo "$d4" 'ensure_prebuild ios')"
 
+check_eq "a config the environment changes regenerates it" \
+  "prebuild:ios" "$(APP_VARIANT=test run_expo "$d4" 'ensure_prebuild ios')"
+check_eq "…and switching back does too" \
+  "prebuild:ios" "$(run_expo "$d4" 'ensure_prebuild ios')"
+
 check_eq "the other platform is tracked separately" \
   "prebuild:android" "$(run_expo "$d4" 'ensure_prebuild android')"
 check_eq "…and ios stays settled" \
@@ -194,6 +210,17 @@ check_eq "an existing but unstamped native project is regenerated" \
 rm -rf "$d5/node_modules"
 check_eq "a dependency wipe re-triggers prebuild" \
   "prebuild:ios" "$(run_expo "$d5" 'ensure_prebuild ios')"
+
+# A config that fails to load fails the prebuild, with expo's own error shown.
+d6=$(new_project)
+out=$(FAKE_CONFIG_FAIL=always run_expo "$d6" 'ensure_prebuild ios 2>&1 || echo "failed"')
+check_eq "a broken app config fails prebuild and shows why" \
+  "yes" "$(grep -q 'config error: bad plugin' <<< "$out" && grep -q failed <<< "$out" && echo yes)"
+out=$(FAKE_CONFIG_FAIL=after-prebuild run_expo "$d6" 'ensure_prebuild ios 2>/dev/null || echo "failed"')
+check_eq "a config that breaks after prebuild fails it, stamping nothing" \
+  "failed prebuild:ios" "$(tr '\n' ' ' <<< "$out" | sed 's/ $//')"
+check_eq "…so the next run generates it again" \
+  "prebuild:ios" "$(run_expo "$d6" 'ensure_prebuild ios')"
 
 echo "expo: Sentry upload"
 

@@ -1,6 +1,7 @@
 import { StatusBar } from 'expo-status-bar';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import * as Updates from 'expo-updates';
 
 // Minimal counter used by golem's e2e to verify the Expo install script
 // builds, installs, launches, and drives. Mirrors test-app / test-app-b:
@@ -37,6 +38,11 @@ export default function App() {
           <Text style={styles.buttonText}>+</Text>
         </Pressable>
       </View>
+      {/* What the e2e under `--profile updates` checks: the JS golem served
+          runs, not the build's own. */}
+      <Text testID="launch">
+        {Updates.isEmbeddedLaunch ? 'Launch: embedded' : 'Launch: update'}
+      </Text>
       <StatusBar style="auto" />
     </View>
   );

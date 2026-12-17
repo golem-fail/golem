@@ -2613,7 +2613,18 @@ async fn preinstall_for_device_scoped(
         // Strict cache gate (default): only consult on cache reads when
         // not --rebuild. `rebuild=true` skips the read but still writes
         // after a successful build, so the next run benefits.
-        if !rebuild && !dev_install {
+        let no_export = updates
+            .get(&entry.app_name)
+            .is_some_and(|u| !u.has_export(&platform_str));
+        if no_export {
+            emitter.emit(golem_events::EventKind::InstallCacheMiss {
+                app_name: entry.app_name.clone(),
+                bundle_id: entry.bundle_id.clone(),
+                target: target.clone(),
+                reason: format!("no {platform_str} update export to serve"),
+            });
+        }
+        if !rebuild && !dev_install && !no_export {
             match evaluate_cache_gates(
                 install_cache,
                 device,

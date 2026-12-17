@@ -45,6 +45,18 @@ install_env = { EXPO_BUILD_CONFIGURATION = "Debug" }
 dev_server = "cd test-app-e && npx expo start"
 devices = [{ os = ["ios:latest", "android:latest"], type = "phone" }]
 
+# `golem run --profile updates`: a Release build of the test variant
+# (test-app-e/app.config.js), which golem gives the checkout's JS as an
+# expo-updates update on each launch.
+[[apps]]
+name = "app-e"
+profile = "updates"
+bundle = "fail.golem.teste"
+install_script = "scripts/install-app-e.sh"
+install_env = { APP_VARIANT = "test" }
+updates = "expo"
+updates_port = 8090
+
 # Capacitor app. scripts/install-test-app-c.sh generates the android/ and
 # ios/ projects when missing, then runs the rendered Capacitor template.
 [[apps]]

@@ -73,6 +73,20 @@ case "${0##*/}" in
       build:list)
         if [[ "$*" == *"${FAKE_LIST_WHEN:-}"* ]]; then echo "${FAKE_LIST:-[]}"; else echo "[]"; fi ;;
       build) echo "${FAKE_BUILD:-[]}" ;;
+      env:exec) bash -c "$3" ;;
+    esac ;;
+  npx)
+    echo "npx $* [APP_VARIANT=${APP_VARIANT:-} EAS_BUILD_PROFILE=${EAS_BUILD_PROFILE:-}]" >> "$REC"
+    case "$1 $2" in
+      "expo export")
+        out="${@: -1}"; mkdir -p "$out/_expo"
+        echo '{"version":0,"fileMetadata":{}}' > "$out/metadata.json" ;;
+      "expo-updates runtimeversion:resolve")
+        echo "some log line"
+        echo "{\"runtimeVersion\":\"rv-${APP_VARIANT:-none}\"}" ;;
+      "expo config")
+        if [[ -n "${FAKE_CONFIG_NOISE:-}" ]]; then echo "$FAKE_CONFIG_NOISE"; fi
+        echo "{\"name\":\"app\",\"variant\":\"${APP_VARIANT:-}\"}" ;;
     esac ;;
   git)
     case "$1" in
@@ -102,7 +116,7 @@ case "${0##*/}" in
 esac
 "#,
     );
-    for tool in ["eas", "git", "curl", "adb", "xcrun"] {
+    for tool in ["eas", "git", "curl", "adb", "xcrun", "npx"] {
         std::os::unix::fs::symlink("stub", bin.join(tool)).expect("link stub");
     }
 
@@ -140,6 +154,15 @@ esac
 
 impl Fixture {
     fn run(&self, device: &str, env: &[(&str, &str)]) -> Outcome {
+        self.run_mode(device, "", env)
+    }
+
+    /// `$4 = install-only`: reuse the build another device's pass made.
+    fn run_install_only(&self, device: &str, env: &[(&str, &str)]) -> Outcome {
+        self.run_mode(device, "install-only", env)
+    }
+
+    fn run_mode(&self, device: &str, mode: &str, env: &[(&str, &str)]) -> Outcome {
         let rec = self.root.join("rec.log");
         let _ = fs::remove_file(&rec);
         let platform = if device.starts_with("emulator") {
@@ -154,14 +177,21 @@ impl Fixture {
         );
         let mut cmd = Command::new("bash");
         cmd.arg(&self.script)
-            .args([platform, device, "com.example.app", ""])
+            .args([platform, device, "com.example.app", mode])
             .current_dir(&self.root)
             .env("PATH", path)
             .env("REC", &rec)
             .env("SIM_TGZ", self.root.join("sim.tgz"))
             .env("EXPO_BUILD_MODE", "eas")
             .env("EXPO_TOKEN", "token");
-        for k in ["EAS_MATCH", "EAS_PROFILE", "GOLEM_REBUILD"] {
+        for k in [
+            "EAS_MATCH",
+            "EAS_PROFILE",
+            "GOLEM_REBUILD",
+            "GOLEM_UPDATES_DIR",
+            "APP_VARIANT",
+            "EAS_BUILD_PROFILE",
+        ] {
             cmd.env_remove(k);
         }
         for (k, v) in env {
@@ -327,4 +357,156 @@ fn eas_needs_a_token_or_a_login() {
     assert!(!o.ok);
     assert!(o.stderr.contains("EXPO_TOKEN"), "{}", o.stderr);
     assert_eq!(o.log, "eas whoami\n", "nothing SHALL run after the check");
+}
+
+/// Runs the EAS branch with a matching build on the list, for the export
+/// tests: they care about what happens after the install.
+fn run_reusing(fx: &Fixture, env: &[(&str, &str)]) -> Outcome {
+    let list = format!("[{}]", build("https://x.test/sim.tar.gz", true));
+    let mut all = vec![("EAS_MATCH", "latest"), ("FAKE_LIST", list.as_str())];
+    all.extend_from_slice(env);
+    fx.run("SIM", &all)
+}
+
+#[test]
+fn an_app_served_updates_gets_its_js_exported_with_the_eas_profiles_env() {
+    if !have_node() {
+        eprintln!("skipped: no node on PATH");
+        return;
+    }
+    let fx = fixture();
+    fs::write(
+        fx.root.join("eas.json"),
+        r#"{"build":{"preview":{"env":{"APP_VARIANT":"test"}}}}"#,
+    )
+    .expect("eas.json");
+    let updates = fx.root.join("updates");
+    let o = run_reusing(
+        &fx,
+        &[("GOLEM_UPDATES_DIR", updates.to_str().expect("utf8"))],
+    );
+    assert!(o.ok, "{}", o.stderr);
+
+    let ios = updates.join("ios");
+    assert!(ios.join("metadata.json").is_file(), "{}", o.log);
+    assert_eq!(
+        fs::read_to_string(ios.join("runtimeVersion")).expect("rv"),
+        "rv-test\n",
+        "the runtime version SHALL be resolved with the build's env"
+    );
+    let config = fs::read_to_string(ios.join("expoConfig.json")).expect("config");
+    assert!(config.contains(r#""variant":"test""#), "{config}");
+    assert!(
+        o.log
+            .contains("npx expo export --platform ios --output-dir")
+            && o.log
+                .contains("[APP_VARIANT=test EAS_BUILD_PROFILE=preview]"),
+        "{}",
+        o.log
+    );
+    assert!(!updates.join("ios.next").exists());
+}
+
+#[test]
+fn a_profile_naming_an_eas_environment_exports_inside_it() {
+    if !have_node() {
+        eprintln!("skipped: no node on PATH");
+        return;
+    }
+    let fx = fixture();
+    fs::write(
+        fx.root.join("eas.json"),
+        r#"{"build":{"preview":{"environment":"preview"}}}"#,
+    )
+    .expect("eas.json");
+    let updates = fx.root.join("updates");
+    let o = run_reusing(
+        &fx,
+        &[("GOLEM_UPDATES_DIR", updates.to_str().expect("utf8"))],
+    );
+    assert!(o.ok, "{}", o.stderr);
+    assert!(
+        o.log.contains("eas env:exec preview"),
+        "EAS-hosted variables SHALL reach the export: {}",
+        o.log
+    );
+    assert!(updates.join("ios/runtimeVersion").is_file());
+}
+
+#[test]
+fn a_new_export_replaces_the_last_one() {
+    if !have_node() {
+        eprintln!("skipped: no node on PATH");
+        return;
+    }
+    let fx = fixture();
+    let updates = fx.root.join("updates");
+    fs::create_dir_all(updates.join("ios")).expect("mkdir");
+    fs::write(updates.join("ios/stale.js"), "old").expect("stale");
+    let o = run_reusing(
+        &fx,
+        &[("GOLEM_UPDATES_DIR", updates.to_str().expect("utf8"))],
+    );
+    assert!(o.ok, "{}", o.stderr);
+    assert!(updates.join("ios/metadata.json").is_file());
+    assert!(!updates.join("ios/stale.js").exists());
+}
+
+#[test]
+fn a_config_mixed_with_other_output_fails_and_keeps_the_last_export() {
+    if !have_node() {
+        eprintln!("skipped: no node on PATH");
+        return;
+    }
+    let fx = fixture();
+    let updates = fx.root.join("updates");
+    fs::create_dir_all(updates.join("ios")).expect("mkdir");
+    fs::write(updates.join("ios/metadata.json"), "last").expect("last");
+    let o = run_reusing(
+        &fx,
+        &[
+            ("GOLEM_UPDATES_DIR", updates.to_str().expect("utf8")),
+            ("FAKE_CONFIG_NOISE", "Loaded the preview environment"),
+        ],
+    );
+    assert!(!o.ok, "{}", o.log);
+    assert!(o.stderr.contains("expoConfig.json"), "{}", o.stderr);
+    assert_eq!(
+        fs::read_to_string(updates.join("ios/metadata.json")).expect("kept"),
+        "last"
+    );
+}
+
+#[test]
+fn without_updates_nothing_is_exported() {
+    if !have_node() {
+        eprintln!("skipped: no node on PATH");
+        return;
+    }
+    let fx = fixture();
+    let o = run_reusing(&fx, &[]);
+    assert!(o.ok, "{}", o.stderr);
+    assert!(!o.log.contains("npx"), "{}", o.log);
+}
+
+#[test]
+fn install_only_does_not_export_again() {
+    if !have_node() {
+        eprintln!("skipped: no node on PATH");
+        return;
+    }
+    let fx = fixture();
+    let updates = fx.root.join("updates");
+    // A first device's pass built, installed and exported.
+    let first = run_reusing(
+        &fx,
+        &[("GOLEM_UPDATES_DIR", updates.to_str().expect("utf8"))],
+    );
+    assert!(first.ok, "{}", first.stderr);
+    let o = fx.run_install_only(
+        "SIM",
+        &[("GOLEM_UPDATES_DIR", updates.to_str().expect("utf8"))],
+    );
+    assert!(o.ok, "{}", o.stderr);
+    assert!(!o.log.contains("npx"), "{}", o.log);
 }

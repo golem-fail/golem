@@ -3877,7 +3877,7 @@ recording flags override `record` at every level.
 
 ### install
 
-<details><summary><code>help("install")</code> · App Install · 1363 chars · + 9 items, 8 sub-items</summary>
+<details><summary><code>help("install")</code> · App Install · 1377 chars · + 9 items, 9 sub-items</summary>
 
 Source: [src/app-install/00-intro.md](src/app-install/00-intro.md)
 
@@ -3897,7 +3897,7 @@ Items (help("install", item)):
 - install-cache: golem installs once per app and device, and when it installs again
 - cache-flags: --rebuild forces an install; --no-build skips it
 - no-install-script: Without install_script, golem launches the installed app
-- frameworks: The templates golem install-script writes, one per framework — native-ios, native-android, tauri, expo, capacitor, kmp, nativescript, flutter
+- frameworks: The templates golem install-script writes, one per framework — native-ios, native-android, tauri, expo, expo-updates, capacitor, kmp, nativescript, flutter
 ```
 
 <details><summary><code>help("install", "quick-start")</code> · Quick start · 3829 chars</summary>
@@ -4203,7 +4203,7 @@ So if your project has no install scripts anywhere, `--no-build` is redundant �
 
 </details>
 
-<details><summary><code>help("install", "frameworks")</code> · Frameworks the scaffold supports · 911 chars · + 8 items</summary>
+<details><summary><code>help("install", "frameworks")</code> · Frameworks the scaffold supports · 987 chars · + 9 items</summary>
 
 Source: [src/app-install/90-frameworks/00-intro.md](src/app-install/90-frameworks/00-intro.md)
 
@@ -4217,6 +4217,7 @@ Items (help("install", item)):
 - native-android: Gradle assemble, then adb install
 - tauri: tauri ios/android build, then install
 - expo: Expo prebuild and a local Release build, or EAS; golem run --dev
+- expo-updates: Serve the checkout's JS to a reused Expo build as an update
 - capacitor: Web build, cap sync, then a native build and install
 - kmp: Kotlin Multiplatform with Compose Multiplatform
 - nativescript: ns build, then install the artifact
@@ -4273,7 +4274,7 @@ The script installs only an artifact that the current build wrote. It fails if t
 
 </details>
 
-<details><summary><code>help("install", "expo")</code> · expo · 6850 chars</summary>
+<details><summary><code>help("install", "expo")</code> · expo · 6947 chars</summary>
 
 Source: [src/app-install/90-frameworks/40-expo.md](src/app-install/90-frameworks/40-expo.md)
 
@@ -4349,6 +4350,96 @@ If the dev server does not answer, golem fails with `H503`. Use `--dev` for loca
 - A step that fails while React Native's error overlay shows reports `A501` with the overlay's message. This covers the native redbox (the bundle never ran; Android only, an iOS simulator stays blank) and the JS LogBox (the app threw after it mounted; both platforms, with the source position, `boom at App.tsx (35:43)`).
 
 golem ignores a LogBox that is minimized to its badge, or that shows a console warning or error: the app under it still works.
+
+To run the checkout's JS on a reused build, see expo-updates (help("install", "expo-updates")).
+````
+
+</details>
+
+<details><summary><code>help("install", "expo-updates")</code> · expo-updates · 4367 chars</summary>
+
+Source: [src/app-install/90-frameworks/45-expo-updates.md](src/app-install/90-frameworks/45-expo-updates.md)
+
+````text
+### expo-updates
+
+`updates = "expo"` runs the checkout's JS on a reused Expo build. With `EAS_MATCH=fingerprint`, a build is reused while native code is unchanged, but it runs the JS it was built from. golem can give that build the checkout's JS the way a released app gets new JS: as an expo-updates update, served from your machine. The build stays as it is, and new images work too.
+
+1. Add a test variant to your app config, chosen by an environment variable that a build profile sets (here `APP_VARIANT`, set in the profile's `env` in `eas.json`):
+
+   ```js
+   // app.config.js
+   module.exports = ({ config }) => {
+     if (process.env.APP_VARIANT !== 'test') return config;
+     return {
+       ...config,
+       runtimeVersion: { policy: 'fingerprint' },
+       updates: {
+         url: 'http://localhost:8090/manifest',
+         checkAutomatically: 'ON_LOAD',
+         fallbackToCacheTimeout: 30000,
+       },
+       plugins: [...(config.plugins || []), './plugins/golem-localhost-cleartext.js'],
+     };
+   };
+   ```
+
+   The app needs `expo-updates`. The variant's config differs from your other profiles', so it has its own fingerprint and its own builds: one per platform each time native code changes. Don't sign its updates.
+
+2. On Android, a release build refuses plain HTTP, even to `localhost`. This plugin allows it to `localhost` and `127.0.0.1` only. Save it as `plugins/golem-localhost-cleartext.js`:
+
+   ```js
+   const { withAndroidManifest, withDangerousMod } = require('expo/config-plugins');
+   const fs = require('fs');
+   const path = require('path');
+
+   const XML = `<?xml version="1.0" encoding="utf-8"?>
+   <network-security-config>
+     <domain-config cleartextTrafficPermitted="true">
+       <domain includeSubdomains="false">localhost</domain>
+       <domain includeSubdomains="false">127.0.0.1</domain>
+     </domain-config>
+   </network-security-config>
+   `;
+
+   module.exports = (config) => {
+     config = withDangerousMod(config, ['android', async (c) => {
+       const dir = path.join(c.modRequest.platformProjectRoot, 'app/src/main/res/xml');
+       fs.mkdirSync(dir, { recursive: true });
+       fs.writeFileSync(path.join(dir, 'golem_network_security_config.xml'), XML);
+       return c;
+     }]);
+     return withAndroidManifest(config, (c) => {
+       c.modResults.manifest.application[0].$['android:networkSecurityConfig'] =
+         '@xml/golem_network_security_config';
+       return c;
+     });
+   };
+   ```
+
+   iOS needs nothing: Expo's generated `Info.plist` already allows local networking. An app whose config overrides `ios.infoPlist` must keep `NSAppTransportSecurity.NSAllowsLocalNetworking` set to `true`.
+
+3. In golem.toml, give the app the profile and the port in `updates.url`:
+
+   ```toml
+   [[apps]]
+   name = "app"
+   profile = "test"
+   bundle = "com.example.app"
+   install_script = "scripts/install-app.sh"
+   install_env = { EXPO_BUILD_MODE = "eas", EAS_PROFILE = "test", EAS_MATCH = "fingerprint" }
+   updates = "expo"
+   updates_port = 8090
+   ```
+
+`golem run --profile test` then installs the build as before, exports the checkout's JS with the environment the build had (the profile's `env`, and its EAS `environment` when it names one), and serves it on `updates_port`. golem checks every launch of the app, including a relaunch and a launch after `clear_data`. A launch that did not take the update fails with `A505`, which names the cause: the app never asked (check the port in `updates.url`, and the plugin on Android), its runtime version is not the export's (the export or the build used another environment), its config does not wait for the update on launch (`fallbackToCacheTimeout` must be above 0, or the app runs its own JS), or it did not download the update. If something else holds `updates_port`, the run fails with `H409` and names it: golem never serves on another port, because the app would run its own JS without any error.
+
+Good to know:
+
+- Changing `updates_port`, or the plugin list, changes the fingerprint and needs a new build. A change to the plugin file alone does not, so rebuild with `golem run --rebuild` after one.
+- `clear_data` removes the downloaded update, so the next launch downloads it again.
+- `--no-build` serves the last export golem made, which can be older than the checkout.
+- Simulators and emulators only. `golem session` does not serve updates.
 ````
 
 </details>
