@@ -51,6 +51,8 @@
 
 `golem run --profile test` then installs the build as before, exports the checkout's JS with the environment the build had (the profile's `env`, and its EAS `environment` when it names one), and serves it on `updates_port`. golem checks every launch of the app, including a relaunch and a launch after `clear_data`. A launch that did not take the update fails with `A505`, which names the cause: the app never asked (check the port in `updates.url`, and the plugin on Android), its runtime version is not the export's (the export or the build used another environment), its config does not wait for the update on launch (`fallbackToCacheTimeout` must be above 0, or the app runs its own JS), or it did not download the update. If something else holds `updates_port`, the run fails with `H409` and names it: golem never serves on another port, because the app would run its own JS without any error.
 
+**Local builds.** The steps above reuse an EAS build. A local build (`EXPO_BUILD_MODE=local`) builds again on every source change, JS included. Add `LOCAL_MATCH = "fingerprint"` to `install_env` and the script keeps the last local build while the app's runtime version (its native fingerprint) is unchanged: a JS-only change then installs that build again and serves it the new JS, in seconds instead of a build. `golem run --rebuild` builds anyway.
+
 Good to know:
 
 - Changing `updates_port`, or the plugin list, changes the fingerprint and needs a new build. A change to the plugin file alone does not, so rebuild with `golem run --rebuild` after one.

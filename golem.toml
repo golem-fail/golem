@@ -53,7 +53,19 @@ name = "app-e"
 profile = "updates"
 bundle = "fail.golem.teste"
 install_script = "scripts/install-app-e.sh"
-install_env = { APP_VARIANT = "test" }
+install_env = { APP_VARIANT = "test", LOCAL_MATCH = "fingerprint" }
+updates = "expo"
+updates_port = 8090
+
+# `golem run --profile updates-b`: the same native build as `updates` (the
+# probe variable is JS-only, so the runtime version is the same), reused
+# under LOCAL_MATCH=fingerprint, with JS that shows a probe text and image.
+[[apps]]
+name = "app-e"
+profile = "updates-b"
+bundle = "fail.golem.teste"
+install_script = "scripts/install-app-e.sh"
+install_env = { APP_VARIANT = "test", LOCAL_MATCH = "fingerprint", EXPO_PUBLIC_GOLEM_PROBE = "b" }
 updates = "expo"
 updates_port = 8090
 

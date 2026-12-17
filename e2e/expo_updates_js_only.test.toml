@@ -1,0 +1,21 @@
+[flow]
+name = "Expo updates, JS-only change"
+tags = ["cross-platform", "expo", "updates"]
+
+# Run with `--profile updates-b`, after a run with `--profile updates`. The
+# two profiles differ only in a JS-only variable, so the install script
+# reuses the `updates` build (LOCAL_MATCH=fingerprint) and golem serves it JS
+# with a text and an image that the build never had.
+[[flow.apps]]
+name = "app-e"
+[[flow.apps.devices]]
+os = ["ios:latest", "android:latest"]
+type = "phone"
+
+[[block]]
+name = "new JS and image"
+steps = [
+  { action = "assert_visible", on_text = "Launch: update" },
+  { action = "assert_visible", on_text = "Probe: b" },
+  { action = "assert_visible", on_text = "Probe image: loaded" },
+]

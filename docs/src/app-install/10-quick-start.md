@@ -51,7 +51,7 @@ golem_post_install() { ./scripts/seed-app.sh "$2"; }
 
 | Hook | When it runs |
 |---|---|
-| `golem_pre_build` | After the script installs the project's dependencies, before it builds the app. Not in `install-only` mode, which builds nothing, nor when the Expo script reuses an EAS build. |
+| `golem_pre_build` | After the script installs the project's dependencies, before it builds the app. Not in `install-only` mode, which builds nothing, nor when the Expo script reuses an EAS build. With `updates = "expo"`, the Expo script runs it before the export even when it reuses a build. |
 | `golem_post_install` | After the app is installed on the device. |
 
 A hook runs in the folder the script works in: the app's folder set in the config block (`EXPO_DIR`, `CAP_DIR`, `FLUTTER_DIR` and so on), or the project root for the native iOS and Android scripts. It gets the script's arguments: platform, device id, bundle id and mode. Its output goes to the install log. The script runs under `set -e`, so a command in a hook that fails fails the install, and golem shows its stderr. An undefined hook is skipped.

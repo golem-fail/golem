@@ -189,6 +189,7 @@ impl Fixture {
             "EAS_PROFILE",
             "GOLEM_REBUILD",
             "GOLEM_UPDATES_DIR",
+            "LOCAL_MATCH",
             "APP_VARIANT",
             "EAS_BUILD_PROFILE",
         ] {
@@ -398,7 +399,7 @@ fn an_app_served_updates_gets_its_js_exported_with_the_eas_profiles_env() {
     assert!(config.contains(r#""variant":"test""#), "{config}");
     assert!(
         o.log
-            .contains("npx expo export --platform ios --output-dir")
+            .contains("npx expo export --platform ios --clear --output-dir")
             && o.log
                 .contains("[APP_VARIANT=test EAS_BUILD_PROFILE=preview]"),
         "{}",
@@ -509,4 +510,152 @@ fn install_only_does_not_export_again() {
     );
     assert!(o.ok, "{}", o.stderr);
     assert!(!o.log.contains("npx"), "{}", o.log);
+}
+
+/// A local Android build whose Gradle stub records its run and writes an APK.
+fn local_android(fx: &Fixture) {
+    let android = fx.root.join("android");
+    fs::create_dir_all(&android).expect("android");
+    write_exe(
+        &android.join("gradlew"),
+        r#"#!/usr/bin/env bash
+echo "gradlew $*" >> "$REC"
+mkdir -p app/build/outputs/apk/release
+: > app/build/outputs/apk/release/app-release.apk
+"#,
+    );
+}
+
+fn run_local(fx: &Fixture, env: &[(&str, &str)]) -> Outcome {
+    let updates = fx.root.join("updates");
+    let updates = updates.to_str().expect("utf8").to_string();
+    let mut all = vec![
+        ("EXPO_BUILD_MODE", "local"),
+        ("LOCAL_MATCH", "fingerprint"),
+        ("GOLEM_UPDATES_DIR", updates.as_str()),
+    ];
+    all.extend_from_slice(env);
+    fx.run("emulator-5554", &all)
+}
+
+#[test]
+fn local_match_reuses_a_build_while_the_runtime_version_is_unchanged() {
+    if !have_node() {
+        eprintln!("skipped: no node on PATH");
+        return;
+    }
+    let fx = fixture();
+    local_android(&fx);
+
+    let first = run_local(&fx, &[("APP_VARIANT", "test")]);
+    assert!(first.ok, "{}", first.stderr);
+    assert!(first.log.contains("gradlew"), "{}", first.log);
+
+    let again = run_local(&fx, &[("APP_VARIANT", "test")]);
+    assert!(again.ok, "{}", again.stderr);
+    assert!(
+        !again.log.contains("gradlew"),
+        "SHALL NOT build: {}",
+        again.log
+    );
+    assert!(
+        again.stderr.contains("reusing the local Android build"),
+        "{}",
+        again.stderr
+    );
+    assert!(
+        again.log.contains("adb -s emulator-5554 install -r")
+            && again.log.contains("npx expo export --platform android"),
+        "SHALL install the kept build and export the JS: {}",
+        again.log
+    );
+
+    let other = run_local(&fx, &[("APP_VARIANT", "other")]);
+    assert!(other.ok, "{}", other.stderr);
+    assert!(
+        other.log.contains("gradlew"),
+        "a new runtime version SHALL build: {}",
+        other.log
+    );
+}
+
+#[test]
+fn local_match_builds_under_rebuild_and_by_default() {
+    if !have_node() {
+        eprintln!("skipped: no node on PATH");
+        return;
+    }
+    let fx = fixture();
+    local_android(&fx);
+    assert!(run_local(&fx, &[]).ok);
+
+    let rebuild = run_local(&fx, &[("GOLEM_REBUILD", "1")]);
+    assert!(rebuild.ok, "{}", rebuild.stderr);
+    assert!(rebuild.log.contains("gradlew"), "{}", rebuild.log);
+
+    let default = run_local(&fx, &[("LOCAL_MATCH", "none")]);
+    assert!(default.ok, "{}", default.stderr);
+    assert!(default.log.contains("gradlew"), "{}", default.log);
+}
+
+#[test]
+fn local_match_needs_updates() {
+    let fx = fixture();
+    let o = fx.run(
+        "emulator-5554",
+        &[("EXPO_BUILD_MODE", "local"), ("LOCAL_MATCH", "fingerprint")],
+    );
+    assert!(!o.ok);
+    assert!(o.stderr.contains("updates = \"expo\""), "{}", o.stderr);
+}
+
+#[test]
+fn the_pre_build_hook_runs_once_before_the_export_when_the_build_is_reused() {
+    if !have_node() {
+        eprintln!("skipped: no node on PATH");
+        return;
+    }
+    let fx = fixture();
+    local_android(&fx);
+    let script = fs::read_to_string(&fx.script).expect("read");
+    fs::write(
+        &fx.script,
+        script.replacen(
+            "# <<< golem:config",
+            "golem_pre_build() { echo pre_build >> \"$REC\"; }\n# <<< golem:config",
+            1,
+        ),
+    )
+    .expect("write");
+    assert!(run_local(&fx, &[]).ok);
+
+    let o = run_local(&fx, &[]);
+    assert!(o.ok, "{}", o.stderr);
+    assert_eq!(o.log.matches("pre_build").count(), 1, "{}", o.log);
+    let hook = o.log.find("pre_build").expect("hook");
+    let export = o.log.find("npx expo export").expect("export");
+    assert!(hook < export, "{}", o.log);
+}
+
+#[test]
+fn a_change_to_expo_public_values_clears_metros_cache_for_the_export() {
+    if !have_node() {
+        eprintln!("skipped: no node on PATH");
+        return;
+    }
+    let fx = fixture();
+    local_android(&fx);
+    let clears = |o: &Outcome| o.log.contains("npx expo export --platform android --clear");
+
+    let first = run_local(&fx, &[("EXPO_PUBLIC_PROBE", "a")]);
+    assert!(first.ok, "{}", first.stderr);
+    assert!(clears(&first), "a first export SHALL clear: {}", first.log);
+
+    let same = run_local(&fx, &[("EXPO_PUBLIC_PROBE", "a")]);
+    assert!(same.ok, "{}", same.stderr);
+    assert!(!clears(&same), "{}", same.log);
+
+    let changed = run_local(&fx, &[("EXPO_PUBLIC_PROBE", "b")]);
+    assert!(changed.ok, "{}", changed.stderr);
+    assert!(clears(&changed), "{}", changed.log);
 }
