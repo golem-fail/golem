@@ -38,6 +38,7 @@ libc = "0.2"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
 # SHA-256 for the update manifest's asset hashes: ring is already compiled for
 # rustls.
+md-5 = { workspace = true }
 ring = "0.17"
 base64 = "0.22"
 

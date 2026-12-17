@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use base64::Engine;
+use md5::Digest;
 use ring::digest::{digest, SHA256};
 
 /// The runtime version the export was made for, as text.
@@ -152,7 +153,9 @@ impl ExportFile {
             content_type: ext.map_or("application/javascript", content_type),
             file_extension: format!(".{}", ext.unwrap_or("bundle")),
             hash: base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha.as_ref()),
-            key: hex(sha.as_ref()),
+            // The bundle's asset registry names each asset by its MD5, and
+            // expo-updates on iOS finds a downloaded asset by this key.
+            key: hex(&md5::Md5::digest(&bytes)),
         })
     }
 }
@@ -276,7 +279,8 @@ pub(crate) mod tests {
             launch["hash"],
             base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(sha.as_ref())
         );
-        assert_eq!(launch["key"], hex(sha.as_ref()));
+        // The key is the file's MD5, as the bundle names its assets.
+        assert_eq!(launch["key"], "87ebcec0b3430e06af463c9080e05289");
         let asset = &m["assets"][0];
         assert_eq!(asset["contentType"], "image/png");
         assert_eq!(asset["fileExtension"], ".png");
