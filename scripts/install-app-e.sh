@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# golem-install-script: expo 0ad5125a2642307f
+# golem-install-script: expo c67d7c7e7ad39086
 # SPDX-License-Identifier: MIT-0
 # golem install script — Expo / React Native (local build + EAS cloud)
 #
@@ -36,6 +36,12 @@
 #                       be older: only for apps that get their JS from EAS Update
 #         latest:       the newest on the profile, whatever it was built from
 #                       No match starts a cloud build.
+#     LOCAL_MATCH     = which local build to reuse (needs `updates = "expo"`):
+#         none (default): build every time
+#         fingerprint:  keep the last local build while this code's runtime
+#                       version (its native fingerprint) is unchanged, and
+#                       give it the checkout's JS as an update. A JS-only
+#                       change then installs in seconds instead of building
 #     EXPO_TOKEN      = Expo access token, for CI; locally `eas login` will do
 #     DERIVED_DATA    = iOS xcodebuild derived-data dir (default ./build/DerivedData)
 #     SENTRY_DISABLE_AUTO_UPLOAD = "true" by default when SENTRY_AUTH_TOKEN is
@@ -81,6 +87,20 @@ case "$CONFIGURATION" in
 esac
 EAS_PROFILE="${EAS_PROFILE:-preview}"
 EAS_MATCH="${EAS_MATCH:-commit}"
+LOCAL_MATCH="${LOCAL_MATCH:-none}"
+case "$LOCAL_MATCH" in
+  none) ;;
+  fingerprint)
+    if [[ -z "${GOLEM_UPDATES_DIR:-}" ]]; then
+      echo "error: LOCAL_MATCH=fingerprint needs updates = \"expo\" on the app in golem.toml: a reused build runs the JS it was built with otherwise" >&2
+      exit 1
+    fi
+    ;;
+  *)
+    echo "error: unknown LOCAL_MATCH='$LOCAL_MATCH' (expected 'none' or 'fingerprint')" >&2
+    exit 1
+    ;;
+esac
 GOLEM_REBUILD="${GOLEM_REBUILD:-0}"
 DERIVED_DATA="${DERIVED_DATA:-./build/DerivedData}"
 
@@ -387,6 +407,59 @@ pin_runtime_version() {
 }
 PINNED_RUNTIME_VERSION=""
 
+# The pre_build hook prepares the sources (codegen, say) for the build, and
+# for the export too: it runs once, before whichever comes first.
+PRE_BUILD_RAN=0
+run_pre_build() {
+  [[ "$PRE_BUILD_RAN" == "1" ]] && return 0
+  PRE_BUILD_RAN=1
+  if [[ "$MODE" != "install-only" ]]; then
+    golem_hook pre_build
+  fi
+}
+
+# The runtime version a local build was made with, kept next to its
+# artifact so that it goes when the artifact does.
+STAMP_FILE=".golem-runtime-version"
+
+# Whether the build in `dir` can be reused: LOCAL_MATCH=fingerprint, not
+# --rebuild, and built with the runtime version this code resolves to.
+local_build_matches() {
+  local dir="$1"
+  [[ "$LOCAL_MATCH" == "fingerprint" && "$GOLEM_REBUILD" != "1" ]] || return 1
+  [[ -n "$PINNED_RUNTIME_VERSION" && -f "$dir/$STAMP_FILE" ]] || return 1
+  [[ "$(cat "$dir/$STAMP_FILE")" == "$PINNED_RUNTIME_VERSION" ]] || return 1
+  if ! runtime_version_is_fingerprint; then
+    echo "LOCAL_MATCH=fingerprint: building, since the app config's runtimeVersion policy is not \"fingerprint\"" >&2
+    return 1
+  fi
+}
+
+# Whether the app config computes the runtime version from the native
+# fingerprint. Under another policy (appVersion, say) it stays the same
+# across native changes, and a kept build would miss them.
+runtime_version_is_fingerprint() {
+  $PM_RUNNER config --type public --json 2>/dev/null | node -e '
+    let t = "";
+    process.stdin.on("data", d => (t += d)).on("end", () => {
+      const c = JSON.parse(t);
+      const rv = (c[process.argv[1]] || {}).runtimeVersion ?? c.runtimeVersion;
+      process.exit(rv && rv.policy === "fingerprint" ? 0 : 1);
+    });' "$PLATFORM"
+}
+
+# Before a build: a build that fails partway leaves the stamp of the one it
+# overwrote.
+unstamp_local_build() {
+  rm -f "$1/$STAMP_FILE"
+}
+
+stamp_local_build() {
+  local dir="$1"
+  [[ -n "$PINNED_RUNTIME_VERSION" && -d "$dir" ]] || return 0
+  echo "$PINNED_RUNTIME_VERSION" > "$dir/$STAMP_FILE"
+}
+
 # ── local build ─────────────────────────────────────────────────────
 build_local() {
   case "$PLATFORM" in
@@ -399,9 +472,15 @@ build_local() {
       fi
       if [[ "$MODE" != "install-only" ]]; then
         golem_ensure_deps "$PM_INSTALL"
-        golem_hook pre_build
+        run_pre_build
         ensure_prebuild ios
         pin_runtime_version || exit 1
+      fi
+      if [[ "$MODE" == "install-only" ]]; then
+        echo "install-only: reusing prior iOS build for $DEVICE_ID" >&2
+      elif local_build_matches "$products" && [[ -n "$(golem_pick_app "$products")" ]]; then
+        echo "reusing the local iOS build: runtime version $PINNED_RUNTIME_VERSION is unchanged" >&2
+      else
         local proj
         local ws
         ws=$(find ios -maxdepth 1 -name "*.xcworkspace" -print -quit 2>/dev/null || true)
@@ -432,23 +511,30 @@ build_local() {
           dest="platform=iOS,id=$DEVICE_ID"
         fi
         echo "building $scheme ($CONFIGURATION) for $DEVICE_ID..." >&2
+        unstamp_local_build "$products"
         xcodebuild "${proj[@]}" \
           -scheme "$scheme" \
           -configuration "$CONFIGURATION" \
           -destination "$dest" \
           -derivedDataPath "$DERIVED_DATA" \
           build 1>&2
-      else
-        echo "install-only: reusing prior iOS build for $DEVICE_ID" >&2
+        stamp_local_build "$products"
       fi
       install_ios_artifact "$(golem_pick_app "$products")"
       ;;
     android)
+      local apks="android/app/build/outputs/apk/$GRADLE_VARIANT"
       if [[ "$MODE" != "install-only" ]]; then
         golem_ensure_deps "$PM_INSTALL"
-        golem_hook pre_build
+        run_pre_build
         ensure_prebuild android
         pin_runtime_version || exit 1
+      fi
+      if [[ "$MODE" == "install-only" ]]; then
+        echo "install-only: reusing prior APK for $DEVICE_ID" >&2
+      elif local_build_matches "$apks" && [[ -n "$(golem_pick_apk "$apks")" ]]; then
+        echo "reusing the local Android build: runtime version $PINNED_RUNTIME_VERSION is unchanged" >&2
+      else
         echo "building Android ($GRADLE_VARIANT)..." >&2
         local tasks=(":app:assemble$CONFIGURATION")
         # Gradle counts expo-updates' runtime version task as up to date
@@ -457,11 +543,11 @@ build_local() {
         if [[ -n "${GOLEM_UPDATES_DIR:-}" ]]; then
           tasks=(":app:create${CONFIGURATION}UpdatesResources" --rerun "${tasks[@]}")
         fi
+        unstamp_local_build "$apks"
         ( cd android && ./gradlew "${tasks[@]}" ) 1>&2
-      else
-        echo "install-only: reusing prior APK for $DEVICE_ID" >&2
+        stamp_local_build "$apks"
       fi
-      install_android_artifact "$(golem_pick_apk "android/app/build/outputs/apk/$GRADLE_VARIANT")"
+      install_android_artifact "$(golem_pick_apk "$apks")"
       ;;
     *)
       echo "error: unknown platform $PLATFORM" >&2
@@ -640,8 +726,17 @@ export_update() {
   local next="$out.next"
   rm -rf "$next"
   mkdir -p "$GOLEM_UPDATES_DIR"
+  # Metro's transform cache does not key on EXPO_PUBLIC_ values, which the
+  # bundle inlines: a cached transform keeps the old value. Clear it when they
+  # change.
+  local public_env
+  public_env=$(export_env env 2>/dev/null | { grep '^EXPO_PUBLIC_' || true; } | sort | shasum | cut -d' ' -f1) || public_env=""
+  local clear=()
+  if golem_stale "export-public-env-$PLATFORM" "$public_env"; then
+    clear=(--clear)
+  fi
   echo "expo export ($PLATFORM) for golem's update server..." >&2
-  export_env $PM_RUNNER export --platform "$PLATFORM" --output-dir "$next" 1>&2 || return 1
+  export_env $PM_RUNNER export --platform "$PLATFORM" ${clear[@]+"${clear[@]}"} --output-dir "$next" 1>&2 || return 1
   local rv="$PINNED_RUNTIME_VERSION"
   if [[ -z "$rv" ]]; then
     rv=$(export_env "${RESOLVE_RUNTIME_VERSION[@]}" 2>/dev/null | parse_runtime_version) || {
@@ -659,6 +754,7 @@ export_update() {
   if [[ -d "$out" ]]; then mv "$out" "$out.old"; fi
   mv "$next" "$out"
   rm -rf "$out.old"
+  golem_stamp "export-public-env-$PLATFORM" "$public_env"
 }
 
 case "$BUILD_MODE" in
@@ -673,6 +769,7 @@ esac
 # install-only reuses the build the first device made, and that pass exported.
 if [[ -n "${GOLEM_UPDATES_DIR:-}" && "$MODE" != "install-only" ]]; then
   golem_ensure_deps "$PM_INSTALL"
+  run_pre_build
   export_update
 fi
 
