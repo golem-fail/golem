@@ -166,6 +166,11 @@ pub enum FailureCode {
     /// dies with it, and D506 would send the user to restart a healthy
     /// device.
     AppExited,
+    /// A505: an app with `updates` set launched without taking the update
+    /// golem served: it never asked, its runtime version differs from the
+    /// export's, or it did not download the bundle. Its own code because the
+    /// flow would otherwise test the build's old JS.
+    AppUpdateNotApplied,
 
     // ── D: device / driver / companion ──
     /// D404: device not found / discovery failed.
@@ -237,6 +242,11 @@ pub enum FailureCode {
     /// from the toolchain — a process the developer owns simply isn't up
     /// yet, and the fix is to start it, not to install anything.
     HostDevServerUnavailable,
+    /// H409: an app's `updates_port` is taken: by another golem daemon, by
+    /// another program, or by a run of this daemon serving another export.
+    /// golem never moves to another port, because the app's build asks this
+    /// one and would run its own JS instead.
+    HostUpdatesPortInUse,
 }
 
 impl FailureCode {
@@ -274,7 +284,8 @@ impl FailureCode {
             | AppDevBundleError
             | AppStateQueryFailed
             | AppLifecycleFailed
-            | AppExited => Domain::App,
+            | AppExited
+            | AppUpdateNotApplied => Domain::App,
             DeviceNotFound
             | DeviceBootTimeout
             | DeviceBusy
@@ -292,7 +303,8 @@ impl FailureCode {
             | HostBrowserMissing
             | HostBrowserUnsupported
             | HostBrowserFeatureMissing
-            | HostDevServerUnavailable => Domain::Host,
+            | HostDevServerUnavailable
+            | HostUpdatesPortInUse => Domain::Host,
         }
     }
 
@@ -347,6 +359,7 @@ impl FailureCode {
             AppStateQueryFailed => 502,
             AppLifecycleFailed => 503,
             AppExited => 504,
+            AppUpdateNotApplied => 505,
             DeviceNotFound => 404,
             DeviceBootTimeout => 408,
             DeviceBusy => 409,
@@ -365,11 +378,12 @@ impl FailureCode {
             HostBrowserUnsupported => 501,
             HostBrowserFeatureMissing => 505,
             HostDevServerUnavailable => 503,
+            HostUpdatesPortInUse => 409,
         }
     }
 
     /// Every code, in registry order.
-    pub const ALL: [FailureCode; 51] = [
+    pub const ALL: [FailureCode; 53] = [
         Self::FlowExplicitFail,
         Self::FlowElementNotFound,
         Self::FlowElementOffscreen,
@@ -402,6 +416,7 @@ impl FailureCode {
         Self::AppStateQueryFailed,
         Self::AppLifecycleFailed,
         Self::AppExited,
+        Self::AppUpdateNotApplied,
         Self::DeviceNotFound,
         Self::DeviceBootTimeout,
         Self::DeviceBusy,
@@ -414,6 +429,7 @@ impl FailureCode {
         Self::DeviceCompanionDropped,
         Self::DeviceDriverOpFailed,
         Self::HostToolchainMissing,
+        Self::HostUpdatesPortInUse,
         Self::HostBrowserMissing,
         Self::HostPortsExhausted,
         Self::HostBrowserUnsupported,
@@ -472,6 +488,7 @@ impl FailureCode {
             AppStateQueryFailed => "golem could not read the app's state after the install.",
             AppLifecycleFailed => "The app did not launch or stop.",
             AppExited => "The app's process exited: it crashed, often at launch.",
+            AppUpdateNotApplied => "The app did not take the update golem served.",
             DeviceNotFound => "No device matches.",
             DeviceBootTimeout => "The device did not finish booting in time.",
             DeviceBusy => "Every matching device stayed busy past `--max-device-wait`.",
@@ -493,6 +510,7 @@ impl FailureCode {
             HostBrowserMissing => "`browse_*` steps found no Chrome or Chromium.",
             HostBrowserUnsupported => "This golem build has no browser support.",
             HostDevServerUnavailable => "`--dev`: no Expo or Metro dev server answers.",
+            HostUpdatesPortInUse => "An app's `updates_port` is taken.",
             HostBrowserFeatureMissing => {
                 "The browser lacks a feature that the flow needs (WebMCP)."
             }
@@ -552,6 +570,10 @@ impl FailureCode {
             AppStateQueryFailed => "Check that the app installed; install it again.",
             AppLifecycleFailed => "Check the bundle id and the app's crash log (`app_logs`).",
             AppExited => "Read the crash in the app's log (`app_logs`, or `golem session logs`).",
+            AppUpdateNotApplied => {
+                "Read the message: check the build's updates.url port, plain HTTP to \
+                 localhost, and that the export matches the build's runtime version."
+            }
             DeviceNotFound => "Boot or connect a device; `golem devices` lists them.",
             DeviceBootTimeout => {
                 "Boot the simulator or emulator by hand once, and check its image."
@@ -584,6 +606,10 @@ impl FailureCode {
                 "Start the dev server (`npx expo start`), or set `--dev-port`."
             }
             HostBrowserFeatureMissing => "Upgrade the browser; `golem doctor` checks it.",
+            HostUpdatesPortInUse => {
+                "Stop what holds the port (the message names it), or give the app another \
+                 `updates_port` and rebuild it."
+            }
         }
     }
 
@@ -698,6 +724,7 @@ mod tests {
             AppStateQueryFailed,
             AppLifecycleFailed,
             AppExited,
+            AppUpdateNotApplied,
             // A broken bundle is not a blocked install: the app is on the
             // device, it just can't render. Counting it would inflate the
             // "N blocked by a failed install" summary with dev-loop typos.

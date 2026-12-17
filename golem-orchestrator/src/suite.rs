@@ -378,6 +378,9 @@ pub struct SuiteConfig {
     /// The only devices the run may use (`--device`, `--os`, `--type`).
     /// `None`: any device that fits the flow.
     pub pin_udids: Option<Vec<String>>,
+    /// Serves the updates of apps with `updates` set; the daemon shares one
+    /// across runs.
+    pub updates_servers: crate::updates::UpdatesServers,
 }
 
 impl Default for SuiteConfig {
@@ -418,6 +421,7 @@ impl Default for SuiteConfig {
             child_env: None,
             handoff: None,
             pin_udids: None,
+            updates_servers: Default::default(),
         }
     }
 }
@@ -831,6 +835,12 @@ impl SuiteRunner {
             });
         }
 
+        let updates_plan = Arc::new(crate::updates::plan(
+            &self.config.project_apps,
+            &self.config.project_root,
+            self.config.profile.as_deref(),
+        ));
+
         // Execute-time coverage tracker for `One` / `Smart` groups. The
         // scheduler consults this before each spawn: once a group's stop
         // condition is met (max_runs hit or all pool boxes ticked), every
@@ -909,6 +919,8 @@ impl SuiteRunner {
             let no_teardown = self.config.no_teardown;
             let browser_headed = self.config.browser_headed;
             let child_env = self.config.child_env.clone();
+            let updates_plan = updates_plan.clone();
+            let updates_servers = self.config.updates_servers.clone();
             let handoff = self.config.handoff.clone();
             let pin_udids = match handoff.as_ref().and_then(|h| h.pin_udid.clone()) {
                 Some(udid) => Some(vec![udid]),
@@ -1003,6 +1015,8 @@ impl SuiteRunner {
                         child_env,
                         handoff,
                         pin_udids,
+                        updates_plan,
+                        updates_servers,
                     },
                     CoverageCtx {
                         groups: coverage_groups_c,
@@ -1263,6 +1277,9 @@ struct FlowRunConfig {
     handoff: Option<HandoffRequest>,
     /// See [`SuiteConfig::pin_udids`]; a handoff's device when there is one.
     pin_udids: Option<Vec<String>>,
+    /// The apps that take updates, by name.
+    updates_plan: Arc<std::collections::HashMap<String, crate::updates::AppUpdates>>,
+    updates_servers: crate::updates::UpdatesServers,
 }
 
 /// Build a synthetic `FlowReport` for a FlowRun short-circuited by the
@@ -1415,6 +1432,86 @@ struct FlowRunTarget {
     slots: Vec<DeviceSlot>,
 }
 
+/// A flow that fails before it reaches a device.
+struct CouldNotRun<'a> {
+    flow_name: String,
+    path: &'a Path,
+    seed: Option<u64>,
+    start: Instant,
+}
+
+/// Report a flow that could not run. The client builds its report and exit
+/// code from events, so a failure the stream never hears of would pass
+/// there.
+fn could_not_run(
+    event_tx: &golem_events::channel::EventSender,
+    flow: CouldNotRun<'_>,
+    code: golem_events::FailureCode,
+    reason: String,
+) -> FlowReport {
+    event_tx.emit(
+        golem_events::DeviceId("suite".into()),
+        golem_events::EventKind::FlowCouldNotRun {
+            flow_name: flow.flow_name.clone(),
+            reason: reason.clone(),
+            code,
+        },
+    );
+    FlowReport {
+        flow_name: flow.flow_name,
+        success: false,
+        step_results: Vec::new(),
+        warnings: Vec::new(),
+        duration_ms: flow.start.elapsed().as_millis() as u64,
+        seed: flow.seed,
+        screenshot_path: None,
+        device_name: None,
+        os_major: None,
+        perf_snapshots: vec![],
+        skipped_reason: None,
+        covered_axes: Vec::new(),
+        recordings: Vec::new(),
+        branches: Vec::new(),
+        repeat: None,
+        first_failure_code: Some(code),
+        flow_path: Some(flow.path.display().to_string()),
+        rerun_command: None,
+        error: Some(reason),
+        a11y_audits: vec![],
+        started_at: None,
+        finished_at: None,
+    }
+}
+
+/// An app of this flow that takes updates, and the server serving them.
+#[derive(Clone)]
+struct FlowUpdate {
+    app: String,
+    lease: Arc<crate::updates::UpdatesLease>,
+}
+
+/// Serve the updates of the flow's apps that take them. Before any device,
+/// so a taken port fails the flow with its own code (H409).
+async fn acquire_flow_updates(flow: &FlowFile, cfg: &FlowRunConfig) -> Result<Vec<FlowUpdate>> {
+    let mut out: Vec<FlowUpdate> = Vec::new();
+    for app in &flow.flow.apps {
+        let Some(plan) = cfg.updates_plan.get(&app.name) else {
+            continue;
+        };
+        if out.iter().any(|u| u.app == app.name) {
+            continue;
+        }
+        std::fs::create_dir_all(&plan.dir)
+            .map_err(|e| anyhow::anyhow!("creating {}: {e}", plan.dir.display()))?;
+        let lease = cfg.updates_servers.acquire(plan.port, &plan.dir).await?;
+        out.push(FlowUpdate {
+            app: app.name.clone(),
+            lease: Arc::new(lease),
+        });
+    }
+    Ok(out)
+}
+
 /// Shared provisioning resources used to acquire/prepare devices for this run.
 struct FlowRunProvisioning {
     resource_mgr: std::sync::Arc<golem_devices::resource_manager::ResourceManager>,
@@ -1503,6 +1600,25 @@ async fn execute_flow_run(
         .and_then(|o| o.create_if_missing)
         .unwrap_or(false);
 
+    let flow_updates = match acquire_flow_updates(&flow, &cfg).await {
+        Ok(updates) => updates,
+        Err(e) => {
+            let code = golem_events::extract_code(&e)
+                .unwrap_or(golem_events::FailureCode::HostUpdatesPortInUse);
+            return vec![could_not_run(
+                &event_tx,
+                CouldNotRun {
+                    flow_name,
+                    path: &path,
+                    seed: cfg.seed,
+                    start,
+                },
+                code,
+                format!("{e:#}"),
+            )];
+        }
+    };
+
     // Per-slot setup: find device, preinstall apps for that slot's
     // platform, ensure companion, allocate. Setup runs sequentially
     // across slots — typical flow has one slot; chat-test flows have 2
@@ -1537,6 +1653,7 @@ async fn execute_flow_run(
                 cli_vars: &cfg.cli_vars,
                 child_env: cfg.child_env.as_deref(),
                 pin_udids: cfg.pin_udids.as_deref(),
+                updates_plan: &cfg.updates_plan,
             },
             cfg.stub_fail_on_runs.is_some(),
             cfg.repeat_ctx.map(|r| r.index).unwrap_or(0),
@@ -1563,40 +1680,17 @@ async fn execute_flow_run(
     }
 
     if device_setups.is_empty() {
-        // The client builds its report and exit code from events, so a
-        // failure the stream never hears of would pass there.
-        event_tx.emit(
-            golem_events::DeviceId("suite".into()),
-            golem_events::EventKind::FlowCouldNotRun {
-                flow_name: flow_name.clone(),
-                reason: "No devices available for any target platform".to_string(),
-                code: golem_events::FailureCode::DeviceNotFound,
+        return vec![could_not_run(
+            &event_tx,
+            CouldNotRun {
+                flow_name,
+                path: &path,
+                seed: cfg.seed,
+                start,
             },
-        );
-        return vec![FlowReport {
-            flow_name,
-            success: false,
-            step_results: Vec::new(),
-            warnings: Vec::new(),
-            duration_ms: start.elapsed().as_millis() as u64,
-            seed: cfg.seed,
-            screenshot_path: None,
-            device_name: None,
-            os_major: None,
-            perf_snapshots: vec![],
-            skipped_reason: None,
-            covered_axes: Vec::new(),
-            recordings: Vec::new(),
-            branches: Vec::new(),
-            repeat: None,
-            first_failure_code: Some(golem_events::FailureCode::DeviceNotFound),
-            flow_path: Some(path.display().to_string()),
-            rerun_command: None,
-            error: Some("No devices available for any target platform".to_string()),
-            a11y_audits: vec![],
-            started_at: None,
-            finished_at: None,
-        }];
+            golem_events::FailureCode::DeviceNotFound,
+            "No devices available for any target platform".to_string(),
+        )];
     }
 
     // Post-setup coverage gate: a concurrent group member may have
@@ -1667,6 +1761,8 @@ async fn execute_flow_run(
         let stub_fail_on_runs_c = cfg.stub_fail_on_runs.clone();
         let child_env_c = cfg.child_env.clone();
         let handoff_c = cfg.handoff.clone();
+        let updates_plan_c = cfg.updates_plan.clone();
+        let flow_updates_c = flow_updates.clone();
         let reg_state_c = reg_state.clone();
         handles.push(AbortOnDrop(golem_common::diag::spawn(async move {
             run_flow_on_device(
@@ -1710,6 +1806,8 @@ async fn execute_flow_run(
                     dev: cfg.dev.then_some(cfg.dev_port),
                     child_env: child_env_c,
                     handoff: handoff_c,
+                    updates_plan: updates_plan_c,
+                    flow_updates: flow_updates_c,
                 },
             )
             .await
@@ -2003,6 +2101,7 @@ struct SlotBuildConfig<'a> {
     child_env: Option<&'a golem_common::command::ChildEnv>,
     /// The only devices this slot may use.
     pin_udids: Option<&'a [String]>,
+    updates_plan: &'a std::collections::HashMap<String, crate::updates::AppUpdates>,
 }
 
 /// Prepare one slot for flow execution:
@@ -2049,6 +2148,7 @@ async fn setup_slot(
         cli_vars,
         child_env,
         pin_udids,
+        updates_plan,
     } = *build;
     // Stub mode: no real device exists. Return a synthetic device and a
     // placeholder port, skipping discovery, allocation, boot, install, and
@@ -2145,6 +2245,7 @@ async fn setup_slot(
             dev,
             cli_vars,
             child_env,
+            updates: updates_plan,
         },
     )
     .await;
@@ -2365,6 +2466,8 @@ pub(crate) async fn install_app(
         dev: false,
         cli_vars,
         child_env,
+        // Sessions serve no updates.
+        updates: &std::collections::HashMap::new(),
     };
     preinstall_for_device_scoped(device, device.platform, std::slice::from_ref(&entry), &ctx).await;
     match install_cache.get(&key).await {
@@ -2397,6 +2500,8 @@ struct PreinstallCtx<'a> {
     /// CLI `--var` overrides, for interpolating `install_env`.
     cli_vars: &'a [(String, String)],
     child_env: Option<&'a golem_common::command::ChildEnv>,
+    /// The apps that take updates: their scripts get [`crate::updates::DIR_ENV`].
+    updates: &'a std::collections::HashMap<String, crate::updates::AppUpdates>,
 }
 
 /// Install every `InstallEntry` from the suite's install matrix that is
@@ -2429,6 +2534,7 @@ async fn preinstall_for_device_scoped(
         dev,
         cli_vars,
         child_env,
+        updates,
     } = *ctx;
     let platform_str = platform.to_string();
     // Use the same device_label format as per-flow emission so
@@ -2597,6 +2703,7 @@ async fn preinstall_for_device_scoped(
                 continue;
             }
         };
+        let resolved_env = with_updates_dir(resolved_env, updates.get(&entry.app_name));
 
         // Cache miss (or --rebuild): run the install script through the
         // build-once coordinator, then record the new persistent entry.
@@ -2669,6 +2776,20 @@ struct InstallTarget<'a> {
     env: &'a [(String, String)],
     /// The run's `--rebuild` flag, surfaced to the script as `GOLEM_REBUILD`.
     rebuild: bool,
+}
+
+/// Add [`crate::updates::DIR_ENV`] for an app that takes updates.
+fn with_updates_dir(
+    mut env: Vec<(String, String)>,
+    updates: Option<&crate::updates::AppUpdates>,
+) -> Vec<(String, String)> {
+    if let Some(updates) = updates {
+        env.push((
+            crate::updates::DIR_ENV.to_string(),
+            updates.dir.display().to_string(),
+        ));
+    }
+    env
 }
 
 /// Resolve an app's `install_env` (raw `${var}` templates) into concrete
@@ -3791,6 +3912,62 @@ struct FlowRunPolicy {
     dev: Option<u16>,
     child_env: Option<Arc<golem_common::command::ChildEnv>>,
     handoff: Option<HandoffRequest>,
+    updates_plan: Arc<std::collections::HashMap<String, crate::updates::AppUpdates>>,
+    /// The flow's apps that take updates, and their servers.
+    flow_updates: Vec<FlowUpdate>,
+}
+
+/// The launch check for the flow's apps that take updates on `device`. An
+/// Android device gets its own listener, which `adb reverse` points the
+/// build's port at, so its requests are told apart from other devices'.
+async fn device_updates(
+    flow: &FlowFile,
+    device: &DeviceInfo,
+    platform: Platform,
+    flow_updates: &[FlowUpdate],
+) -> Option<Arc<dyn golem_runner::updates_check::UpdatesCheck>> {
+    use crate::updates::server::Source;
+    let source = match platform {
+        Platform::Ios => Source::Host,
+        Platform::Android => Source::Device(device.udid.clone()),
+    };
+    let mut apps = std::collections::HashMap::new();
+    for update in flow_updates {
+        let Some(bundle) = flow
+            .flow
+            .apps
+            .iter()
+            .find(|a| a.name == update.app)
+            .and_then(|a| a.bundle_for(&platform.to_string()).ok().flatten())
+        else {
+            continue;
+        };
+        if platform == Platform::Android {
+            let served = update.lease.served();
+            // On failure the launch check fails, naming `adb reverse`.
+            let reversed = match update.lease.device_port(&device.udid).await {
+                Ok(host_port) => {
+                    golem_devices::lifecycle::setup_adb_reverse_to(device, served.port(), host_port)
+                        .await
+                }
+                Err(e) => Err(e),
+            };
+            if let Err(e) = reversed {
+                golem_common::diag::info(format!(
+                    "[updates] adb reverse tcp:{} on {} failed: {e:#}",
+                    served.port(),
+                    device.udid
+                ));
+            }
+        }
+        apps.insert(bundle.to_string(), update.lease.served().clone());
+    }
+    if apps.is_empty() {
+        return None;
+    }
+    Some(Arc::new(crate::updates::check::DeviceUpdates::new(
+        source, apps,
+    )))
 }
 
 /// Whether this flow's browser runs headless.
@@ -3859,6 +4036,8 @@ async fn run_flow_on_device(
         dev,
         child_env,
         handoff,
+        updates_plan,
+        flow_updates,
     } = policy;
     let start = Instant::now();
     let device_name = device.name.clone();
@@ -4020,6 +4199,7 @@ async fn run_flow_on_device(
         // Only flows that drive WebMCP get the browser feature that serves it.
         webmcp: golem_browser::flow_uses_webmcp(&flow),
     };
+    let updates = device_updates(&flow, &device, platform, &flow_updates).await;
     let mut ctx = ExecutionContext {
         device: Some(&device),
         perf_collector: collector.as_ref(),
@@ -4035,6 +4215,7 @@ async fn run_flow_on_device(
             golem_runner::browser::BrowserSlot::new(browser_options),
         )),
         dev,
+        updates,
         recovery: recovery_impl
             .as_ref()
             .map(|r| r as &dyn golem_runner::recovery::CompanionRecovery),
@@ -4201,6 +4382,7 @@ async fn run_flow_on_device(
                 &app.name,
             ) {
                 Ok(resolved_env) => {
+                    let resolved_env = with_updates_dir(resolved_env, updates_plan.get(&app.name));
                     run_install_with_build_coord(
                         &InstallTarget {
                             script_path: &script_path,

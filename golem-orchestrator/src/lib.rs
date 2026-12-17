@@ -42,6 +42,7 @@ pub mod session;
 pub mod session_ipc;
 pub mod suite;
 pub mod target;
+pub mod updates;
 
 pub use coverage::{pick_best_covering, set_cover_greedy, CoverageStrategy};
 pub use install_matrix::{build_install_matrix, InstallEntry};

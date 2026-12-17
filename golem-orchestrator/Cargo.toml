@@ -33,6 +33,14 @@ toml_edit = "0.22"
 chrono = { workspace = true }
 dirs = "6"
 libc = "0.2"
+# The local expo-updates server (updates/). On the hyper and tower that reqwest
+# already brings in; default features off, so no JSON or form extractors.
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+# SHA-256 for the update manifest's asset hashes: ring is already compiled for
+# rustls.
+md-5 = { workspace = true }
+ring = "0.17"
+base64 = "0.22"
 
 [dev-dependencies]
 tempfile = "3"

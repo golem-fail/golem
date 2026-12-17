@@ -1258,6 +1258,8 @@ mod tests {
         ProjectAppConfig {
             dev_server: None,
             dev_server_env: None,
+            updates: None,
+            updates_port: None,
             name: name.into(),
             bundle: Some(bundle.into()),
             devices: Vec::new(),

@@ -22,7 +22,7 @@ pub use commands::{
 pub use exec::{
     boot_device, build_companion, clear_app_data, create_simulator, install_android_companion,
     install_android_companion_with_main, install_app, run_command_public, setup_adb_reverse,
-    show_simulator, shutdown_device, spawn_companion_with_reg,
+    setup_adb_reverse_to, show_simulator, shutdown_device, spawn_companion_with_reg,
 };
 
 // Re-imported so the inline test module below (which reaches everything via

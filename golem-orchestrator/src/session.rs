@@ -4394,6 +4394,8 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
         golem_parser::ProjectAppConfig {
             dev_server: None,
             dev_server_env: None,
+            updates: None,
+            updates_port: None,
             name: "app".into(),
             bundle: Some("com.example.app".into()),
             devices: Vec::new(),
@@ -4516,6 +4518,8 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
         golem_parser::ProjectAppConfig {
             dev_server: None,
             dev_server_env: None,
+            updates: None,
+            updates_port: None,
             name: name.into(),
             bundle: Some(bundle.into()),
             devices: Vec::new(),

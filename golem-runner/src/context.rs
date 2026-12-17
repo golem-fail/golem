@@ -84,6 +84,9 @@ pub struct ExecutionContext<'a> {
     /// launch waits on the bundler rather than on the device alone, and a dev
     /// client is pointed at the server (see [`crate::dev_client`]).
     pub dev: Option<u16>,
+    /// Checks that each launch of an app with `updates` set took the update
+    /// golem served. `None` when the run serves no updates.
+    pub updates: Option<std::sync::Arc<dyn crate::updates_check::UpdatesCheck>>,
     /// Companion restart-and-reconnect hook. `Some` enables step-level,
     /// commit-aware recovery: on a companion death mid-flow the step loop
     /// restarts the companion and retries safely (see [`crate::recovery`]).
@@ -189,6 +192,7 @@ impl<'a> ExecutionContext<'a> {
             extend_next_settle: AtomicBool::new(false),
             browser: Default::default(),
             dev: None,
+            updates: None,
             recovery: None,
             substep_log: Mutex::new(None),
             resolved: AtomicBool::new(false),

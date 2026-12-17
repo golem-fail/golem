@@ -378,6 +378,20 @@ pub struct ProjectAppConfig {
     /// Environment for `dev_server`, added to the caller's.
     #[serde(default)]
     pub dev_server_env: Option<HashMap<String, String>>,
+    /// Serve the checkout's JS to the installed build as an update.
+    #[serde(default)]
+    pub updates: Option<UpdatesKind>,
+    /// The port in the build's update URL; required with `updates`.
+    #[serde(default)]
+    pub updates_port: Option<u16>,
+}
+
+/// How an app gets the checkout's JS as an update.
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdatesKind {
+    /// An expo-updates update, from `expo export`.
+    Expo,
 }
 
 #[derive(Deserialize, Debug, Clone)]
