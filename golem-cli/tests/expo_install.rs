@@ -84,7 +84,9 @@ case "${0##*/}" in
       "expo-updates runtimeversion:resolve")
         echo "some log line"
         echo "{\"runtimeVersion\":\"rv-${APP_VARIANT:-none}\"}" ;;
-      "expo config") echo "{\"name\":\"app\",\"variant\":\"${APP_VARIANT:-}\"}" ;;
+      "expo config")
+        if [[ -n "${FAKE_CONFIG_NOISE:-}" ]]; then echo "$FAKE_CONFIG_NOISE"; fi
+        echo "{\"name\":\"app\",\"variant\":\"${APP_VARIANT:-}\"}" ;;
     esac ;;
   git)
     case "$1" in
@@ -448,6 +450,31 @@ fn a_new_export_replaces_the_last_one() {
     assert!(o.ok, "{}", o.stderr);
     assert!(updates.join("ios/metadata.json").is_file());
     assert!(!updates.join("ios/stale.js").exists());
+}
+
+#[test]
+fn a_config_mixed_with_other_output_fails_and_keeps_the_last_export() {
+    if !have_node() {
+        eprintln!("skipped: no node on PATH");
+        return;
+    }
+    let fx = fixture();
+    let updates = fx.root.join("updates");
+    fs::create_dir_all(updates.join("ios")).expect("mkdir");
+    fs::write(updates.join("ios/metadata.json"), "last").expect("last");
+    let o = run_reusing(
+        &fx,
+        &[
+            ("GOLEM_UPDATES_DIR", updates.to_str().expect("utf8")),
+            ("FAKE_CONFIG_NOISE", "Loaded the preview environment"),
+        ],
+    );
+    assert!(!o.ok, "{}", o.log);
+    assert!(o.stderr.contains("expoConfig.json"), "{}", o.stderr);
+    assert_eq!(
+        fs::read_to_string(updates.join("ios/metadata.json")).expect("kept"),
+        "last"
+    );
 }
 
 #[test]

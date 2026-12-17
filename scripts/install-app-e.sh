@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# golem-install-script: expo 752ee578e3d44b4a
+# golem-install-script: expo 664f0cce63f8f8a3
 # SPDX-License-Identifier: MIT-0
 # golem install script — Expo / React Native (local build + EAS cloud)
 #
@@ -646,6 +646,10 @@ export_update() {
   fi
   echo "$rv" > "$next/runtimeVersion"
   export_env $PM_RUNNER config --type public --json > "$next/expoConfig.json" || return 1
+  if ! node -e 'JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))' "$next/expoConfig.json" 2>/dev/null; then
+    echo "error: expo config printed more than its JSON, so golem cannot serve this export: $next/expoConfig.json" >&2
+    return 1
+  fi
   rm -rf "$out.old"
   if [[ -d "$out" ]]; then mv "$out" "$out.old"; fi
   mv "$next" "$out"
