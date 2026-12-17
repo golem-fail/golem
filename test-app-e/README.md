@@ -28,8 +28,9 @@ gitignored — `expo prebuild` regenerates the native projects on demand.
 
 `APP_VARIANT=test` (golem.toml's `updates` profile) builds a test variant
 (`app.config.js`) that asks `http://localhost:8090/manifest` for an
-expo-updates update, with `plugins/golem-localhost-cleartext.js` allowing that
-plain-HTTP request on Android. golem exports the checkout's JS and serves it,
+expo-updates update, with `plugins/golem-localhost-cleartext.js` (written by
+`golem install-script --expo-updates-plugin`) allowing that plain-HTTP request
+on Android. golem exports the checkout's JS and serves it,
 and the app shows `Launch: update` when it runs that JS:
 
 ```

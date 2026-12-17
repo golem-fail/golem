@@ -148,6 +148,21 @@ pub fn run(args: &InstallScriptArgs) -> Result<()> {
         return Ok(());
     }
     let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    if let Some(dir) = &args.expo_updates_plugin {
+        let wrote = write_expo_updates_plugin(&cwd.join(dir), args.force)?;
+        let shown = Path::new(dir).join(EXPO_UPDATES_PLUGIN_PATH);
+        match wrote {
+            PluginWrite::Unchanged => println!("✓ {} is up to date", shown.display()),
+            PluginWrite::Written => {
+                println!("✓ wrote {}", shown.display());
+                println!(
+                    "  add './{EXPO_UPDATES_PLUGIN_PATH}' to the plugins of the app config \
+                     variant golem serves updates to"
+                );
+            }
+        }
+        return Ok(());
+    }
     if let Some(target) = &args.upgrade {
         let ask = if crate::terminal::is_interactive() {
             Ask::Terminal(Box::default())
@@ -1349,9 +1364,80 @@ fn install_script_snippet(framework: InstallFramework, output_path: &str) -> Str
     }
 }
 
+/// The Expo config plugin `--expo-updates-plugin` writes.
+pub const EXPO_UPDATES_PLUGIN: &str =
+    include_str!("../templates/expo-updates/golem-localhost-cleartext.js");
+/// Where it goes, relative to the app's project directory.
+pub const EXPO_UPDATES_PLUGIN_PATH: &str = "plugins/golem-localhost-cleartext.js";
+
+#[derive(Debug, PartialEq, Eq)]
+enum PluginWrite {
+    Written,
+    Unchanged,
+}
+
+fn write_expo_updates_plugin(project: &Path, force: bool) -> Result<PluginWrite> {
+    let path = project.join(EXPO_UPDATES_PLUGIN_PATH);
+    match std::fs::read_to_string(&path) {
+        Ok(text) if text == EXPO_UPDATES_PLUGIN => return Ok(PluginWrite::Unchanged),
+        Ok(_) if !force => bail!(
+            "{} exists and differs from golem's plugin: `--force` replaces it",
+            path.display()
+        ),
+        _ => {}
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    std::fs::write(&path, EXPO_UPDATES_PLUGIN)
+        .with_context(|| format!("writing {}", path.display()))?;
+    Ok(PluginWrite::Written)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_expo_updates_plugin_is_written_once_and_kept() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join(EXPO_UPDATES_PLUGIN_PATH);
+        assert_eq!(
+            write_expo_updates_plugin(tmp.path(), false).expect("write"),
+            PluginWrite::Written
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read"),
+            EXPO_UPDATES_PLUGIN
+        );
+        assert_eq!(
+            write_expo_updates_plugin(tmp.path(), false).expect("again"),
+            PluginWrite::Unchanged
+        );
+
+        std::fs::write(&path, "// mine").expect("edit");
+        let err = write_expo_updates_plugin(tmp.path(), false).expect_err("differs");
+        assert!(err.to_string().contains("--force"), "{err}");
+        assert_eq!(std::fs::read_to_string(&path).expect("read"), "// mine");
+
+        assert_eq!(
+            write_expo_updates_plugin(tmp.path(), true).expect("force"),
+            PluginWrite::Written
+        );
+        assert_eq!(
+            std::fs::read_to_string(&path).expect("read"),
+            EXPO_UPDATES_PLUGIN
+        );
+    }
+
+    #[test]
+    fn test_app_e_uses_the_plugin_golem_writes() {
+        assert_eq!(
+            include_str!("../../test-app-e/plugins/golem-localhost-cleartext.js"),
+            EXPO_UPDATES_PLUGIN,
+            "run `golem install-script --expo-updates-plugin test-app-e --force`"
+        );
+    }
 
     fn flags(template: InstallFramework, app: &str, path: &str) -> InstallScriptArgs {
         InstallScriptArgs {

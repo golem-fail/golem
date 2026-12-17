@@ -221,8 +221,20 @@ pub struct InstallScriptArgs {
         conflicts_with_all = ["list", "print", "app", "path"]
     )]
     pub upgrade: Option<String>,
+    /// Write the Expo config plugin that lets an Android release build
+    /// fetch updates from golem over plain HTTP to localhost, to
+    /// DIR/plugins/golem-localhost-cleartext.js (DIR defaults to ".").
+    #[arg(
+        long,
+        value_name = "DIR",
+        num_args = 0..=1,
+        default_missing_value = ".",
+        conflicts_with_all = ["list", "print", "template", "app", "path", "upgrade"]
+    )]
+    pub expo_updates_plugin: Option<String>,
     /// Replace a script that was changed outside its config block, or
-    /// overwrite an existing file when scaffolding.
+    /// overwrite an existing file when scaffolding or writing the Expo
+    /// updates plugin.
     #[arg(long, conflicts_with_all = ["list", "print"])]
     pub force: bool,
 }
