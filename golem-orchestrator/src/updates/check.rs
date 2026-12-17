@@ -66,6 +66,7 @@ pub async fn await_taken(
                             served.root().display()
                         )));
                     }
+                    Answer::NotOnLaunch { problem } => return Err(not_applied(problem)),
                     Answer::NoExport { error } => {
                         return Err(not_applied(format!(
                             "the app asked for its update, but there is none to serve: {error}. \
@@ -254,6 +255,20 @@ mod tests {
             message.contains("rv-build") && message.contains("rv-export"),
             "{message}"
         );
+    }
+
+    #[tokio::test]
+    async fn an_app_that_would_not_wait_for_the_update_fails_at_once() {
+        let s = served();
+        s.record(
+            &Source::Host,
+            manifest(Answer::NotOnLaunch {
+                problem: "fallbackToCacheTimeout is 0".into(),
+            }),
+        );
+        let r = await_taken(&s, &Source::Host, 0, Waits::default()).await;
+        assert_eq!(code(&r), Some(FailureCode::AppUpdateNotApplied));
+        assert!(format!("{:#}", r.expect_err("fails")).contains("fallbackToCacheTimeout"));
     }
 
     #[tokio::test]

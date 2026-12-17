@@ -140,6 +140,24 @@ impl Export {
             .find(|f| f.path == path)
             .map(|f| (self.dir.join(&f.path), f.content_type))
     }
+
+    /// Why a launch would not run this update, if it would not. expo-updates
+    /// waits for an update on launch only up to `fallbackToCacheTimeout`;
+    /// past it, the app launches its own JS and downloads the update for the
+    /// next launch.
+    pub fn launch_problem(&self) -> Option<String> {
+        let timeout = &self.expo_client["updates"]["fallbackToCacheTimeout"];
+        match timeout.as_u64() {
+            Some(ms) if ms > 0 => None,
+            _ => {
+                Some(format!(
+                "the app config's updates.fallbackToCacheTimeout is {}, so the app launches its \
+                 own JS before the update downloads. Set it to 30000 in the config the build uses",
+                if timeout.is_null() { "not set".to_string() } else { timeout.to_string() }
+            ))
+            }
+        }
+    }
 }
 
 impl ExportFile {
@@ -252,7 +270,7 @@ pub(crate) mod tests {
         std::fs::write(dir.join(RUNTIME_VERSION_FILE), format!("{runtime}\n")).expect("rv");
         std::fs::write(
             dir.join(EXPO_CONFIG_FILE),
-            r#"{"name":"app","slug":"app","extra":{"apiUrl":"https://api.example.com"}}"#,
+            r#"{"name":"app","slug":"app","extra":{"apiUrl":"https://api.example.com"},"updates":{"fallbackToCacheTimeout":30000}}"#,
         )
         .expect("config");
     }
@@ -286,6 +304,23 @@ pub(crate) mod tests {
         assert_eq!(asset["fileExtension"], ".png");
         assert_eq!(m["assets"].as_array().map(Vec::len), Some(1));
         assert_eq!(m["metadata"], serde_json::json!({}));
+    }
+
+    #[test]
+    fn a_launch_runs_the_update_only_if_the_app_waits_for_it() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        write_export(tmp.path(), "ios", b"b", "rv1");
+        let load = || Export::load(tmp.path(), "ios", t0()).expect("load");
+        assert_eq!(load().launch_problem(), None);
+        for (config, shown) in [
+            (r#"{"updates":{"fallbackToCacheTimeout":0}}"#, "is 0"),
+            (r#"{"updates":{}}"#, "is not set"),
+            (r#"{"name":"app"}"#, "is not set"),
+        ] {
+            std::fs::write(tmp.path().join(EXPO_CONFIG_FILE), config).expect("w");
+            let problem = load().launch_problem().expect(config);
+            assert!(problem.contains(shown), "{config}: {problem}");
+        }
     }
 
     #[test]

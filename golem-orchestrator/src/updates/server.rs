@@ -43,6 +43,8 @@ pub enum Answer {
     RuntimeMismatch { export: String },
     /// There is no export to serve.
     NoExport { error: String },
+    /// The app would launch its own JS before downloading the export.
+    NotOnLaunch { problem: String },
 }
 
 /// A request the server answered.
@@ -228,6 +230,12 @@ async fn manifest(State((served, source)): State<Shared>, headers: HeaderMap) ->
                 export.runtime_version
             ),
         );
+    }
+    if let Some(problem) = export.launch_problem() {
+        record(Answer::NotOnLaunch {
+            problem: problem.clone(),
+        });
+        return status(StatusCode::NOT_FOUND, problem);
     }
     let (name, body) = if current_update_id.as_deref() == Some(export.id.as_str()) {
         record(Answer::NoUpdate {
@@ -722,6 +730,32 @@ mod tests {
         assert!(matches!(
             &lease.served().fetches()[0].what,
             Fetched::Manifest { answer: Answer::RuntimeMismatch { export }, .. } if export == "rv-export"
+        ));
+    }
+
+    #[tokio::test]
+    async fn an_export_the_app_would_not_wait_for_is_refused_and_recorded() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let dir = tmp.path().join("ios");
+        write_export(&dir, "ios", b"bundle", "rv1");
+        std::fs::write(
+            dir.join(expo::EXPO_CONFIG_FILE),
+            r#"{"updates":{"fallbackToCacheTimeout":0}}"#,
+        )
+        .expect("config");
+        let (_servers, lease, port) = serving(tmp.path()).await;
+        let (status, _, body) = get(manifest_req(port, "rv1")).await;
+        assert_eq!(status, 404);
+        assert!(
+            String::from_utf8_lossy(&body).contains("fallbackToCacheTimeout"),
+            "{body:?}"
+        );
+        assert!(matches!(
+            &lease.served().fetches()[0].what,
+            Fetched::Manifest {
+                answer: Answer::NotOnLaunch { .. },
+                ..
+            }
         ));
     }
 
