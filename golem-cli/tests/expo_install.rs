@@ -86,7 +86,9 @@ case "${0##*/}" in
         echo "{\"runtimeVersion\":\"rv-${APP_VARIANT:-none}\"}" ;;
       "expo config")
         if [[ -n "${FAKE_CONFIG_NOISE:-}" ]]; then echo "$FAKE_CONFIG_NOISE"; fi
-        echo "{\"name\":\"app\",\"variant\":\"${APP_VARIANT:-}\"}" ;;
+        rv='{"policy":"fingerprint"}'
+        if [[ -n "${FAKE_RUNTIME_VERSION:-}" ]]; then rv="$FAKE_RUNTIME_VERSION"; fi
+        echo "{\"name\":\"app\",\"variant\":\"${APP_VARIANT:-}\",\"runtimeVersion\":$rv}" ;;
     esac ;;
   git)
     case "$1" in
@@ -522,6 +524,7 @@ fn local_android(fx: &Fixture) {
 echo "gradlew $*" >> "$REC"
 mkdir -p app/build/outputs/apk/release
 : > app/build/outputs/apk/release/app-release.apk
+if [[ -n "${FAKE_GRADLE_FAIL:-}" ]]; then exit 1; fi
 "#,
     );
 }
@@ -596,6 +599,45 @@ fn local_match_builds_under_rebuild_and_by_default() {
     let default = run_local(&fx, &[("LOCAL_MATCH", "none")]);
     assert!(default.ok, "{}", default.stderr);
     assert!(default.log.contains("gradlew"), "{}", default.log);
+}
+
+#[test]
+fn local_match_does_not_reuse_a_build_that_failed() {
+    if !have_node() {
+        eprintln!("skipped: no node on PATH");
+        return;
+    }
+    let fx = fixture();
+    local_android(&fx);
+    assert!(run_local(&fx, &[("APP_VARIANT", "test")]).ok);
+    let failed = run_local(&fx, &[("APP_VARIANT", "other"), ("FAKE_GRADLE_FAIL", "1")]);
+    assert!(!failed.ok, "{}", failed.log);
+
+    let back = run_local(&fx, &[("APP_VARIANT", "test")]);
+    assert!(back.ok, "{}", back.stderr);
+    assert!(
+        back.log.contains("gradlew"),
+        "the half-built app SHALL NOT pass for the last good build: {}",
+        back.log
+    );
+}
+
+#[test]
+fn local_match_builds_unless_the_runtime_version_policy_is_fingerprint() {
+    if !have_node() {
+        eprintln!("skipped: no node on PATH");
+        return;
+    }
+    let fx = fixture();
+    local_android(&fx);
+    assert!(run_local(&fx, &[]).ok);
+
+    for config in [r#"{"policy":"appVersion"}"#, r#""1.0.0""#] {
+        let o = run_local(&fx, &[("FAKE_RUNTIME_VERSION", config)]);
+        assert!(o.ok, "{}", o.stderr);
+        assert!(o.log.contains("gradlew"), "{config}: {}", o.log);
+        assert!(o.stderr.contains("policy is not"), "{}", o.stderr);
+    }
 }
 
 #[test]

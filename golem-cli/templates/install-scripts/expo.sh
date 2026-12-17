@@ -243,7 +243,30 @@ local_build_matches() {
   local dir="$1"
   [[ "$LOCAL_MATCH" == "fingerprint" && "$GOLEM_REBUILD" != "1" ]] || return 1
   [[ -n "$PINNED_RUNTIME_VERSION" && -f "$dir/$STAMP_FILE" ]] || return 1
-  [[ "$(cat "$dir/$STAMP_FILE")" == "$PINNED_RUNTIME_VERSION" ]]
+  [[ "$(cat "$dir/$STAMP_FILE")" == "$PINNED_RUNTIME_VERSION" ]] || return 1
+  if ! runtime_version_is_fingerprint; then
+    echo "LOCAL_MATCH=fingerprint: building, since the app config's runtimeVersion policy is not \"fingerprint\"" >&2
+    return 1
+  fi
+}
+
+# Whether the app config computes the runtime version from the native
+# fingerprint. Under another policy (appVersion, say) it stays the same
+# across native changes, and a kept build would miss them.
+runtime_version_is_fingerprint() {
+  $PM_RUNNER config --type public --json 2>/dev/null | node -e '
+    let t = "";
+    process.stdin.on("data", d => (t += d)).on("end", () => {
+      const c = JSON.parse(t);
+      const rv = (c[process.argv[1]] || {}).runtimeVersion ?? c.runtimeVersion;
+      process.exit(rv && rv.policy === "fingerprint" ? 0 : 1);
+    });' "$PLATFORM"
+}
+
+# Before a build: a build that fails partway leaves the stamp of the one it
+# overwrote.
+unstamp_local_build() {
+  rm -f "$1/$STAMP_FILE"
 }
 
 stamp_local_build() {
@@ -303,6 +326,7 @@ build_local() {
           dest="platform=iOS,id=$DEVICE_ID"
         fi
         echo "building $scheme ($CONFIGURATION) for $DEVICE_ID..." >&2
+        unstamp_local_build "$products"
         xcodebuild "${proj[@]}" \
           -scheme "$scheme" \
           -configuration "$CONFIGURATION" \
@@ -334,6 +358,7 @@ build_local() {
         if [[ -n "${GOLEM_UPDATES_DIR:-}" ]]; then
           tasks=(":app:create${CONFIGURATION}UpdatesResources" --rerun "${tasks[@]}")
         fi
+        unstamp_local_build "$apks"
         ( cd android && ./gradlew "${tasks[@]}" ) 1>&2
         stamp_local_build "$apks"
       fi
