@@ -12,6 +12,6 @@ module.exports = ({ config }) => {
       checkAutomatically: 'ON_LOAD',
       fallbackToCacheTimeout: 30000,
     },
-    plugins: [...(config.plugins || []), './plugins/golem-localhost-cleartext.js'],
+    plugins: ['./plugins/golem-localhost-cleartext.js', ...(config.plugins || [])],
   };
 };

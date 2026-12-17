@@ -4356,7 +4356,7 @@ To run the checkout's JS on a reused build, see expo-updates (help("install", "e
 
 </details>
 
-<details><summary><code>help("install", "expo-updates")</code> · expo-updates · 3609 chars</summary>
+<details><summary><code>help("install", "expo-updates")</code> · expo-updates · 3944 chars</summary>
 
 Source: [src/app-install/90-frameworks/45-expo-updates.md](src/app-install/90-frameworks/45-expo-updates.md)
 
@@ -4379,7 +4379,7 @@ Source: [src/app-install/90-frameworks/45-expo-updates.md](src/app-install/90-fr
          checkAutomatically: 'ON_LOAD',
          fallbackToCacheTimeout: 30000,
        },
-       plugins: [...(config.plugins || []), './plugins/golem-localhost-cleartext.js'],
+       plugins: ['./plugins/golem-localhost-cleartext.js', ...(config.plugins || [])],
      };
    };
    ```
@@ -4393,6 +4393,8 @@ Source: [src/app-install/90-frameworks/45-expo-updates.md](src/app-install/90-fr
    ```
 
    It writes `plugins/golem-localhost-cleartext.js` (pass a directory to write it elsewhere), and leaves a file that differs from it alone unless you add `--force`.
+
+   Expo runs config plugins in reverse order, so list golem's first: it then runs last, after any plugin of yours that sets a network security config. It replaces that config in the test variant's build, so certificate pinning and user CAs (for a proxy such as Proxyman or Charles) don't apply there, and prebuild warns when it does.
 
    iOS needs nothing: Expo's generated `Info.plist` already allows local networking. An app whose config overrides `ios.infoPlist` must keep `NSAppTransportSecurity.NSAllowsLocalNetworking` set to `true`.
 

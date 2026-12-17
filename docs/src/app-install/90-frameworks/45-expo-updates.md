@@ -17,7 +17,7 @@
          checkAutomatically: 'ON_LOAD',
          fallbackToCacheTimeout: 30000,
        },
-       plugins: [...(config.plugins || []), './plugins/golem-localhost-cleartext.js'],
+       plugins: ['./plugins/golem-localhost-cleartext.js', ...(config.plugins || [])],
      };
    };
    ```
@@ -31,6 +31,8 @@
    ```
 
    It writes `plugins/golem-localhost-cleartext.js` (pass a directory to write it elsewhere), and leaves a file that differs from it alone unless you add `--force`.
+
+   Expo runs config plugins in reverse order, so list golem's first: it then runs last, after any plugin of yours that sets a network security config. It replaces that config in the test variant's build, so certificate pinning and user CAs (for a proxy such as Proxyman or Charles) don't apply there, and prebuild warns when it does.
 
    iOS needs nothing: Expo's generated `Info.plist` already allows local networking. An app whose config overrides `ios.infoPlist` must keep `NSAppTransportSecurity.NSAllowsLocalNetworking` set to `true`.
 

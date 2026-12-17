@@ -1,4 +1,4 @@
-const { withAndroidManifest, withDangerousMod } = require('expo/config-plugins');
+const { WarningAggregator, withAndroidManifest, withDangerousMod } = require('expo/config-plugins');
 const fs = require('fs');
 const path = require('path');
 
@@ -19,7 +19,17 @@ module.exports = (config) => {
     return c;
   }]);
   return withAndroidManifest(config, (c) => {
-    c.modResults.manifest.application[0].$['android:networkSecurityConfig'] = '@xml/golem_network_security_config';
+    const app = c.modResults.manifest.application[0].$;
+    const ours = '@xml/golem_network_security_config';
+    const theirs = app['android:networkSecurityConfig'];
+    // Not merged: the app's config file may not exist yet when this runs.
+    if (theirs && theirs !== ours) {
+      WarningAggregator.addWarningAndroid(
+        'golem-localhost-cleartext',
+        `replaces the app's android:networkSecurityConfig (${theirs}) in this build, so its certificate pins and user CAs do not apply`,
+      );
+    }
+    app['android:networkSecurityConfig'] = ours;
     return c;
   });
 };
