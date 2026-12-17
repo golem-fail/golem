@@ -108,7 +108,10 @@ GOLEM_PREBUILD_INPUTS=("${GOLEM_DEP_INPUTS[@]}" app.json app.config.js app.confi
 # native project without any file changing.
 prebuild_hash() {
   local resolved
-  resolved=$($PM_RUNNER config --type public --json 2>/dev/null) || return 1
+  resolved=$($PM_RUNNER config --type public --json) || {
+    echo "error: expo config failed, so the app config could not be read" >&2
+    return 1
+  }
   { golem_hash "${GOLEM_PREBUILD_INPUTS[@]}"; printf '%s' "$resolved"; } | shasum | cut -d' ' -f1
 }
 
@@ -158,7 +161,9 @@ ensure_prebuild() {
     $PM_RUNNER prebuild --platform "$platform" 1>&2 || return 1
     # Re-hash after, for the same reason: prebuild may touch the config it
     # was generated from.
-    golem_stamp "prebuild-$platform" "$(prebuild_hash)"
+    local got
+    got=$(prebuild_hash) || return 1
+    golem_stamp "prebuild-$platform" "$got"
   fi
 }
 
