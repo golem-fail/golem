@@ -411,6 +411,20 @@ struct ServerShared {
     dev_servers: crate::dev_server::DevServers,
     /// The update servers of apps with `updates` set.
     updates_servers: crate::updates::UpdatesServers,
+    /// Each run's token, for the run viewer.
+    runs: std::sync::Arc<crate::viewer::Runs>,
+}
+
+/// The user's `[viewer]` config; the defaults, with a warning, when it does
+/// not read.
+fn viewer_config() -> crate::viewer::Config {
+    match crate::viewer::user_config_path().and_then(|p| crate::viewer::Config::read(&p)) {
+        Ok(config) => config,
+        Err(e) => {
+            eprintln!("  [viewer] {e:#}; using the defaults");
+            crate::viewer::Config::default()
+        }
+    }
 }
 
 impl OrchestratorServer {
@@ -520,6 +534,7 @@ pub async fn start_server(path: &Path, identity: &Identity) -> Result<Orchestrat
             "binary": identity.binary,
             "socket": path.display().to_string(),
         })),
+        runs: crate::viewer::Runs::open(crate::viewer::index_path(path), viewer_config().token_ttl),
     };
     let active_clients = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
     let idle_since = std::sync::Arc::new(std::sync::Mutex::new(Some(std::time::Instant::now())));
@@ -660,6 +675,7 @@ async fn handle_client(stream: UnixStream, shared: &ServerShared) {
                                 install_cache: shared.install_cache.clone(),
                                 slots: shared.session_slots.clone(),
                                 sessions: shared.active_sessions.clone(),
+                                runs: shared.runs.clone(),
                             },
                             shared.named.clone(),
                             writer.clone(),
@@ -850,6 +866,33 @@ fn open_event_log(
         Err(e) => {
             eprintln!(
                 "  [orchestrator] could not create the event log in {}: {e}",
+                output_dir.display()
+            );
+            None
+        }
+    }
+}
+
+/// Index the run in `output_dir` for the viewer under the token of
+/// `run_history`, or under a new token for an `--output-dir` run. Failing
+/// does not fail the run.
+fn begin_viewer_run(
+    runs: &std::sync::Arc<crate::viewer::Runs>,
+    output_dir: &std::path::Path,
+    history: &serde_json::Value,
+) -> Option<crate::viewer::LiveRun> {
+    let token = history["token"]
+        .as_str()
+        .filter(|t| golem_report::history::is_token(t))
+        .map_or_else(
+            || golem_report::history::new_token(std::time::SystemTime::now()),
+            str::to_string,
+        );
+    match runs.begin(output_dir, &token) {
+        Ok(live) => Some(live),
+        Err(e) => {
+            eprintln!(
+                "  [orchestrator] could not write the run's token in {}: {e}",
                 output_dir.display()
             );
             None
@@ -1161,6 +1204,9 @@ async fn handle_submit(
     // Held until this function returns, after the result files are written:
     // a run folder is in progress, and safe from pruning, while it is locked.
     let _run_lock = begin_run_history(&cfg["run_history"], no_results);
+    let _live_run = (!no_results)
+        .then(|| begin_viewer_run(&shared.runs, &output_dir, &cfg["run_history"]))
+        .flatten();
 
     // Re-read the project's golem.toml from the client's project_root so
     // apps pick up bundle IDs, install scripts, and device defaults the
