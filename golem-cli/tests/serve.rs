@@ -209,7 +209,9 @@ fn serve_lets_a_draining_daemon_go_and_serves_from_the_next() {
     let mut daemon = UnixStream::connect(home.socket()).expect("daemon");
     writeln!(daemon, "{{\"type\":\"drain\"}}").expect("drain");
     let mut reply = String::new();
-    BufReader::new(&daemon).read_line(&mut reply).expect("reply");
+    BufReader::new(&daemon)
+        .read_line(&mut reply)
+        .expect("reply");
     assert!(reply.contains("draining"), "{reply}");
     drop(daemon);
 
@@ -217,7 +219,10 @@ fn serve_lets_a_draining_daemon_go_and_serves_from_the_next() {
     let mut second = String::new();
     out.read_line(&mut second).expect("second url");
     assert_ne!(first, second);
-    assert!(second.trim_end().ends_with(&format!("/{token}/")), "{second}");
+    assert!(
+        second.trim_end().ends_with(&format!("/{token}/")),
+        "{second}"
+    );
     assert_eq!(open(second.trim_end()).1, 200);
     serve.kill().expect("kill");
     let _ = serve.wait();
