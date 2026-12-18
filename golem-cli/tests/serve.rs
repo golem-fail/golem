@@ -195,3 +195,30 @@ fn a_run_that_names_none_or_several_exits_2_and_names_the_matches() {
     assert_eq!(none.status.code(), Some(2), "{none:?}");
     assert!(none.stdout.is_empty());
 }
+
+#[test]
+fn serve_lets_a_draining_daemon_go_and_serves_from_the_next() {
+    use std::os::unix::net::UnixStream;
+    let home = Home::new();
+    let token = home.run(SystemTime::now());
+    let mut serve = home.spawn(&["serve", &token, "--idle-timeout", "30"]);
+    let mut out = BufReader::new(serve.stdout.take().expect("stdout"));
+    let mut first = String::new();
+    out.read_line(&mut first).expect("first url");
+
+    let mut daemon = UnixStream::connect(home.socket()).expect("daemon");
+    writeln!(daemon, "{{\"type\":\"drain\"}}").expect("drain");
+    let mut reply = String::new();
+    BufReader::new(&daemon).read_line(&mut reply).expect("reply");
+    assert!(reply.contains("draining"), "{reply}");
+    drop(daemon);
+
+    // The new daemon binds another free port, so serve prints the URL again.
+    let mut second = String::new();
+    out.read_line(&mut second).expect("second url");
+    assert_ne!(first, second);
+    assert!(second.trim_end().ends_with(&format!("/{token}/")), "{second}");
+    assert_eq!(open(second.trim_end()).1, 200);
+    serve.kill().expect("kill");
+    let _ = serve.wait();
+}

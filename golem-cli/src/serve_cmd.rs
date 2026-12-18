@@ -173,17 +173,29 @@ async fn serve(
 ) -> Result<i32> {
     let mut printed: Option<String> = None;
     let mut idle_since = Instant::now();
+    let mut reconnecting = false;
     loop {
-        let starter = crate::daemon_starter();
-        let options = daemon::ClientOptions::current();
         let connected = tokio::select! {
-            c = daemon::connect_or_start(socket, starter.as_ref(), &options) => c,
+            c = connect(socket, printed.is_some()) => c,
             _ = tokio::signal::ctrl_c() => return Ok(0),
         };
         let stream = match connected {
-            Ok(stream) => stream,
+            Ok(stream) => {
+                reconnecting = false;
+                stream
+            }
             Err(e) if printed.is_some() => {
-                eprintln!("golem serve: {e:#}; retrying");
+                if idle_since.elapsed() >= idle_timeout {
+                    eprintln!(
+                        "golem serve: no daemon to serve from for {}s, stopping",
+                        idle_timeout.as_secs()
+                    );
+                    return Ok(1);
+                }
+                if !reconnecting {
+                    eprintln!("golem serve: {e:#}; retrying");
+                    reconnecting = true;
+                }
                 tokio::select! {
                     () = tokio::time::sleep(POLL * 2) => continue,
                     _ = tokio::signal::ctrl_c() => return Ok(0),
@@ -243,6 +255,26 @@ async fn serve(
             _ = tokio::signal::ctrl_c() => return Ok(0),
         }
     }
+}
+
+/// The daemon to serve from. The first time, start one if none runs, as
+/// every command does. After that, the daemon went away, most likely for a
+/// newer golem: attach to whichever daemon runs now, whatever its build, as
+/// starting one would drain or refuse a newer daemon; start one only if
+/// none does.
+async fn connect(socket: &Path, again: bool) -> Result<tokio::net::UnixStream> {
+    if again {
+        if let Ok(stream) = ipc::attach(socket, &ipc::Identity::current(), ipc::HELLO_TIMEOUT).await
+        {
+            return Ok(stream);
+        }
+    }
+    daemon::connect_or_start(
+        socket,
+        crate::daemon_starter().as_ref(),
+        &daemon::ClientOptions::current(),
+    )
+    .await
 }
 
 fn print_urls(base: &str, runs: &[Indexed], listing: Option<&[history::Run]>) {
