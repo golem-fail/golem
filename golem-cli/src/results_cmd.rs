@@ -67,7 +67,7 @@ pub fn run(args: &ResultsArgs) -> Result<i32> {
     let runs = history::list_runs(&root)
         .with_context(|| format!("listing the runs in {}", root.display()))?;
     if args.latest {
-        let Some(run) = runs.first() else {
+        let Some(run) = latest(&runs) else {
             eprintln!("golem results: no runs in {}", root.display());
             return Ok(1);
         };
@@ -83,6 +83,13 @@ pub fn run(args: &ResultsArgs) -> Result<i32> {
         print!("{}", human(&rows));
     }
     Ok(0)
+}
+
+/// The newest run, passing over sessions: a script that reads the latest
+/// results after `golem run` wants that run's.
+fn latest(runs: &[Run]) -> Option<&Run> {
+    runs.iter()
+        .find(|run| !matches!(history::outcome(&run.path), Outcome::Session { .. }))
 }
 
 struct Row<'a> {
@@ -110,6 +117,7 @@ fn json(rows: &[Row]) -> String {
             let mut run = serde_json::json!({
                 "id": row.run.token,
                 "path": row.run.path.display().to_string(),
+                "kind": if matches!(row.outcome, Outcome::Session { .. }) { "session" } else { "run" },
                 "started_at": started(row.run.started_at)
                     .to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
             });
@@ -126,6 +134,9 @@ fn json(rows: &[Row]) -> String {
                 }
                 Outcome::Running => run["status"] = "running".into(),
                 Outcome::Incomplete => run["status"] = "incomplete".into(),
+                Outcome::Session { open } => {
+                    run["status"] = if open { "open" } else { "closed" }.into();
+                }
             }
             run
         })
@@ -149,6 +160,8 @@ fn human(rows: &[Row]) -> String {
             ),
             Outcome::Running => "running".to_string(),
             Outcome::Incomplete => "incomplete".to_string(),
+            Outcome::Session { open: true } => "session, open".to_string(),
+            Outcome::Session { open: false } => "session".to_string(),
         };
         out.push_str(&format!("{when}  {}  {what}\n", row.run.token));
     }
@@ -258,6 +271,36 @@ mod tests {
     }
 
     #[test]
+    fn sessions_are_listed_as_sessions_and_latest_passes_over_them() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let run = run_at(tmp.path(), 1_000);
+        let token = history::new_token(UNIX_EPOCH + Duration::from_millis(2_000));
+        let (path, lock) = history::begin_session(tmp.path(), &token).expect("begin");
+        let session = Run {
+            token,
+            path,
+            started_at: UNIX_EPOCH + Duration::from_millis(2_000),
+        };
+        let runs = vec![session.clone(), run.clone()];
+        assert_eq!(latest(&runs), Some(&run));
+
+        let rows = [Row::of(&session)];
+        assert!(
+            human(&rows).ends_with("session, open\n"),
+            "{}",
+            human(&rows)
+        );
+        let open: serde_json::Value = serde_json::from_str(&json(&rows)).expect("json");
+        assert_eq!(open["runs"][0]["kind"], "session");
+        assert_eq!(open["runs"][0]["status"], "open");
+        drop(lock);
+        let closed: serde_json::Value =
+            serde_json::from_str(&json(&[Row::of(&session)])).expect("json");
+        assert_eq!(closed["runs"][0]["status"], "closed");
+        assert!(human(&[Row::of(&session)]).ends_with("  session\n"));
+    }
+
+    #[test]
     fn the_json_list_gives_each_runs_id_path_start_and_outcome() {
         let tmp = tempfile::tempdir().expect("tempdir");
         let run = run_at(tmp.path(), 1_765_000_000_000);
@@ -271,6 +314,7 @@ mod tests {
         assert_eq!(entry["id"], run.token.as_str());
         assert_eq!(entry["path"], run.path.display().to_string());
         assert_eq!(entry["started_at"], "2025-12-06T05:46:40.000Z");
+        assert_eq!(entry["kind"], "run");
         assert_eq!(entry["status"], "finished");
         assert_eq!(entry["passed"], 3);
         assert_eq!(entry["failed"], 1);
