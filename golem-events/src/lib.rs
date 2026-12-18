@@ -466,6 +466,15 @@ pub enum EventKind {
         tree_path: Option<String>,
         tree_stats: TreeStats,
     },
+    /// A `--trace` snapshot is on disk: the screen and the UI tree after
+    /// step `after_step`, or before the flow's first step when `None`.
+    /// Sent once the screenshot is written, which for a recorded block is
+    /// after the block ends, when the frames are cut from its recording.
+    TraceCaptured {
+        after_step: Option<u64>,
+        screenshot_path: String,
+        tree_path: String,
+    },
 
     // Substep detail
     Substep(SubstepEvent),
