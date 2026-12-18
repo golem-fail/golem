@@ -674,7 +674,7 @@ pub async fn execute_flow<'a>(
     // sits in the trace/ dir but won't appear in any sidecar. That's
     // fine — pre-flow context is rarely consulted via sidecar.
     if ctx.capture_config.trace && ctx.global_step_index == 0 {
-        if let Err(e) = crate::capture::capture_trace_boundary(
+        match crate::capture::capture_trace_boundary(
             driver,
             ctx.capture_config,
             0,
@@ -688,7 +688,8 @@ pub async fn execute_flow<'a>(
         )
         .await
         {
-            warnings.push(format!("trace boundary 0 capture failed: {e}"));
+            Ok(cap) => ctx.emit(trace_captured(None, &cap.png_path, &cap.json_path)),
+            Err(e) => warnings.push(format!("trace boundary 0 capture failed: {e}")),
         }
     }
     let perf_enabled = flow
@@ -948,7 +949,7 @@ pub async fn execute_flow<'a>(
         ctx.clear_settled_tree();
         // Deferred `--trace` boundary frames for this block: (png target, capture
         // instant). Extracted from the recording at each recording-stop site.
-        let mut deferred_frames: Vec<(std::path::PathBuf, std::time::Instant)> = Vec::new();
+        let mut deferred_frames: Vec<DeferredFrame> = Vec::new();
         let skip_before = match ctx.start_at.take() {
             Some(start) if block.name.as_deref() == Some(start.block.as_str()) => start.step - 1,
             other => {
@@ -1028,6 +1029,7 @@ pub async fn execute_flow<'a>(
                         &mut deferred_frames,
                         a11y_device_dims(ctx.device),
                         record_block.then(|| driver.last_recording_end()).flatten(),
+                        &|kind| ctx.emit(kind),
                     )
                     .await;
                     flush_trace_sidecar(&mut block_trace, ctx.capture_config, &mut warnings);
@@ -1167,12 +1169,15 @@ pub async fn execute_flow<'a>(
                         ) {
                             warnings
                                 .push(format!("trace boundary {step_count} capture failed: {e}"));
-                        } else if let Some(ref mut bt) = block_trace {
-                            bt.boundaries.push(crate::capture::TraceBoundary {
-                                boundary: step_count,
-                                after_step: Some(step_count),
-                                offset_ms: bt.recording_started_at.elapsed().as_millis() as u64,
-                            });
+                        } else {
+                            ctx.emit(trace_captured(Some(step_count), &png, &page));
+                            if let Some(ref mut bt) = block_trace {
+                                bt.boundaries.push(crate::capture::TraceBoundary {
+                                    boundary: step_count,
+                                    after_step: Some(step_count),
+                                    offset_ms: bt.recording_started_at.elapsed().as_millis() as u64,
+                                });
+                            }
                         }
                     }
                 } else {
@@ -1186,7 +1191,7 @@ pub async fn execute_flow<'a>(
                             action: Some(&step.action),
                             wall_clock: &iso8601_now(),
                         },
-                        defer_frames,
+                        defer_frames && block_trace.is_some(),
                     )
                     .await
                     {
@@ -1194,8 +1199,21 @@ pub async fn execute_flow<'a>(
                             // When deferred, remember this boundary's PNG target +
                             // capture time so the frame is pulled from the recording
                             // post-block (end-anchored on the recording's stop).
-                            if defer_frames {
-                                deferred_frames.push((cap.png_path, std::time::Instant::now()));
+                            // Only a block whose recording started has a video to
+                            // cut the frame from; any other was captured live.
+                            if defer_frames && block_trace.is_some() {
+                                deferred_frames.push(DeferredFrame {
+                                    after_step: step_count,
+                                    png: cap.png_path,
+                                    tree: cap.json_path,
+                                    captured: std::time::Instant::now(),
+                                });
+                            } else {
+                                ctx.emit(trace_captured(
+                                    Some(step_count),
+                                    &cap.png_path,
+                                    &cap.json_path,
+                                ));
                             }
                             if let Some(ref mut bt) = block_trace {
                                 bt.boundaries.push(crate::capture::TraceBoundary {
@@ -1299,6 +1317,7 @@ pub async fn execute_flow<'a>(
                         &mut deferred_frames,
                         a11y_device_dims(ctx.device),
                         record_block.then(|| driver.last_recording_end()).flatten(),
+                        &|kind| ctx.emit(kind),
                     )
                     .await;
                     flush_trace_sidecar(&mut block_trace, ctx.capture_config, &mut warnings);
@@ -1392,6 +1411,7 @@ pub async fn execute_flow<'a>(
             &mut deferred_frames,
             a11y_device_dims(ctx.device),
             recording_stopped_at,
+            &|kind| ctx.emit(kind),
         )
         .await;
         flush_trace_sidecar(&mut block_trace, ctx.capture_config, &mut warnings);
@@ -2073,9 +2093,10 @@ fn iso8601_now() -> String {
 /// Failures are best-effort — a missing forensic frame must not fail a flow.
 async fn extract_deferred_trace_frames(
     recording_path: Option<&str>,
-    deferred: &mut Vec<(std::path::PathBuf, std::time::Instant)>,
+    deferred: &mut Vec<DeferredFrame>,
     device_dims: Option<(u32, u32)>,
     recording_end: Option<std::time::Instant>,
+    emit: &(dyn Fn(golem_events::EventKind) + Sync),
 ) {
     let Some(mp4) = recording_path else {
         deferred.clear();
@@ -2086,15 +2107,43 @@ async fn extract_deferred_trace_frames(
     // our own ~800ms moov flush + adb pull and rewind every frame into the
     // prior motion. Fall back to now only if it wasn't supplied.
     let stop = recording_end.unwrap_or_else(std::time::Instant::now);
-    for (png_path, captured) in deferred.drain(..) {
-        let before = stop.saturating_duration_since(captured).as_secs_f64();
-        let _ = crate::capture::write_recording_frame_png(
+    for frame in deferred.drain(..) {
+        let before = stop.saturating_duration_since(frame.captured).as_secs_f64();
+        let written = crate::capture::write_recording_frame_png(
             std::path::Path::new(mp4),
-            &png_path,
+            &frame.png,
             before,
             device_dims,
         )
         .await;
+        if written.is_ok() {
+            emit(trace_captured(
+                Some(frame.after_step),
+                &frame.png,
+                &frame.tree,
+            ));
+        }
+    }
+}
+
+/// A `--trace` boundary whose screenshot is cut from the block's recording
+/// once the block ends.
+struct DeferredFrame {
+    after_step: u64,
+    png: std::path::PathBuf,
+    tree: std::path::PathBuf,
+    captured: std::time::Instant,
+}
+
+fn trace_captured(
+    after_step: Option<u64>,
+    png: &std::path::Path,
+    tree: &std::path::Path,
+) -> golem_events::EventKind {
+    golem_events::EventKind::TraceCaptured {
+        after_step,
+        screenshot_path: png.to_string_lossy().into_owned(),
+        tree_path: tree.to_string_lossy().into_owned(),
     }
 }
 
