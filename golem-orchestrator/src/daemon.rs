@@ -740,6 +740,61 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_tab_that_shows_a_run_keeps_the_daemon_up_until_it_closes() {
+        let dir = short_tempdir();
+        let socket = socket_in(&dir);
+        let config = dir.path().join("config.toml");
+        std::fs::write(&config, "[viewer]\nbind = \"127.0.0.1:0\"\n").expect("config");
+        // nextest runs each test in its own process.
+        std::env::set_var("GOLEM_CONFIG", &config);
+        let run_dir = dir.path().join("run");
+        let token = golem_report::history::new_token(std::time::SystemTime::now());
+        golem_report::run_index::write_token(&run_dir, &token).expect("token");
+        std::fs::write(run_dir.join("events.jsonl"), "{}\n").expect("log");
+        let mut index = golem_report::run_index::Index::default();
+        index.insert(&run_dir, &token);
+        index
+            .save(&crate::viewer::index_path(&socket))
+            .expect("index");
+
+        let daemon = tokio::spawn({
+            let socket = socket.clone();
+            async move { run(&socket, Duration::from_millis(300)).await }
+        });
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while ipc::try_connect(&socket).await.is_err() {
+            assert!(tokio::time::Instant::now() < deadline, "daemon SHALL start");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let stream = ipc::attach(&socket, &ipc::Identity::current(), ipc::HELLO_TIMEOUT)
+            .await
+            .expect("attach");
+        let reply = ipc::request(stream, &serde_json::json!({"type": "viewer"}))
+            .await
+            .expect("viewer");
+        let base = reply["base_url"].as_str().expect("base_url").to_string();
+        let tab = golem_common::http::client()
+            .get(format!("{base}/{token}/events"))
+            .send()
+            .await
+            .expect("open the stream");
+        assert_eq!(tab.status().as_u16(), 200);
+
+        tokio::time::sleep(Duration::from_millis(1200)).await;
+        assert!(
+            !daemon.is_finished(),
+            "the daemon SHALL stay up while a tab is open"
+        );
+
+        drop(tab);
+        tokio::time::timeout(Duration::from_secs(5), daemon)
+            .await
+            .expect("the daemon SHALL exit once the tab closes and the grace passes")
+            .expect("daemon task")
+            .expect("clean exit");
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_client_after_idle_exit_starts_a_new_daemon() {
         let dir = short_tempdir();
         let socket = socket_in(&dir);
