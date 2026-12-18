@@ -39,8 +39,7 @@ fn embed_viewer_assets(manifest_dir: &Path, out_dir: &Path) {
         fs::write(&gz_path, gz.finish().expect("gzip a viewer asset"))
             .expect("write a gzipped viewer asset");
         table.push_str(&format!(
-            "    Asset {{ path: {rel:?}, raw: include_bytes!({:?}), gzip: include_bytes!({:?}) }},\n",
-            source.display().to_string(),
+            "    Asset {{ path: {rel:?}, gzip: include_bytes!({:?}) }},\n",
             gz_path.display().to_string(),
         ));
     }
