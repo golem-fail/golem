@@ -42,6 +42,9 @@ pub enum Commands {
     InstallScript(InstallScriptArgs),
     /// List the runs kept in .golem/results/, newest first
     Results(ResultsArgs),
+    /// Show runs in a browser: print each run's URL and keep the daemon
+    /// serving them. With no RUN, list the runs with their URLs
+    Serve(ServeArgs),
     /// Inspect the persistent install cache
     Cache(CacheArgs),
     /// Read the embedded audit out of an annotated a11y screenshot: list the
@@ -96,6 +99,22 @@ pub struct ResultsArgs {
     /// Print the list as JSON
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(clap::Args, Debug)]
+pub struct ServeArgs {
+    /// A run: its id as `golem results` lists it, a unique prefix of one, or
+    /// the folder of an `--output-dir` run
+    #[arg(value_name = "RUN", conflicts_with = "latest")]
+    pub runs: Vec<String>,
+
+    /// Serve the newest run in .golem/results/, passing over sessions
+    #[arg(long)]
+    pub latest: bool,
+
+    /// Stop after this many seconds with no browser tab showing a run
+    #[arg(long, value_name = "SECS", default_value_t = 1800)]
+    pub idle_timeout: u64,
 }
 
 #[derive(clap::Args, Debug)]
