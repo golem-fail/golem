@@ -890,7 +890,7 @@ impl SuiteRunner {
             };
             let flow = pf.flow.clone();
             let path = pf.path.clone();
-            handle_paths.push(path.clone());
+            handle_paths.push((path.clone(), run_number));
             let slots = run.slots.clone();
 
             let rm = resource_mgr.clone();
@@ -1044,7 +1044,7 @@ impl SuiteRunner {
         let mut handles = handles.into_iter();
         let mut handle_paths = handle_paths.into_iter();
         while let Some(mut handle) = handles.next() {
-            let handle_path = handle_paths.next();
+            let (handle_path, handle_run) = handle_paths.next().unzip();
             let joined = tokio::select! {
                 joined = &mut handle => joined,
                 () = cancelled(&mut cancel) => {
@@ -1075,6 +1075,7 @@ impl SuiteRunner {
                             flow_name: flow_name.clone(),
                             reason: format!("Task panicked: {e}"),
                             code: golem_events::FailureCode::Uncoded,
+                            flow_run: handle_run,
                         },
                     );
                     reports_with_group.push((
@@ -1442,6 +1443,7 @@ struct FlowRunTarget {
 /// A flow that fails before it reaches a device.
 struct CouldNotRun<'a> {
     flow_name: String,
+    number: usize,
     path: &'a Path,
     seed: Option<u64>,
     start: Instant,
@@ -1462,6 +1464,7 @@ fn could_not_run(
             flow_name: flow.flow_name.clone(),
             reason: reason.clone(),
             code,
+            flow_run: Some(flow.number),
         },
     );
     FlowReport {
@@ -1600,6 +1603,7 @@ async fn execute_flow_run(
             golem_events::EventKind::FlowSkipped {
                 flow_name: flow_name.clone(),
                 reason: reason.clone(),
+                flow_run: Some(number),
             },
         );
         return vec![coverage_skip_report(flow_name, &slots, cfg.seed, start)];
@@ -1621,6 +1625,7 @@ async fn execute_flow_run(
                 &event_tx,
                 CouldNotRun {
                     flow_name,
+                    number,
                     path: &path,
                     seed: cfg.seed,
                     start,
@@ -1698,6 +1703,7 @@ async fn execute_flow_run(
             &event_tx,
             CouldNotRun {
                 flow_name,
+                number,
                 path: &path,
                 seed: cfg.seed,
                 start,
@@ -1719,6 +1725,7 @@ async fn execute_flow_run(
             golem_events::EventKind::FlowSkipped {
                 flow_name: flow_name.clone(),
                 reason: reason.clone(),
+                flow_run: Some(number),
             },
         );
         return vec![coverage_skip_report(flow_name, &slots, cfg.seed, start)];
@@ -4270,6 +4277,7 @@ async fn run_flow_on_device(
                     flow_name: flow_name.clone(),
                     reason: reason.clone(),
                     code: golem_events::FailureCode::ParseMissingParam,
+                    flow_run: Some(number),
                 });
                 return FlowReport {
                     flow_name,
@@ -4309,6 +4317,7 @@ async fn run_flow_on_device(
                     flow_name: flow_name.clone(),
                     reason: reason.clone(),
                     code: golem_events::FailureCode::AppInstallFailed,
+                    flow_run: Some(number),
                 });
                 return FlowReport {
                     flow_name,
@@ -4345,6 +4354,7 @@ async fn run_flow_on_device(
                     flow_name: flow_name.clone(),
                     reason: reason.clone(),
                     code: golem_events::FailureCode::AppInstallScriptNotFound,
+                    flow_run: Some(number),
                 });
                 return FlowReport {
                     flow_name,
@@ -4444,6 +4454,7 @@ async fn run_flow_on_device(
                     flow_name: flow_name.clone(),
                     reason: reason.clone(),
                     code: golem_events::FailureCode::AppInstallFailed,
+                    flow_run: Some(number),
                 });
                 return FlowReport {
                     flow_name,

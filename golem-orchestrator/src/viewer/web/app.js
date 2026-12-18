@@ -3,7 +3,9 @@ import {
   createModel,
   frames,
   latestScreenshot,
+  overallStatus,
   runStatus,
+  title,
 } from "./model.mjs";
 
 const model = createModel();
@@ -11,6 +13,20 @@ const model = createModel();
 // open install logs, and the frame each lane is scrubbed to (none = follow
 // the latest).
 const ui = { openLogs: new Set(), scrub: new Map() };
+// The run's id, as `golem results` lists it, and each failure code's
+// fragment (`F404`); the events carry neither.
+let runId = null;
+let shortId = null;
+let codes = {};
+fetch("run")
+  .then((r) => (r.ok ? r.json() : null))
+  .then((info) => {
+    runId = info?.id ?? null;
+    shortId = info?.short ?? runId;
+    codes = info?.codes ?? {};
+    schedule();
+  })
+  .catch(() => {});
 
 const root = document.getElementById("run");
 const header = el("header", "summary");
@@ -59,6 +75,46 @@ function render() {
   renderRuns();
 }
 
+const MARK = { running: "●", passed: "✓", failed: "✗" };
+
+// The words the CLI prints, so the page and a terminal read alike. A word
+// the CLI has none for is no longer than the CLI's own, and every badge in
+// a column is as wide as its longest word, so nothing moves as one changes.
+const FLOW_WORDS = {
+  planned: "PLAN",
+  running: "RUN",
+  passed: "PASS",
+  failed: "FAIL",
+  skipped: "SKIP",
+  "not run": "NOT RUN",
+};
+const STEP_WORDS = {
+  running: "…",
+  passed: "ok",
+  failed: "NG",
+  warning: "WARN",
+  skipped: "SKIP",
+  ignored: "SKIP",
+};
+const INSTALL_WORDS = {
+  running: "…",
+  passed: "installed",
+  failed: "failed",
+  skipped: "skipped",
+};
+
+function badge(kind, words, status) {
+  return el("span", `badge ${kind} ${status}`, words[status] ?? status);
+}
+
+/** A failure code as the CLI prints it (`EF404`): an error's, or with
+ * `warning` a warning's. A code the page has no fragment for shows as
+ * events name it. */
+function codeText(code, warning = false) {
+  const fragment = codes[code];
+  return fragment ? `${warning ? "W" : "E"}${fragment}` : String(code);
+}
+
 function renderHeader() {
   const finished = model.suite.finished;
   const all = [...model.runs.values()];
@@ -77,12 +133,58 @@ function renderHeader() {
     parts.push(`${counts.running} running, ${counts.passed} passed, ${counts.failed} failed`);
   }
   const state = finished ? "finished" : connected ? "live" : "reconnecting";
+  const name = title(model);
+  document.title = `${MARK[overallStatus(model)]} ${name} — golem`;
   replace(
     header,
-    el("h1", null, "golem run"),
-    el("span", `badge ${state}`, state),
+    el("h1", null, name),
+    model.startedAt !== null ? el("span", "muted", startTime(model.startedAt)) : "",
+    el("span", `badge state ${state}`, state),
     el("span", "muted", parts.join(" ")),
+    runId ? idButton() : "",
   );
+}
+
+// Kept across renders so its "copied" note isn't wiped by the next event.
+let idNode = null;
+function idButton() {
+  if (!idNode) {
+    idNode = el("button", "run-id", shortId);
+    idNode.title = `${runId}: click to copy`;
+    idNode.addEventListener("click", async () => {
+      idNode.textContent = (await copy(runId)) ? "copied" : runId;
+      setTimeout(() => {
+        idNode.textContent = shortId;
+      }, 1500);
+    });
+  }
+  return idNode;
+}
+
+/** Put `text` on the clipboard. The Clipboard API needs a secure page,
+ * which a daemon reached by its LAN address isn't, so fall back to a
+ * selection and the older copy command. */
+async function copy(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const area = el("textarea", "offscreen", text);
+    document.body.append(area);
+    area.select();
+    const ok = document.execCommand("copy");
+    area.remove();
+    return ok;
+  }
+}
+
+/** When the run started: the time alone today, else with the date. */
+function startTime(ms) {
+  const at = new Date(ms);
+  const today = new Date().toDateString() === at.toDateString();
+  return today
+    ? at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : at.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 }
 
 function renderNotices() {
@@ -105,7 +207,7 @@ function renderInstalls() {
     const title = el(
       "div",
       "install-title",
-      el("span", `badge ${install.status}`, install.status),
+      badge("install", INSTALL_WORDS, install.status),
       ` ${install.app} on ${install.target}`,
       install.durationMs !== null ? el("span", "muted", ` ${duration(install.durationMs)}`) : "",
     );
@@ -148,10 +250,19 @@ function renderRuns() {
       el(
         "h2",
         null,
-        el("span", `badge ${status}`, status),
+        badge("flow", FLOW_WORDS, status),
         ` ${typeof run.key === "number" ? `#${run.key} ` : ""}${run.label ?? run.flowName ?? ""}`,
       ),
     );
+    if (run.unrun) {
+      card.append(
+        el(
+          "div",
+          run.unrun.status === "failed" ? "message" : "muted",
+          run.unrun.code ? `${codeText(run.unrun.code)}: ${run.unrun.reason}` : run.unrun.reason,
+        ),
+      );
+    }
     const lanes = el("div", "lanes");
     for (const key of run.lanes) lanes.append(laneCard(model.lanes.get(key)));
     card.append(lanes);
@@ -215,8 +326,9 @@ function createLaneCard(lane) {
     current = next;
     replace(
       title,
-      el("span", `badge ${next.status}`, next.status),
+      badge("flow", FLOW_WORDS, next.status),
       ` ${next.device}`,
+      next.code ? el("span", "code", ` ${codeText(next.code)}`) : "",
       next.durationMs !== null ? el("span", "muted", ` ${duration(next.durationMs)}`) : "",
     );
     const list = frames(next);
@@ -254,12 +366,15 @@ function createLaneCard(lane) {
       const item = el(
         "li",
         `step ${step.status}${step.index === shown ? " current" : ""}`,
-        el("span", `badge ${step.status}`, step.status),
+        badge("step", STEP_WORDS, step.status),
         ` ${step.index}. ${step.block} · ${step.action}`,
         step.selector ? el("span", "muted", ` ${step.selector}`) : "",
         step.durationMs !== null ? el("span", "muted", ` ${duration(step.durationMs)}`) : "",
       );
-      if (step.message) item.append(el("div", "message", step.code ? `${step.code}: ${step.message}` : step.message));
+      if (step.message) {
+        const code = step.code ? `${codeText(step.code, step.status === "warning")}: ` : "";
+        item.append(el("div", `message ${step.status}`, `${code}${step.message}`));
+      }
       if (next.frames.has(step.index)) {
         item.classList.add("has-frame");
         item.addEventListener("click", () => select(step.index));

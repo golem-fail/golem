@@ -65,13 +65,56 @@ h3 {
 .muted {
   color: var(--muted);
 }
+.run-id {
+  margin-left: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8rem;
+  color: var(--muted);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 0.3rem;
+  padding: 0.1rem 0.4rem;
+  cursor: pointer;
+}
+.run-id:hover {
+  color: var(--fg);
+}
+.offscreen {
+  position: fixed;
+  left: -9999px;
+}
 .badge {
   display: inline-block;
-  padding: 0 0.4rem;
+  padding: 0 0.3rem;
   border-radius: 0.6rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.75rem;
   font-weight: 600;
+  text-align: center;
   border: 1px solid currentColor;
+  color: var(--muted);
+}
+.badge.flow {
+  min-width: 7ch;
+}
+.badge.step {
+  min-width: 4ch;
+}
+.badge.install {
+  min-width: 9ch;
+}
+.badge.state {
+  min-width: 12ch;
+}
+.code {
+  color: var(--fail);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.85rem;
+}
+.message.warning {
+  color: var(--warn);
+}
+.message.ignored {
   color: var(--muted);
 }
 .badge.passed,
@@ -82,6 +125,7 @@ h3 {
   color: var(--fail);
 }
 .badge.warning,
+.badge.flow.skipped,
 .badge.reconnecting {
   color: var(--warn);
 }

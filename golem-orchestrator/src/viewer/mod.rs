@@ -147,6 +147,10 @@ impl Drop for LiveRun {
     }
 }
 
+/// The shortest a run's short id gets: its start time to about the second,
+/// so it reads the same however few runs there are.
+pub const SHORT_ID_MIN: usize = 8;
+
 impl Runs {
     /// The index at `path`, cleaned of the entries that no longer name a
     /// run.
@@ -187,6 +191,30 @@ impl Runs {
         self.state
             .lock()
             .is_ok_and(|state| state.live.contains_key(token))
+    }
+
+    /// The shortest start of `token`, at least [`SHORT_ID_MIN`] long, that
+    /// no other indexed run's token shares: what `golem serve` takes for it.
+    pub fn short_id(&self, token: &str) -> String {
+        let Ok(state) = self.state.lock() else {
+            return token.to_string();
+        };
+        let longest_shared = state
+            .index
+            .entries()
+            .map(|(_, other)| other)
+            .filter(|other| *other != token)
+            .map(|other| {
+                other
+                    .bytes()
+                    .zip(token.bytes())
+                    .take_while(|(a, b)| a == b)
+                    .count()
+            })
+            .max()
+            .unwrap_or(0);
+        let len = (longest_shared + 1).max(SHORT_ID_MIN).min(token.len());
+        token[..len].to_string()
     }
 
     /// The folder of the run `token`, if the token names one and is valid at
@@ -235,6 +263,21 @@ mod tests {
 
     fn runs_in(tmp: &tempfile::TempDir) -> Arc<Runs> {
         Runs::open(tmp.path().join("golem.viewer.json"), run_index::DEFAULT_TTL)
+    }
+
+    #[test]
+    fn a_short_id_is_the_shortest_unshared_start_of_a_token() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let runs = runs_in(&tmp);
+        let t = |s: &str| format!("{s:0<36}");
+        let alone = t("01ma3szr2d5q3w93");
+        let _a = runs.begin(&tmp.path().join("a"), &alone).expect("begin");
+        assert_eq!(runs.short_id(&alone), &alone[..SHORT_ID_MIN], "at least 8");
+        // Another run started in the same millisecond: they share 13.
+        let peer = t("01ma3szr2d5q3x");
+        let _b = runs.begin(&tmp.path().join("b"), &peer).expect("begin");
+        assert_eq!(runs.short_id(&alone), &alone[..14]);
+        assert_eq!(runs.short_id(&peer), &peer[..14]);
     }
 
     #[test]

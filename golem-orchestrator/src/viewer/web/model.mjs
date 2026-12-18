@@ -16,12 +16,18 @@ export function createModel() {
     openInstall: new Map(),
     notices: [],
     lastSeq: 0,
+    // The run's first event, in ms since the epoch.
+    startedAt: null,
   };
 }
 
 /** Fold one event (a parsed `events.jsonl` line) into `model`. */
 export function apply(model, event) {
   model.lastSeq = Math.max(model.lastSeq, event.seq ?? 0);
+  const nanos = event.wall_time_unix_nanos;
+  if (nanos && (model.startedAt === null || nanos / 1e6 < model.startedAt)) {
+    model.startedAt = nanos / 1e6;
+  }
   const device = event.device_id;
   const kind = event.kind;
   if (typeof kind === "string") return;
@@ -30,11 +36,21 @@ export function apply(model, event) {
   const handler = HANDLERS[name];
   if (handler) handler(model, device, body, event);
   else if (NOTICES[name]) notice(model, device, name, NOTICES[name](body));
+  if (UNRUN[name] && body.flow_run != null) {
+    const run = runFor(model, body.flow_run);
+    if (!run.name) run.name = body.flow_name;
+    run.unrun = { status: UNRUN[name], reason: body.reason, code: body.code ?? null };
+  }
 }
 
+// A flow run that did not run: skipped on purpose, or stopped by a
+// failure before it could start. Without a run number (an older log) it
+// can't be placed on its run, so it is listed as a notice.
+const UNRUN = { FlowSkipped: "skipped", FlowCouldNotRun: "failed" };
+
 const NOTICES = {
-  FlowSkipped: (b) => `${b.flow_name}: ${b.reason}`,
-  FlowCouldNotRun: (b) => `${b.flow_name}: ${b.reason}`,
+  FlowSkipped: (b) => (b.flow_run == null ? `${b.flow_name}: ${b.reason}` : undefined),
+  FlowCouldNotRun: (b) => (b.flow_run == null ? `${b.flow_name}: ${b.reason}` : undefined),
   FlowParseFailed: (b) => `${b.path}: ${b.error}`,
   SlotSetupFailed: (b) => `${b.slot_label}: ${b.reason}`,
   HostDiagnostic: (b) => b.message,
@@ -46,6 +62,7 @@ const NOTICES = {
 };
 
 function notice(model, device, kind, text) {
+  if (text === undefined && UNRUN[kind]) return;
   model.notices.push({ device, kind, text: text ?? kind });
 }
 
@@ -56,6 +73,9 @@ const HANDLERS = {
       if (!m) continue;
       const run = runFor(model, Number(m[1]));
       run.label = m[2];
+      // "<name>: <devices> apps=[…]"; a name may itself hold ": ".
+      const cut = m[2].lastIndexOf(": ");
+      run.name = cut > 0 ? m[2].slice(0, cut) : m[2];
     }
     model.suite.planned = body.flow_runs ?? [];
   },
@@ -74,6 +94,7 @@ const HANDLERS = {
     const run = runFor(model, runKey);
     run.flowName = body.flow_name;
     if (!run.label) run.label = body.flow_name;
+    if (!run.name) run.name = body.flow_name;
     const lane = newLane(model, `${event.seq}`, device, run.key);
     lane.flowName = body.flow_name;
     lane.repeat = body.repeat ?? null;
@@ -205,7 +226,7 @@ function installKey(device, app) {
 function runFor(model, key) {
   let run = model.runs.get(key);
   if (!run) {
-    run = { key, label: null, flowName: null, lanes: [] };
+    run = { key, label: null, name: null, flowName: null, lanes: [], unrun: null };
     model.runs.set(key, run);
   }
   return run;
@@ -262,10 +283,30 @@ const STATUS = {
 /** A run's status, from its lanes: `planned` before any starts. */
 export function runStatus(model, run) {
   const lanes = run.lanes.map((k) => model.lanes.get(k));
-  if (lanes.length === 0) return model.suite.finished ? "not run" : "planned";
+  if (run.unrun?.status === "failed") return "failed";
+  if (lanes.length === 0) {
+    if (run.unrun) return run.unrun.status;
+    return model.suite.finished ? "not run" : "planned";
+  }
   if (lanes.some((l) => l.status === "failed")) return "failed";
   if (lanes.every((l) => l.status === "passed")) return "passed";
   return "running";
+}
+
+/** What the run is, for its page's heading and tab: the flow's name, or
+ * how many flows a suite of several ran. */
+export function title(model) {
+  const names = new Set([...model.runs.values()].map((r) => r.name).filter(Boolean));
+  if (names.size === 1) return [...names][0];
+  if (names.size > 1) return `${names.size} flows`;
+  return model.lanes.size ? "Session" : "Run";
+}
+
+/** The whole run's status: `running` until the suite ends. */
+export function overallStatus(model) {
+  const finished = model.suite.finished;
+  if (!finished) return "running";
+  return finished.failed > 0 ? "failed" : "passed";
 }
 
 /** A lane's `--trace` frames, in step order. */
@@ -288,6 +329,8 @@ export function summary(model) {
     key: run.key,
     label: run.label,
     status: runStatus(model, run),
+    reason: run.unrun?.reason ?? null,
+    code: run.unrun?.code ?? null,
     lanes: run.lanes.map((k) => laneSummary(model.lanes.get(k))),
   }));
   const sessions = [...model.lanes.values()]
@@ -304,6 +347,9 @@ export function summary(model) {
     })),
     notices: model.notices.map((n) => n.kind),
     finished: model.suite.finished,
+    title: title(model),
+    status: overallStatus(model),
+    startedAt: model.startedAt,
   };
 }
 
