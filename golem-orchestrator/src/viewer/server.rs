@@ -1,0 +1,664 @@
+//! The run viewer's HTTP server: each run at `/<token>/`, and its events as
+//! server-sent events at `/<token>/events`.
+//!
+//! Every route needs a token, and every token resolves through
+//! [`Runs::resolve`], so a path that is not a valid token gets the same 404
+//! as an unknown one. The events come from the run's `events.jsonl`, where
+//! secrets are already masked, not from the run's event channel: the file
+//! serves a live run, a finished one and one from before a daemon restart
+//! alike, and its line numbers are the SSE ids a reconnecting tab resumes
+//! from.
+
+use std::collections::VecDeque;
+use std::convert::Infallible;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use anyhow::{Context, Result};
+use axum::extract::{Path as UrlPath, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use axum::Router;
+use golem_report::event_log;
+use golem_report::run_index;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
+
+use super::Runs;
+
+/// The port the viewer listens on unless `[viewer] bind` says otherwise. A
+/// fixed port keeps a run's URL working after the daemon restarts.
+pub const DEFAULT_PORT: u16 = 7777;
+
+/// How often an open stream looks for new lines in `events.jsonl`.
+const POLL: Duration = Duration::from_millis(250);
+
+/// How often an idle stream sends a comment, so that a closed tab fails a
+/// write and its stream ends.
+const KEEP_ALIVE: Duration = Duration::from_secs(15);
+
+/// The viewer server: bound on first use, then up until the daemon exits.
+pub struct Viewer {
+    runs: Arc<Runs>,
+    bind: Option<SocketAddr>,
+    viewers: Arc<AtomicU32>,
+    bound: tokio::sync::Mutex<Option<Bound>>,
+}
+
+struct Bound {
+    started: Started,
+    task: tokio::task::JoinHandle<()>,
+}
+
+/// Where the server listens, and what a user should know about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Started {
+    /// The URL a run's token is appended to, with no trailing slash.
+    pub base_url: String,
+    pub warnings: Vec<String>,
+}
+
+impl Viewer {
+    pub fn new(runs: Arc<Runs>, bind: Option<SocketAddr>) -> Self {
+        Self {
+            runs,
+            bind,
+            viewers: Arc::default(),
+            bound: tokio::sync::Mutex::default(),
+        }
+    }
+
+    /// The runs this server shows.
+    pub fn runs(&self) -> &Arc<Runs> {
+        &self.runs
+    }
+
+    /// Start the server if it is not up yet.
+    pub async fn start(&self) -> Result<Started> {
+        let mut bound = self.bound.lock().await;
+        if let Some(b) = bound.as_ref() {
+            return Ok(b.started.clone());
+        }
+        let (listener, warnings) = bind(self.bind).await?;
+        let addr = listener
+            .local_addr()
+            .context("reading the viewer's address")?;
+        let app = router(Arc::new(Shared {
+            runs: self.runs.clone(),
+            hosts: allowed_hosts(addr),
+            viewers: self.viewers.clone(),
+        }));
+        let task = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        let started = Started {
+            base_url: base_url(addr),
+            warnings,
+        };
+        eprintln!("  [viewer] serving runs on {addr}");
+        *bound = Some(Bound {
+            started: started.clone(),
+            task,
+        });
+        Ok(started)
+    }
+
+    /// How many event streams are open: one per tab that shows a run.
+    pub fn viewers(&self) -> u32 {
+        self.viewers.load(Ordering::Acquire)
+    }
+}
+
+impl Drop for Viewer {
+    fn drop(&mut self) {
+        if let Some(b) = self.bound.get_mut().take() {
+            b.task.abort();
+        }
+    }
+}
+
+async fn bind(config: Option<SocketAddr>) -> Result<(tokio::net::TcpListener, Vec<String>)> {
+    let mut warnings = Vec::new();
+    let listener = match config {
+        Some(addr) => {
+            let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| {
+                format!(
+                    "the viewer cannot listen on {addr} ([viewer] bind in ~/.golem/config.toml)"
+                )
+            })?;
+            if !addr.ip().is_loopback() {
+                warnings.push(format!(
+                    "the viewer listens on {addr}, beyond this machine: anyone who can reach it \
+                     and has a run's URL can watch that run, over plain HTTP"
+                ));
+            }
+            listener
+        }
+        None => match tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, DEFAULT_PORT)).await {
+            Ok(listener) => listener,
+            Err(e) if e.kind() == std::io::ErrorKind::AddrInUse => {
+                let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+                let port = listener.local_addr()?.port();
+                warnings.push(format!(
+                    "port {DEFAULT_PORT} is in use, so the viewer is on port {port}, and its URLs \
+                     change when the daemon restarts; set [viewer] bind in ~/.golem/config.toml \
+                     to pick a port"
+                ));
+                listener
+            }
+            Err(e) => return Err(e).context("the viewer cannot listen on loopback"),
+        },
+    };
+    Ok((listener, warnings))
+}
+
+fn base_url(addr: SocketAddr) -> String {
+    if addr.ip().is_unspecified() {
+        format!("http://127.0.0.1:{}", addr.port())
+    } else {
+        format!("http://{addr}")
+    }
+}
+
+/// The `Host` values the server answers: its own address, and `localhost`
+/// on loopback. A web page that points its own domain at 127.0.0.1 (DNS
+/// rebinding) sends its own name and is refused. `None` when bound to every
+/// address, where any name can reach it: the user chose that, and was warned.
+fn allowed_hosts(addr: SocketAddr) -> Option<Vec<String>> {
+    if addr.ip().is_unspecified() {
+        return None;
+    }
+    let port = addr.port();
+    let mut hosts = vec![addr.to_string()];
+    if addr.ip().is_loopback() {
+        hosts.push(format!("localhost:{port}"));
+    }
+    Some(hosts)
+}
+
+struct Shared {
+    runs: Arc<Runs>,
+    hosts: Option<Vec<String>>,
+    viewers: Arc<AtomicU32>,
+}
+
+impl Shared {
+    /// The folder of `token`, or the status that refuses the request.
+    fn folder(&self, headers: &HeaderMap, token: &str) -> Result<PathBuf, StatusCode> {
+        if let Some(hosts) = &self.hosts {
+            let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
+            if !host.is_some_and(|h| hosts.iter().any(|a| a == h)) {
+                return Err(StatusCode::FORBIDDEN);
+            }
+        }
+        self.runs
+            .resolve(token, SystemTime::now())
+            .ok_or(StatusCode::NOT_FOUND)
+    }
+}
+
+fn not_found() -> Response {
+    refuse(StatusCode::NOT_FOUND)
+}
+
+fn refuse(status: StatusCode) -> Response {
+    let text = status
+        .canonical_reason()
+        .unwrap_or("refused")
+        .to_lowercase();
+    (status, format!("{text}\n")).into_response()
+}
+
+fn router(shared: Arc<Shared>) -> Router {
+    Router::new()
+        .route("/{token}", get(to_page))
+        .route("/{token}/", get(page))
+        .route("/{token}/events", get(events))
+        .fallback(|| async { not_found() })
+        .with_state(shared)
+}
+
+async fn to_page(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    UrlPath(token): UrlPath<String>,
+) -> Response {
+    if let Err(refused) = shared.folder(&headers, &token) {
+        return refuse(refused);
+    }
+    (
+        StatusCode::MOVED_PERMANENTLY,
+        [(header::LOCATION, format!("/{token}/"))],
+    )
+        .into_response()
+}
+
+/// Until the run pages (#625), each event as a line of JSON.
+const PAGE: &str = r#"<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>golem run</title>
+<pre id="log"></pre>
+<script>
+const log = document.getElementById("log");
+new EventSource("events").onmessage = (e) => {
+  log.textContent += e.lastEventId + " " + e.data + "\n";
+};
+</script>
+"#;
+
+async fn page(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    UrlPath(token): UrlPath<String>,
+) -> Response {
+    if let Err(refused) = shared.folder(&headers, &token) {
+        return refuse(refused);
+    }
+    let mut response = PAGE.into_response();
+    let h = response.headers_mut();
+    h.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/html; charset=utf-8"),
+    );
+    // The token is the URL's secret: keep it out of other sites' logs.
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+async fn events(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    UrlPath(token): UrlPath<String>,
+) -> Response {
+    let folder = match shared.folder(&headers, &token) {
+        Ok(folder) => folder,
+        Err(refused) => return refuse(refused),
+    };
+    let after = headers
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .unwrap_or(0);
+    let tail = Tail {
+        folder,
+        token,
+        offset: 0,
+        line: 0,
+        after,
+        pending: VecDeque::new(),
+        _presence: Presence::new(&shared.viewers),
+    };
+    let stream = futures_util::stream::unfold(tail, |mut tail| async move {
+        loop {
+            if let Some((seq, data)) = tail.pending.pop_front() {
+                let event = Event::default().id(seq.to_string()).data(data);
+                return Some((Ok::<_, Infallible>(event), tail));
+            }
+            match tail.read().await {
+                Read::More => {}
+                Read::Nothing => tokio::time::sleep(POLL).await,
+                Read::End => return None,
+            }
+        }
+    });
+    Sse::new(stream)
+        .keep_alive(KeepAlive::new().interval(KEEP_ALIVE))
+        .into_response()
+}
+
+/// Counts an open event stream while it lives.
+struct Presence(Arc<AtomicU32>);
+
+impl Presence {
+    fn new(viewers: &Arc<AtomicU32>) -> Self {
+        viewers.fetch_add(1, Ordering::AcqRel);
+        Self(viewers.clone())
+    }
+}
+
+impl Drop for Presence {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// A stream's place in a run's `events.jsonl`.
+struct Tail {
+    folder: PathBuf,
+    token: String,
+    /// Bytes read so far, up to the end of the last whole line.
+    offset: u64,
+    /// Lines read so far: the `seq` of the last one.
+    line: u64,
+    /// The last id the tab has; lines up to it are skipped.
+    after: u64,
+    pending: VecDeque<(u64, String)>,
+    _presence: Presence,
+}
+
+enum Read {
+    More,
+    Nothing,
+    /// The folder is another run's now, or its log was replaced.
+    End,
+}
+
+impl Tail {
+    async fn read(&mut self) -> Read {
+        let path = self.folder.join(event_log::FILE_NAME);
+        let mut file = match tokio::fs::File::open(&path).await {
+            Ok(file) => file,
+            Err(_) => return Read::Nothing,
+        };
+        let len = file.metadata().await.map_or(0, |m| m.len());
+        if len < self.offset {
+            return Read::End;
+        }
+        if len == self.offset {
+            return Read::Nothing;
+        }
+        if file
+            .seek(std::io::SeekFrom::Start(self.offset))
+            .await
+            .is_err()
+        {
+            return Read::Nothing;
+        }
+        let mut bytes = Vec::new();
+        if file.read_to_end(&mut bytes).await.is_err() {
+            return Read::Nothing;
+        }
+        // A line is the log's only once its newline is written.
+        let Some(end) = bytes.iter().rposition(|&b| b == b'\n') else {
+            return Read::Nothing;
+        };
+        if !run_index::holds_token(&self.folder, &self.token) {
+            return Read::End;
+        }
+        for line in bytes[..end].split(|&b| b == b'\n') {
+            self.line += 1;
+            if self.line > self.after {
+                self.pending
+                    .push_back((self.line, String::from_utf8_lossy(line).into_owned()));
+            }
+        }
+        self.offset += end as u64 + 1;
+        Read::More
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use golem_report::history;
+
+    struct Served {
+        _tmp: tempfile::TempDir,
+        viewer: Viewer,
+        port: u16,
+        dir: PathBuf,
+        token: String,
+        live: Option<super::super::LiveRun>,
+    }
+
+    async fn served() -> Served {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let runs = Runs::open(tmp.path().join("golem.viewer.json"), run_index::DEFAULT_TTL);
+        let dir = tmp.path().join("run");
+        let token = history::new_token(SystemTime::now());
+        let live = runs.begin(&dir, &token).expect("begin");
+        let viewer = Viewer::new(runs, Some(SocketAddr::from((Ipv4Addr::LOCALHOST, 0))));
+        let started = viewer.start().await.expect("start");
+        let port = started
+            .base_url
+            .rsplit(':')
+            .next()
+            .and_then(|p| p.parse().ok())
+            .expect("port");
+        Served {
+            _tmp: tmp,
+            viewer,
+            port,
+            dir,
+            token,
+            live: Some(live),
+        }
+    }
+
+    fn write_lines(dir: &std::path::Path, n: usize) {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join(event_log::FILE_NAME))
+            .expect("open");
+        for _ in 0..n {
+            file.write_all(b"{\"kind\":\"x\"}\n").expect("write");
+        }
+    }
+
+    async fn get(port: u16, path: &str, host: &str) -> (u16, String) {
+        let response = golem_common::http::client()
+            .get(format!("http://127.0.0.1:{port}{path}"))
+            .header(header::HOST, host)
+            .send()
+            .await
+            .expect("send");
+        let status = response.status().as_u16();
+        (status, response.text().await.unwrap_or_default())
+    }
+
+    /// The ids of the first `n` events of a stream opened with `last_id`.
+    async fn stream_ids(s: &Served, last_id: Option<u64>, n: usize) -> Vec<u64> {
+        let mut request = golem_common::http::client()
+            .get(format!("http://127.0.0.1:{}/{}/events", s.port, s.token))
+            .header(header::HOST, format!("127.0.0.1:{}", s.port));
+        if let Some(id) = last_id {
+            request = request.header("last-event-id", id.to_string());
+        }
+        let mut response = request.send().await.expect("send");
+        assert_eq!(response.status().as_u16(), 200);
+        let mut text = String::new();
+        let mut ids = Vec::new();
+        while ids.len() < n {
+            let chunk = tokio::time::timeout(Duration::from_secs(5), response.chunk())
+                .await
+                .expect("an event within 5 s")
+                .expect("chunk")
+                .expect("stream open");
+            text.push_str(&String::from_utf8_lossy(&chunk));
+            ids = text
+                .lines()
+                .filter_map(|l| l.strip_prefix("id: ").or_else(|| l.strip_prefix("id:")))
+                .filter_map(|id| id.trim().parse().ok())
+                .collect();
+        }
+        ids
+    }
+
+    #[tokio::test]
+    async fn a_run_is_served_at_its_token_and_nothing_else_is() {
+        let s = served().await;
+        let host = format!("127.0.0.1:{}", s.port);
+        let (status, body) = get(s.port, &format!("/{}/", s.token), &host).await;
+        assert_eq!(status, 200);
+        assert!(body.contains("EventSource"), "{body}");
+
+        let wrong = history::new_token(SystemTime::now());
+        for path in [
+            format!("/{wrong}/"),
+            format!("/{wrong}/events"),
+            "/".to_string(),
+            "/run/".to_string(),
+            "/../run/events".to_string(),
+            format!("/{}/../events", s.token),
+            format!("/{}x/", s.token),
+        ] {
+            assert_eq!(get(s.port, &path, &host).await.0, 404, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_request_for_a_foreign_host_is_refused() {
+        let s = served().await;
+        let path = format!("/{}/", s.token);
+        assert_eq!(
+            get(s.port, &path, &format!("localhost:{}", s.port)).await.0,
+            200
+        );
+        for host in [
+            "evil.example.com",
+            &format!("evil.example.com:{}", s.port),
+            "127.0.0.1",
+        ] {
+            assert_eq!(get(s.port, &path, host).await.0, 403, "{host}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_page_keeps_its_token_out_of_referrers() {
+        let s = served().await;
+        let response = golem_common::http::client()
+            .get(format!("http://127.0.0.1:{}/{}/", s.port, s.token))
+            .send()
+            .await
+            .expect("send");
+        assert_eq!(response.headers()[header::REFERRER_POLICY], "no-referrer");
+    }
+
+    #[tokio::test]
+    async fn a_stream_resumes_after_its_last_event_id_with_no_gap_or_repeat() {
+        let s = served().await;
+        write_lines(&s.dir, 5);
+        assert_eq!(stream_ids(&s, None, 5).await, vec![1, 2, 3, 4, 5]);
+        assert_eq!(stream_ids(&s, Some(3), 2).await, vec![4, 5]);
+    }
+
+    #[tokio::test]
+    async fn a_stream_sends_lines_as_the_run_writes_them_and_holds_back_a_partial_one() {
+        let s = served().await;
+        write_lines(&s.dir, 1);
+        let ids = tokio::spawn({
+            let port = s.port;
+            let token = s.token.clone();
+            async move {
+                let mut response = golem_common::http::client()
+                    .get(format!("http://127.0.0.1:{port}/{token}/events"))
+                    .send()
+                    .await
+                    .expect("send");
+                let mut text = String::new();
+                while text.matches("id:").count() < 3 {
+                    let chunk = response.chunk().await.expect("chunk").expect("open");
+                    text.push_str(&String::from_utf8_lossy(&chunk));
+                }
+                text
+            }
+        });
+        tokio::time::sleep(POLL * 2).await;
+        {
+            use std::io::Write;
+            let mut file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(s.dir.join(event_log::FILE_NAME))
+                .expect("open");
+            file.write_all(b"{\"kind\":").expect("partial");
+            file.flush().expect("flush");
+            tokio::time::sleep(POLL * 2).await;
+            file.write_all(b"\"y\"}\n").expect("rest");
+        }
+        write_lines(&s.dir, 1);
+        let text = tokio::time::timeout(Duration::from_secs(5), ids)
+            .await
+            .expect("three events")
+            .expect("task");
+        assert!(text.contains("data: {\"kind\":\"y\"}"), "{text}");
+        assert!(!text.contains("data: {\"kind\":\n"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn an_open_stream_counts_as_a_viewer_until_it_closes() {
+        let s = served().await;
+        write_lines(&s.dir, 1);
+        assert_eq!(s.viewer.viewers(), 0);
+        let response = golem_common::http::client()
+            .get(format!("http://127.0.0.1:{}/{}/events", s.port, s.token))
+            .send()
+            .await
+            .expect("send");
+        assert_eq!(s.viewer.viewers(), 1);
+        drop(response);
+        for _ in 0..100 {
+            if s.viewer.viewers() == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert_eq!(s.viewer.viewers(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_stream_ends_when_a_new_run_takes_its_folder() {
+        let mut s = served().await;
+        write_lines(&s.dir, 1);
+        let mut response = golem_common::http::client()
+            .get(format!("http://127.0.0.1:{}/{}/events", s.port, s.token))
+            .send()
+            .await
+            .expect("send");
+        drop(s.live.take());
+        let newer = history::new_token(SystemTime::now());
+        let _newer = s.viewer.runs().begin(&s.dir, &newer).expect("begin");
+        write_lines(&s.dir, 1);
+        let mut text = String::new();
+        let ended = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Ok(Some(chunk)) = response.chunk().await {
+                text.push_str(&String::from_utf8_lossy(&chunk));
+            }
+        })
+        .await;
+        assert!(ended.is_ok(), "the stream SHALL end: {text}");
+        assert!(!text.contains("id: 2"), "{text}");
+    }
+
+    #[tokio::test]
+    async fn starting_twice_keeps_one_server() {
+        let s = served().await;
+        let again = s.viewer.start().await.expect("start");
+        assert_eq!(again.base_url, format!("http://127.0.0.1:{}", s.port));
+    }
+
+    #[test]
+    fn a_non_loopback_bind_answers_any_host_and_loopback_answers_its_own() {
+        assert_eq!(allowed_hosts("0.0.0.0:7777".parse().expect("addr")), None);
+        assert_eq!(
+            allowed_hosts("127.0.0.1:7777".parse().expect("addr")),
+            Some(vec!["127.0.0.1:7777".into(), "localhost:7777".into()])
+        );
+        assert_eq!(
+            allowed_hosts("192.168.1.2:7777".parse().expect("addr")),
+            Some(vec!["192.168.1.2:7777".into()])
+        );
+    }
+
+    #[tokio::test]
+    async fn a_non_loopback_bind_warns() {
+        let (_l, warnings) = bind(Some("0.0.0.0:0".parse().expect("addr")))
+            .await
+            .expect("bind");
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        let (_l, warnings) = bind(Some("127.0.0.1:0".parse().expect("addr")))
+            .await
+            .expect("bind");
+        assert!(warnings.is_empty(), "{warnings:?}");
+    }
+}

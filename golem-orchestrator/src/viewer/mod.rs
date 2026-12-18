@@ -1,5 +1,8 @@
-//! The run viewer's side of the daemon: each run's token, and the index that
-//! finds a token's folder (`golem_report::run_index`).
+//! The run viewer's side of the daemon: each run's token, the index that
+//! finds a token's folder (`golem_report::run_index`), and the HTTP server
+//! that shows a run at its token's URL.
+
+pub mod server;
 
 use std::collections::HashMap;
 use std::net::SocketAddr;

@@ -413,6 +413,8 @@ struct ServerShared {
     updates_servers: crate::updates::UpdatesServers,
     /// Each run's token, for the run viewer.
     runs: std::sync::Arc<crate::viewer::Runs>,
+    /// The run viewer's HTTP server, started by the first `viewer` message.
+    viewer: std::sync::Arc<crate::viewer::server::Viewer>,
 }
 
 /// The user's `[viewer]` config; the defaults, with a warning, when it does
@@ -457,18 +459,20 @@ impl OrchestratorServer {
         RunGuard::new(&self.shared.active_runs)
     }
 
-    /// How long no client has been connected and no session has been
-    /// open; zero while either holds.
+    /// How long no client has been connected, no session has been open
+    /// and no tab has shown a run; zero while any holds.
     pub fn idle_for(&self) -> std::time::Duration {
         let Ok(mut since) = self.idle_since.lock() else {
             return std::time::Duration::ZERO;
         };
-        // A named session has no connection between its calls.
+        // A named session has no connection between its calls, and a tab
+        // that shows a run has none to the socket.
         if self
             .shared
             .active_sessions
             .load(std::sync::atomic::Ordering::Acquire)
             > 0
+            || self.shared.viewer.viewers() > 0
         {
             if since.is_some() {
                 *since = Some(std::time::Instant::now());
@@ -516,6 +520,8 @@ pub async fn start_server(path: &Path, identity: &Identity) -> Result<Orchestrat
     let listener = UnixListener::bind(path)
         .with_context(|| format!("failed to bind socket at {}", path.display()))?;
 
+    let viewer = viewer_config();
+    let runs = crate::viewer::Runs::open(crate::viewer::index_path(path), viewer.token_ttl);
     let shared = ServerShared {
         resource_mgr: std::sync::Arc::new(golem_devices::resource_manager::ResourceManager::new(
             golem_devices::concurrency::ConcurrencyConfig::default(),
@@ -534,7 +540,8 @@ pub async fn start_server(path: &Path, identity: &Identity) -> Result<Orchestrat
             "binary": identity.binary,
             "socket": path.display().to_string(),
         })),
-        runs: crate::viewer::Runs::open(crate::viewer::index_path(path), viewer_config().token_ttl),
+        runs: runs.clone(),
+        viewer: std::sync::Arc::new(crate::viewer::server::Viewer::new(runs, viewer.bind)),
     };
     let active_clients = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
     let idle_since = std::sync::Arc::new(std::sync::Mutex::new(Some(std::time::Instant::now())));
@@ -733,6 +740,22 @@ async fn handle_client(stream: UnixStream, shared: &ServerShared) {
                         }
                         drop(lease);
                         return;
+                    }
+                    Some("viewer") if greeted => {
+                        let resp = match shared.viewer.start().await {
+                            Ok(started) => serde_json::json!({
+                                "type": "viewer",
+                                "base_url": started.base_url,
+                                "warnings": started.warnings,
+                                "viewers": shared.viewer.viewers(),
+                            }),
+                            Err(e) => serde_json::json!({
+                                "type": "error",
+                                "message": format!("{e:#}"),
+                            }),
+                        };
+                        let mut w = writer.lock().await;
+                        let _ = w.write_all(&wire_line(&resp)).await;
                     }
                     Some("probe") if greeted => {
                         let resp = match crate::interactive::parse_probe_request(&json) {
