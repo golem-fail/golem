@@ -13,6 +13,7 @@ default = []
 browser = ["golem-browser/browser"]
 
 [dependencies]
+flate2 = "1"
 golem-browser = { path = "../golem-browser" }
 golem-parser = { path = "../golem-parser" }
 golem-devices = { path = "../golem-devices" }

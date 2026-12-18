@@ -2,13 +2,26 @@
 
 use axum::http::{header, HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
+use std::io::Read;
 
-/// One file of `src/viewer/web/`.
+/// One file of `src/viewer/web/`, embedded gzipped only: every browser
+/// takes it so, and the rare client that doesn't gets it unzipped per
+/// request, which is cheaper than a second copy in every binary.
 pub struct Asset {
     /// Its path under `src/viewer/web/`, with `/` separators.
     pub path: &'static str,
-    pub raw: &'static [u8],
     pub gzip: &'static [u8],
+}
+
+impl Asset {
+    /// The file as written.
+    pub fn raw(&self) -> Vec<u8> {
+        let mut raw = Vec::new();
+        flate2::read::GzDecoder::new(self.gzip)
+            .read_to_end(&mut raw)
+            .expect("an embedded asset is gzipped by build.rs");
+        raw
+    }
 }
 
 include!(concat!(env!("OUT_DIR"), "/viewer_assets.rs"));
@@ -41,7 +54,7 @@ pub fn respond(asset: &Asset, request: &HeaderMap) -> Response {
             .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
         r
     } else {
-        asset.raw.into_response()
+        asset.raw().into_response()
     };
     let h = response.headers_mut();
     h.insert(
@@ -60,7 +73,7 @@ mod tests {
     fn the_page_and_its_script_and_styles_are_embedded_and_gzipped() {
         for path in ["index.html", "app.js", "app.css"] {
             let asset = get(path).unwrap_or_else(|| panic!("{path} embedded"));
-            assert!(!asset.raw.is_empty(), "{path}");
+            assert!(!asset.raw().is_empty(), "{path}");
             assert_eq!(&asset.gzip[..2], &[0x1f, 0x8b], "{path} gzipped");
         }
         assert!(get("../Cargo.toml").is_none());
@@ -75,7 +88,8 @@ mod tests {
             if !loads {
                 continue;
             }
-            let text = String::from_utf8_lossy(asset.raw);
+            let raw = asset.raw();
+            let text = String::from_utf8_lossy(&raw);
             for scheme in ["http://", "https://", "//cdn", "url(//"] {
                 assert!(
                     !text.contains(scheme),
@@ -87,7 +101,7 @@ mod tests {
     }
 
     #[test]
-    fn gzip_is_sent_only_to_a_request_that_accepts_it() {
+    fn a_request_that_does_not_take_gzip_gets_the_file_unzipped() {
         let asset = get("app.js").expect("app.js");
         let mut accepts = HeaderMap::new();
         accepts.insert(
@@ -98,6 +112,8 @@ mod tests {
         assert_eq!(zipped.headers()[header::CONTENT_ENCODING], "gzip");
         let plain = respond(asset, &HeaderMap::new());
         assert!(plain.headers().get(header::CONTENT_ENCODING).is_none());
+        let source = concat!(env!("CARGO_MANIFEST_DIR"), "/src/viewer/web/app.js");
+        assert_eq!(asset.raw(), std::fs::read(source).expect("read app.js"));
         assert_eq!(
             plain.headers()[header::CONTENT_TYPE],
             "text/javascript; charset=utf-8"
