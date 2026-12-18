@@ -17,6 +17,7 @@ pub mod probe_cmd;
 mod project_setup;
 pub mod results_cmd;
 pub mod scaffold;
+mod serve_cmd;
 pub mod session_cmd;
 mod terminal;
 pub mod tree;
@@ -498,6 +499,7 @@ pub async fn run_cli(cli: Cli) -> anyhow::Result<i32> {
 
         Commands::Check(args) => return check_cmd::run(&args),
         Commands::Results(args) => return results_cmd::run(&args),
+        Commands::Serve(args) => return serve_cmd::run(&args).await,
         Commands::Tree(args) => {
             tree::run(&args).await?;
         }

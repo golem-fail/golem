@@ -18,6 +18,7 @@
 - [`golem create <name>`](#golem-create-name)
 - [`golem install-script`](#golem-install-script)
 - [`golem results`](#golem-results)
+- [`golem serve`](#golem-serve)
 - [`golem a11y-extract <png>`](#golem-a11y-extract-png)
 - [`golem doctor`](#golem-doctor)
 - [The daemon](#the-daemon)
@@ -436,6 +437,37 @@ max_age = "90d"    # delete runs that started longer ago than this: d, h or m (d
 
 Set both, either or neither. With both, a run is deleted when either limit says so, oldest first. Session folders count as runs here. Deleting touches only run folders under `.golem/results/`: never an `--output-dir`, never a run or session in progress (it counts towards `keep`), and never anything else in the folder.
 
+## `golem serve`
+
+Show runs in a browser. `golem serve` prints each run's URL and keeps the daemon up while they are being watched. Each URL shows only its own run, and the page follows a live run as it goes. For now, a run's page lists its events as they arrive.
+
+```bash
+golem serve 01ma3cj70e5f                 # a run by a unique prefix of its id, as `golem results` lists it
+golem serve 01ma3cj70e5f 01ma3ck22q3v   # several runs: one URL each
+golem serve test-results/                # an --output-dir run, by its folder
+golem serve --latest                     # the newest run, passing over sessions
+golem serve                              # the `golem results` list, with each run's URL
+```
+
+| Option | Description |
+|--------|-------------|
+| `RUN...` | A run's id, a unique prefix of one, or the folder of an `--output-dir` run. Runs that started in the same millisecond share their first 10 characters. A `RUN` that names no run, or several, exits with code 2 and names the matches. |
+| `--latest` | Serve the newest run in `.golem/results/`. |
+| `--idle-timeout <SECS>` | Stop after this many seconds with no tab showing a run (default 1800). The countdown pauses while a tab is open. Ctrl-C stops too. |
+
+- **URLs.** A URL is `http://127.0.0.1:7777/<run-id>/`. The run id holds 128 random bits, so it works as the URL's secret, and there is no page without one. The server answers only requests addressed to its own address (and `localhost` on loopback), which stops other web pages from reading it.
+- **Lifetime.** A run's URL works while the run is going, then for `token_ttl` after the run started. A daemon that restarts serves the same URLs once `golem serve` runs again; an open tab then reconnects by itself. A newer run in the same `--output-dir` takes the folder over, and the older run's URL stops working. When a URL expires, the run's files stay.
+- **The daemon.** `golem serve` starts the daemon if none is running, and keeps it up. A tab showing a run also keeps the daemon up, even after `golem serve` ends. When a newer golem replaces the daemon, `golem serve` connects to the new one.
+- **Settings.** `[viewer]` in `~/.golem/config.toml`, or the file `GOLEM_CONFIG` names. A project's `golem.toml` cannot set these.
+
+```toml
+[viewer]
+bind = "127.0.0.1:7777"   # where the viewer listens (default). Another address, such as "0.0.0.0:7777", lets other machines watch, over plain HTTP, guarded only by the URL
+token_ttl = "7d"          # how long after a run started its URL keeps working, once the run has ended: d, h or m
+```
+
+If port 7777 is in use, the viewer picks a free port and says so. URLs on that port change when the daemon restarts. The daemon reads `[viewer]` when it starts.
+
 ## `golem a11y-extract <png>`
 
 Read the audit embedded in an annotated a11y screenshot (`strict` runs write
@@ -505,7 +537,7 @@ Exits non-zero without Rust, or when no companion is buildable.
 One background process, the daemon, owns the devices. Every `golem run` is a client: it hands its flows to the daemon and waits for them only. Two runs at the same time therefore share one device pool and never take the same device.
 
 - **Start.** The first command that finds no daemon starts `golem daemon` as a detached process and connects to it. Concurrent commands start exactly one daemon.
-- **Exit.** The daemon exits after 45 seconds with no client connected and no session open. Before it exits, it shuts down the simulators and emulators that golem booted. If any run during the daemon's life passed `--keep-devices`, it leaves them running.
+- **Exit.** The daemon exits after 45 seconds with no client connected, no session open and no browser tab showing a run (see [`golem serve`](#golem-serve)). Before it exits, it shuts down the simulators and emulators that golem booted. If any run during the daemon's life passed `--keep-devices`, it leaves them running.
 - **Versions.** A command uses the daemon only if both are the same golem: the same version and the same build. A daemon left running by an older version, or by an earlier build of this version, finishes its runs and exits, and the command then starts its own; meanwhile the command prints a wait line. A command older than the running daemon fails at once and names both versions and binaries.
 - **Cancel.** A run whose command ends early (Ctrl-C, killed) is cancelled in the daemon: its devices are released at once and the processes it started are stopped.
 - **Environment.** Each run sends its environment variables and working directory. The processes golem starts for that run (install scripts, `bash`, `run`) get those, not the daemon's.

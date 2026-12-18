@@ -748,6 +748,9 @@ async fn handle_client(stream: UnixStream, shared: &ServerShared) {
                                 "base_url": started.base_url,
                                 "warnings": started.warnings,
                                 "viewers": shared.viewer.viewers(),
+                                "draining": shared
+                                    .draining
+                                    .load(std::sync::atomic::Ordering::Acquire),
                             }),
                             Err(e) => serde_json::json!({
                                 "type": "error",

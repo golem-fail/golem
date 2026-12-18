@@ -87,7 +87,7 @@ pub fn run(args: &ResultsArgs) -> Result<i32> {
 
 /// The newest run, passing over sessions: a script that reads the latest
 /// results after `golem run` wants that run's.
-fn latest(runs: &[Run]) -> Option<&Run> {
+pub(crate) fn latest(runs: &[Run]) -> Option<&Run> {
     runs.iter()
         .find(|run| !matches!(history::outcome(&run.path), Outcome::Session { .. }))
 }
@@ -147,25 +147,39 @@ fn json(rows: &[Row]) -> String {
 fn human(rows: &[Row]) -> String {
     let mut out = String::new();
     for row in rows {
-        let when =
-            chrono::DateTime::<chrono::Local>::from(row.run.started_at).format("%Y-%m-%d %H:%M:%S");
-        let what = match row.outcome {
-            Outcome::Finished {
-                passed,
-                failed,
-                duration_ms,
-            } => format!(
-                "{passed} passed, {failed} failed, {}",
-                duration(duration_ms)
-            ),
-            Outcome::Running => "running".to_string(),
-            Outcome::Incomplete => "incomplete".to_string(),
-            Outcome::Session { open: true } => "session, open".to_string(),
-            Outcome::Session { open: false } => "session".to_string(),
-        };
-        out.push_str(&format!("{when}  {}  {what}\n", row.run.token));
+        out.push_str(&format!(
+            "{}  {}  {}\n",
+            when(row.run),
+            row.run.token,
+            what(row.outcome)
+        ));
     }
     out
+}
+
+/// When `run` started, in local time.
+pub(crate) fn when(run: &Run) -> String {
+    chrono::DateTime::<chrono::Local>::from(run.started_at)
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string()
+}
+
+/// A run's outcome in words.
+pub(crate) fn what(outcome: Outcome) -> String {
+    match outcome {
+        Outcome::Finished {
+            passed,
+            failed,
+            duration_ms,
+        } => format!(
+            "{passed} passed, {failed} failed, {}",
+            duration(duration_ms)
+        ),
+        Outcome::Running => "running".to_string(),
+        Outcome::Incomplete => "incomplete".to_string(),
+        Outcome::Session { open: true } => "session, open".to_string(),
+        Outcome::Session { open: false } => "session".to_string(),
+    }
 }
 
 fn duration(ms: u64) -> String {
