@@ -586,6 +586,86 @@ struct Work {
     /// read them: finding them walks the project, which is too slow for
     /// every `act`.
     reusable: Option<(Instant, Reusable)>,
+    /// The session's folder in the run history, with its event log.
+    record: Record,
+}
+
+/// A session's folder in the run history: its `events.jsonl`, and the
+/// screenshots of the steps that fail. Held until the session ends, so the
+/// folder shows as open and pruning leaves it alone.
+#[derive(Default)]
+struct Record {
+    dir: Option<PathBuf>,
+    log: Arc<Mutex<Option<golem_report::event_log::EventLog>>>,
+    _lock: Option<golem_report::history::RunLock>,
+}
+
+impl Record {
+    /// A new folder under the project's results, or none when it cannot be
+    /// created, which does not stop the session.
+    fn begin(project_root: &Path) -> Record {
+        let root = project_root.join(".golem/results");
+        let token = golem_report::history::new_token(SystemTime::now());
+        let (dir, lock) = match golem_report::history::begin_session(&root, &token) {
+            Ok(made) => made,
+            Err(e) => {
+                eprintln!(
+                    "  [session] could not create the session's folder under {}: {e}",
+                    root.display()
+                );
+                return Record::default();
+            }
+        };
+        let log = match golem_report::event_log::EventLog::create(&dir) {
+            Ok(log) => Some(log),
+            Err(e) => {
+                eprintln!(
+                    "  [session] could not create the event log in {}: {e}",
+                    dir.display()
+                );
+                None
+            }
+        };
+        Record {
+            dir: Some(dir),
+            log: Arc::new(Mutex::new(log)),
+            _lock: Some(lock),
+        }
+    }
+
+    /// Write the events of `subs` to the log until its senders are dropped.
+    /// Subscribe before the first event: a later subscriber misses it.
+    fn follow(
+        &self,
+        subs: &golem_events::channel::EventSubscriptions,
+    ) -> tokio::task::JoinHandle<()> {
+        let mut events = subs.subscribe();
+        let log = self.log.clone();
+        tokio::spawn(async move {
+            let mut missed = 0;
+            while let Some(event) =
+                golem_events::channel::recv_lossy(&mut events, &mut missed).await
+            {
+                let mut log = log.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(Err(e)) = log.as_mut().map(|l| l.write(&event)) {
+                    eprintln!("  [session] stopped writing the event log: {e}");
+                    *log = None;
+                }
+            }
+        })
+    }
+}
+
+/// Wait for `writer` to write what its channel still holds. Bounded: a
+/// sender that outlives the operation would otherwise hold it forever.
+async fn finish_writing(writer: tokio::task::JoinHandle<()>) {
+    let mut writer = writer;
+    if tokio::time::timeout(Duration::from_secs(5), &mut writer)
+        .await
+        .is_err()
+    {
+        writer.abort();
+    }
 }
 
 /// The `ask` steps of a session, by [`step_key`]: refused once, then
@@ -1061,7 +1141,10 @@ impl Work {
         let draft = new_draft(&parts.device, &parts.apps);
         Work {
             bundle: parts.bundle,
-            capture: capture_for(&parts.project_root, &parts.device.name),
+            capture: capture_for(
+                &parts.project_root.join(".golem/results"),
+                &parts.device.name,
+            ),
             device: parts.device,
             driver: parts.driver,
             leases: parts.lease.into_iter().collect(),
@@ -1083,6 +1166,7 @@ impl Work {
             approvals: Approvals::default(),
             hinted: Default::default(),
             reusable: None,
+            record: Record::default(),
         }
     }
 }
@@ -1100,14 +1184,11 @@ fn new_draft(device: &DeviceInfo, apps: &[golem_parser::AppConfig]) -> crate::dr
     crate::draft::Draft::new("New flow", app.map(|(n, b)| (n, b, os.as_str())))
 }
 
-/// A failed step's screenshot and tree go to `.golem/results/session/<device>/`,
-/// so the step's result can name them as a run's does.
-fn capture_for(
-    project_root: &std::path::Path,
-    device_name: &str,
-) -> golem_runner::capture::CaptureConfig {
+/// A failed step's screenshot and tree go to `session/<device>/` in
+/// `output_dir`, so the step's result can name them as a run's does.
+fn capture_for(output_dir: &Path, device_name: &str) -> golem_runner::capture::CaptureConfig {
     golem_runner::capture::CaptureConfig {
-        output_dir: project_root.join(".golem/results"),
+        output_dir: output_dir.to_path_buf(),
         flow_name: "session".into(),
         device_name: device_name.into(),
         ..Default::default()
@@ -1218,11 +1299,12 @@ async fn open(
         .then(|| Work::from_parts(stub_parts(req.project_root.clone())));
     #[cfg(not(debug_assertions))]
     let stubbed: Option<Work> = None;
+    let record = Record::begin(&req.project_root);
     let result = match stubbed {
         Some(work) => Ok((work, None, None)),
         None => match req.flow.clone() {
             None => open_device(&req, &resource_mgr, &install_cache, &status).await,
-            Some(f) => open_flow(&req, f, resource_mgr, install_cache, &status)
+            Some(f) => open_flow(&req, f, resource_mgr, install_cache, &status, &record)
                 .await
                 .map(|(work, report)| (work, report, None)),
         },
@@ -1230,6 +1312,10 @@ async fn open(
     match result {
         Ok((mut work, flow_report, install)) => {
             work.policy = req.policy.clone();
+            if let Some(dir) = &record.dir {
+                work.capture = capture_for(dir, &work.device.name);
+            }
+            work.record = record;
             if req.flow.is_none() {
                 work.rng = golem_vars::seed::FakeRng::from_optional_seed(req.seed);
                 for (k, v) in &req.vars {
@@ -1598,6 +1684,7 @@ async fn open_flow(
     resource_mgr: Arc<ResourceManager>,
     install_cache: golem_runner::installer::InstallCache,
     status: &Arc<Mutex<Status>>,
+    record: &Record,
 ) -> Result<(Work, Option<String>)> {
     let path = if f.path.is_absolute() {
         f.path.clone()
@@ -1686,9 +1773,11 @@ async fn open_flow(
         passed.clone(),
         Arc::default(),
     ));
+    let writer = record.follow(&subs);
     drop(subs);
     let report = runner.run_suite(std::slice::from_ref(&path)).await;
     drop(runner);
+    finish_writing(writer).await;
     // The last step events can still be in the channel: give the follower
     // a moment to read them before it stops.
     let _ = tokio::time::timeout(Duration::from_millis(500), &mut phase).await;
@@ -2558,6 +2647,13 @@ async fn act(work: &mut Work, step: &str, tree: bool, comment: Option<&str>) -> 
         }
         _ => None,
     };
+    let (events, subs) = golem_events::channel::event_channel();
+    let writer = work.record.follow(&subs);
+    drop(subs);
+    let emitter = golem_events::emitter::DeviceEmitter::new(
+        events,
+        golem_events::DeviceId(work.device.name.clone()),
+    );
     let Work {
         device,
         driver,
@@ -2585,6 +2681,7 @@ async fn act(work: &mut Work, step: &str, tree: bool, comment: Option<&str>) -> 
         )),
         browser: browser.clone(),
         recovery: recovery.as_deref(),
+        emitter: Some(&emitter),
         ..golem_runner::context::ExecutionContext::new(
             project_root,
             project_root,
@@ -2612,6 +2709,8 @@ async fn act(work: &mut Work, step: &str, tree: bool, comment: Option<&str>) -> 
     }
     *step_count = ctx.global_step_index;
     *rng = ctx.rng.into_inner().unwrap_or_else(|e| e.into_inner());
+    drop(emitter);
+    finish_writing(writer).await;
     let tree = if tree {
         read_tree(driver.as_ref(), false, false).await.ok()
     } else {
@@ -2772,6 +2871,7 @@ async fn draft_run(
         passed.clone(),
         branches.clone(),
     ));
+    let writer = work.record.follow(&subs);
     drop(subs);
     let emitter = golem_events::emitter::DeviceEmitter::new(
         events,
@@ -2820,6 +2920,7 @@ async fn draft_run(
     let stopped = ctx.stopped_at.take();
     *rng = ctx.rng.into_inner().unwrap_or_else(|e| e.into_inner());
     drop(emitter);
+    finish_writing(writer).await;
     let _ = tokio::time::timeout(Duration::from_millis(500), &mut follow).await;
     follow.abort();
 
@@ -4604,22 +4705,29 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
         open_stub_with(slots, Vec::new())
     }
 
+    fn stub_request() -> OpenRequest {
+        OpenRequest {
+            query: TargetQuery::default(),
+            project_root: empty_project(),
+            child_env: None,
+            idle_timeout: DEFAULT_IDLE_TIMEOUT,
+            policy: None,
+            flow: None,
+            boot: false,
+            seed: Some(42),
+            vars: Vec::new(),
+            stub: true,
+            install: InstallMode::Auto,
+            headed: false,
+            profile: None,
+        }
+    }
+
     fn open_stub_with(slots: &Arc<Slots>, vars: Vec<(String, String)>) -> Session {
         Session::start(
             OpenRequest {
-                query: TargetQuery::default(),
-                project_root: empty_project(),
-                child_env: None,
-                idle_timeout: DEFAULT_IDLE_TIMEOUT,
-                policy: None,
-                flow: None,
-                boot: false,
-                seed: Some(42),
                 vars,
-                stub: true,
-                install: InstallMode::Auto,
-                headed: false,
-                profile: None,
+                ..stub_request()
             },
             Arc::new(ResourceManager::new(
                 golem_devices::concurrency::ConcurrencyConfig::default(),
@@ -4759,6 +4867,159 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
         assert!(
             is_open(&third).await,
             "the cancelled open SHALL have left the slot free"
+        );
+    }
+
+    /// The one session folder under `project`'s results, and its log as
+    /// (seq, event kind) per line.
+    fn session_log(project: &Path) -> (PathBuf, Vec<(u64, String)>) {
+        let root = project.join(".golem/results");
+        let runs = golem_report::history::list_runs(&root).expect("runs");
+        assert_eq!(runs.len(), 1, "one session folder: {runs:?}");
+        let dir = runs[0].path.clone();
+        let text = std::fs::read_to_string(dir.join(golem_report::event_log::FILE_NAME))
+            .unwrap_or_default();
+        let lines = text
+            .lines()
+            .map(|line| {
+                let event: serde_json::Value = serde_json::from_str(line).expect("json line");
+                let kind = event["kind"]
+                    .as_object()
+                    .and_then(|k| k.keys().next().cloned())
+                    .or_else(|| event["kind"].as_str().map(str::to_string))
+                    .unwrap_or_default();
+                (event["seq"].as_u64().expect("seq"), kind)
+            })
+            .collect();
+        (dir, lines)
+    }
+
+    fn kinds(log: &[(u64, String)]) -> Vec<&str> {
+        log.iter().map(|(_, k)| k.as_str()).collect()
+    }
+
+    /// The step events, leaving out the substeps between them.
+    fn steps(log: &[(u64, String)]) -> Vec<&str> {
+        kinds(log)
+            .into_iter()
+            .filter(|k| k.starts_with("Step"))
+            .collect()
+    }
+
+    fn numbered_by_line(log: &[(u64, String)]) -> bool {
+        log.iter()
+            .enumerate()
+            .all(|(i, (seq, _))| *seq == i as u64 + 1)
+    }
+
+    #[tokio::test]
+    async fn a_sessions_steps_are_logged_in_its_own_folder_as_they_run() {
+        let project = tempfile::tempdir().expect("tempdir");
+        let s = Session::start(
+            OpenRequest {
+                project_root: project.path().to_path_buf(),
+                ..stub_request()
+            },
+            Arc::new(ResourceManager::new(
+                golem_devices::concurrency::ConcurrencyConfig::default(),
+            )),
+            golem_runner::installer::InstallCache::new(),
+            Arc::new(Slots::new(DEFAULT_MAX_SESSION_DEVICES)),
+        );
+        assert!(is_open(&s).await);
+        let (dir, log) = session_log(project.path());
+        assert!(log.is_empty(), "{log:?}");
+        assert_eq!(
+            golem_report::history::outcome(&dir),
+            golem_report::history::Outcome::Session { open: true }
+        );
+
+        let step = run(
+            &s,
+            act(r#"{ action = "assert_visible", on_text = "Submit" }"#),
+        )
+        .await;
+        assert!(
+            matches!(step.result, OpResult::Act { passed: true, .. }),
+            "{step:?}"
+        );
+        let (_, log) = session_log(project.path());
+        assert_eq!(
+            steps(&log),
+            ["StepStarted", "StepFinished"],
+            "on disk once act returns"
+        );
+
+        let failed = run(&s, act(r#"{ action = "fail", message = "on purpose" }"#)).await;
+        assert!(
+            matches!(failed.result, OpResult::Act { passed: false, .. }),
+            "{failed:?}"
+        );
+        let (_, log) = session_log(project.path());
+        assert_eq!(steps(&log)[2..], ["StepStarted", "StepFinished"]);
+        assert!(numbered_by_line(&log), "{log:?}");
+        let text = std::fs::read_to_string(dir.join("events.jsonl")).expect("log");
+        let finished: serde_json::Value =
+            serde_json::from_str(text.lines().last().expect("line")).expect("json");
+        let shot = finished["kind"]["StepFinished"]["screenshot_path"]
+            .as_str()
+            .expect("a failed step's screenshot");
+        assert!(
+            Path::new(shot).starts_with(&dir),
+            "a failed step's screenshot SHALL be in the session's folder: {shot}"
+        );
+
+        s.close("test", false).await;
+        assert_eq!(
+            golem_report::history::outcome(&dir),
+            golem_report::history::Outcome::Session { open: false }
+        );
+        assert_eq!(
+            session_log(project.path()).1.len(),
+            log.len(),
+            "the log SHALL outlast the session"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_flow_open_and_a_draft_run_are_logged_with_the_acts_in_order() {
+        let (dir, _marker) = flow_dir();
+        let s = open_flow(dir.path(), Some("two:2"), false);
+        opened(&s).await;
+        let (_, after_open) = session_log(dir.path());
+        assert!(
+            kinds(&after_open).contains(&"FlowStarted")
+                && kinds(&after_open).contains(&"StepFinished"),
+            "{after_open:?}"
+        );
+
+        let step = run(
+            &s,
+            act(r#"{ action = "assert_visible", on_text = "Submit" }"#),
+        )
+        .await;
+        assert!(
+            matches!(step.result, OpResult::Act { passed: true, .. }),
+            "{step:?}"
+        );
+        run(
+            &s,
+            Op::DraftRun {
+                restart: true,
+                stop_at: None,
+            },
+        )
+        .await;
+        let (_, log) = session_log(dir.path());
+        assert!(numbered_by_line(&log), "{log:?}");
+        let acted = steps(&after_open).len();
+        assert_eq!(
+            steps(&log)[acted..acted + 2],
+            ["StepStarted", "StepFinished"]
+        );
+        assert!(
+            steps(&log).len() > acted + 2,
+            "the draft run's steps SHALL follow: {log:?}"
         );
     }
 

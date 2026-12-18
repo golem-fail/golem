@@ -416,12 +416,12 @@ See [App Install](app-install.md) for the full resolution and execution model.
 
 ## `golem results`
 
-List the runs kept in `.golem/results/`, newest first: each run's start time, id, flows passed and failed, and duration. A run with no results yet shows `running`, or `incomplete` when it stopped before writing them. It reads the folder directly; no daemon is needed.
+List the runs kept in `.golem/results/`, newest first: each run's start time, id, flows passed and failed, and duration. A run with no results yet shows `running`, or `incomplete` when it stopped before writing them. Each session (`golem session` or MCP) has a folder there too, listed as `session`, or `session, open` while it is open: it holds the session's `events.jsonl` and the screenshots of the steps that failed. It reads the folder directly; no daemon is needed.
 
 ```bash
 golem results                        # the list
-golem results --json                 # the list as JSON: id, path, started_at, status, passed, failed, duration_ms
-cd "$(golem results --latest)"       # the newest run's folder
+golem results --json                 # the list as JSON: id, kind (run or session), path, started_at, status, passed, failed, duration_ms
+cd "$(golem results --latest)"       # the newest run's folder, passing over sessions
 ```
 
 **Layout.** Each `golem run` without `--output-dir` writes to its own folder, `.golem/results/<run-id>/`, so runs are kept side by side. Inside it the layout is one folder per flow and device, as with `--output-dir`. Run ids sort by start time, so the folders list oldest first.
@@ -434,7 +434,7 @@ keep = 50          # keep at most this many runs (default: no limit)
 max_age = "90d"    # delete runs that started longer ago than this: d, h or m (default: "90d"; "off" or 0 turns it off)
 ```
 
-Set both, either or neither. With both, a run is deleted when either limit says so, oldest first. Deleting touches only run folders under `.golem/results/`: never an `--output-dir`, never a run in progress (it counts towards `keep`), and never anything else in the folder.
+Set both, either or neither. With both, a run is deleted when either limit says so, oldest first. Session folders count as runs here. Deleting touches only run folders under `.golem/results/`: never an `--output-dir`, never a run or session in progress (it counts towards `keep`), and never anything else in the folder.
 
 ## `golem a11y-extract <png>`
 

@@ -17,6 +17,8 @@ const RANDOM_LEN: usize = 26;
 pub const TOKEN_LEN: usize = TIME_LEN + RANDOM_LEN;
 /// The file a run holds locked while it is in progress.
 pub const LOCK_FILE: &str = ".lock";
+/// The file that marks a folder as a session's rather than a run's.
+pub const SESSION_FILE: &str = "session.json";
 /// How long runs are kept when `max_age` is not set.
 pub const DEFAULT_MAX_AGE: Duration = Duration::from_secs(90 * 24 * 60 * 60);
 
@@ -147,9 +149,22 @@ pub struct RunLock {
 /// The folder is built under a temporary name and renamed into place with its
 /// lock already held, so a concurrent [`prune`] never sees it unlocked.
 pub fn begin_run(root: &Path, token: &str) -> io::Result<(PathBuf, RunLock)> {
+    begin(root, token, false)
+}
+
+/// Create the folder of session `token` under `root`, as [`begin_run`] does
+/// for a run, marked as a session's.
+pub fn begin_session(root: &Path, token: &str) -> io::Result<(PathBuf, RunLock)> {
+    begin(root, token, true)
+}
+
+fn begin(root: &Path, token: &str, session: bool) -> io::Result<(PathBuf, RunLock)> {
     std::fs::create_dir_all(root)?;
     let staging = root.join(format!(".{token}.new"));
     std::fs::create_dir(&staging)?;
+    if session {
+        std::fs::write(staging.join(SESSION_FILE), "{}\n")?;
+    }
     let file = File::create(staging.join(LOCK_FILE))?;
     file.lock()?;
     let dir = root.join(token);
@@ -210,10 +225,17 @@ pub enum Outcome {
     Running,
     /// No `results.json`, and nothing holds the lock: the run stopped early.
     Incomplete,
+    /// A session's folder, with whether the session is still open.
+    Session { open: bool },
 }
 
 /// The outcome of the run in `dir`.
 pub fn outcome(dir: &Path) -> Outcome {
+    if dir.join(SESSION_FILE).is_file() {
+        return Outcome::Session {
+            open: is_running(dir),
+        };
+    }
     let summary = std::fs::read_to_string(dir.join("results.json"))
         .ok()
         .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
@@ -352,6 +374,16 @@ mod tests {
         drop(lock);
         assert!(!is_running(&dir));
         assert_eq!(outcome(&dir), Outcome::Incomplete);
+        assert_eq!(names(tmp.path()).len(), 1, "no staging folder is left");
+    }
+
+    #[test]
+    fn a_session_folder_is_a_session_open_until_its_lock_drops() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let (dir, lock) = begin_session(tmp.path(), &new_token(at(1))).expect("begin");
+        assert_eq!(outcome(&dir), Outcome::Session { open: true });
+        drop(lock);
+        assert_eq!(outcome(&dir), Outcome::Session { open: false });
         assert_eq!(names(tmp.path()).len(), 1, "no staging folder is left");
     }
 

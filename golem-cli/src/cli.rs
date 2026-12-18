@@ -88,7 +88,8 @@ pub struct A11yExtractArgs {
 
 #[derive(clap::Args, Debug)]
 pub struct ResultsArgs {
-    /// Print only the newest run's folder: `cd "$(golem results --latest)"`
+    /// Print only the newest run's folder, passing over sessions:
+    /// `cd "$(golem results --latest)"`
     #[arg(long, conflicts_with = "json")]
     pub latest: bool,
 
