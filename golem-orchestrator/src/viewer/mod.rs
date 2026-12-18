@@ -2,6 +2,7 @@
 //! finds a token's folder (`golem_report::run_index`), and the HTTP server
 //! that shows a run at its token's URL.
 
+pub mod assets;
 pub mod server;
 
 use std::collections::HashMap;

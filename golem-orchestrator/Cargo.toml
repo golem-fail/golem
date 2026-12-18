@@ -44,6 +44,11 @@ md-5 = { workspace = true }
 ring = "0.17"
 base64 = "0.22"
 
+[build-dependencies]
+# Gzips the run viewer's files (src/viewer/web/) at build time; already in
+# the tree through reqwest.
+flate2 = "1"
+
 [dev-dependencies]
 tempfile = "3"
 tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
