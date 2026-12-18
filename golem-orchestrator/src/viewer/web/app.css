@@ -2,15 +2,33 @@
   color-scheme: light dark;
   --fg: #1c1c1e;
   --bg: #fafafa;
+  --card: #ffffff;
+  --line: #d8d8dc;
   --muted: #6e6e73;
+  --pass: #1a7f37;
+  --fail: #cf222e;
+  --warn: #9a6700;
+  --run: #0969da;
+  --current: #ddf4ff;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size: 15px;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --fg: #f2f2f7;
     --bg: #1c1c1e;
+    --card: #2c2c2e;
+    --line: #3a3a3c;
     --muted: #a1a1a6;
+    --pass: #3fb950;
+    --fail: #f85149;
+    --warn: #d29922;
+    --run: #58a6ff;
+    --current: #1f3a5f;
   }
+}
+[hidden] {
+  display: none !important;
 }
 body {
   margin: 0;
@@ -19,9 +37,179 @@ body {
 }
 main {
   padding: 1rem;
+  display: grid;
+  gap: 1rem;
+}
+h1,
+h2,
+h3 {
+  margin: 0 0 0.5rem;
+}
+h1 {
+  font-size: 1.2rem;
+  display: inline;
+  margin-right: 0.5rem;
+}
+h2 {
+  font-size: 1.05rem;
+}
+h3 {
+  font-size: 0.95rem;
+}
+.summary {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+  flex-wrap: wrap;
+}
+.muted {
+  color: var(--muted);
+}
+.badge {
+  display: inline-block;
+  padding: 0 0.4rem;
+  border-radius: 0.6rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  border: 1px solid currentColor;
+  color: var(--muted);
+}
+.badge.passed,
+.badge.finished {
+  color: var(--pass);
+}
+.badge.failed {
+  color: var(--fail);
+}
+.badge.warning,
+.badge.reconnecting {
+  color: var(--warn);
+}
+.badge.running,
+.badge.live {
+  color: var(--run);
+}
+.run,
+.installs,
+.notices {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 0.5rem;
+  padding: 0.75rem;
+}
+.lanes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 34rem), 1fr));
+  gap: 1rem;
+}
+.lane {
+  display: grid;
+  grid-template-columns: minmax(10rem, 18rem) minmax(14rem, 1fr);
+  grid-template-areas:
+    "title title"
+    "shot steps"
+    "controls steps"
+    "caption steps";
+  grid-template-rows: auto auto auto 1fr;
+  gap: 0.4rem 1rem;
+  min-width: 0;
+}
+.lane > h3 {
+  grid-area: title;
+}
+.lane > .shot {
+  grid-area: shot;
+}
+.lane > .controls {
+  grid-area: controls;
+}
+.lane > .caption {
+  grid-area: caption;
+}
+.lane > .steps {
+  grid-area: steps;
+  align-self: start;
+  max-height: 80vh;
+  overflow: auto;
+}
+.shot {
+  width: 100%;
+  max-width: 100%;
+  max-height: 70vh;
+  object-fit: contain;
+  align-self: flex-start;
+  border: 1px solid var(--line);
+  border-radius: 0.4rem;
+}
+.shot.placeholder {
+  height: 8rem;
+  width: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+.controls {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.scrubber {
+  flex: 1;
+}
+.caption {
+  font-size: 0.85rem;
+}
+.steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 0.85rem;
+}
+.step {
+  padding: 0.2rem 0.3rem;
+  border-radius: 0.3rem;
+}
+.step.has-frame {
+  cursor: pointer;
+}
+.step.current {
+  background: var(--current);
+}
+.message {
+  color: var(--fail);
+  white-space: pre-wrap;
+}
+.install {
+  padding: 0.3rem 0;
+  border-top: 1px solid var(--line);
+}
+.log {
+  max-height: 24rem;
+  overflow: auto;
+  font-size: 0.75rem;
+  background: var(--bg);
+  padding: 0.5rem;
+  border-radius: 0.3rem;
+}
+button.link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--run);
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.85rem;
+}
+button.link:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+ul {
+  margin: 0;
+  padding-left: 1.2rem;
 }
 footer {
-  padding: 1rem;
+  padding: 0 1rem 1rem;
   font-size: 0.8rem;
 }
 footer a {

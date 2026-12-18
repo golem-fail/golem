@@ -154,3 +154,52 @@ fn a_trace_run_logs_each_snapshot_once_it_is_on_disk() {
         assert!(std::path::Path::new(tree).is_file(), "{tree}");
     }
 }
+
+/// The run page's model of a run's log (see golem-orchestrator's
+/// `viewer_model.rs`): `None` without node, outside CI.
+fn run_page_model(res: &RunResult) -> Option<serde_json::Value> {
+    use std::io::Write;
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../golem-orchestrator/tests/viewer_js/summarize.mjs"
+    );
+    let log = std::fs::read(run_dir(res).join("events.jsonl")).expect("read log");
+    let mut child = match std::process::Command::new("node")
+        .arg(script)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(_) if std::env::var_os("CI").is_none() => return None,
+        Err(e) => panic!("node is needed to test the run page's model: {e}"),
+    };
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(&log)
+        .expect("write log");
+    let out = child.wait_with_output().expect("node runs");
+    assert!(out.status.success());
+    Some(serde_json::from_slice(&out.stdout).expect("summary is JSON"))
+}
+
+#[test]
+fn the_run_page_shows_a_trace_run_as_one_lane_with_a_frame_per_step() {
+    let r = run_stub("", &["--trace", "--no-record"]);
+    assert_eq!(r.code, 0, "stderr: {}", r.stderr);
+    let Some(model) = run_page_model(&r) else {
+        return;
+    };
+    let runs = model["runs"].as_array().expect("runs");
+    assert_eq!(runs.len(), 1, "{model}");
+    assert_eq!(runs[0]["status"], "passed");
+    let lane = &runs[0]["lanes"][0];
+    assert_eq!(lane["status"], "passed");
+    assert_eq!(lane["steps"], serde_json::json!([[1, "passed"]]));
+    assert_eq!(lane["frames"], serde_json::json!([0, 1]));
+    let latest = lane["latest"].as_str().expect("a screenshot");
+    assert!(std::path::Path::new(latest).is_file(), "{latest}");
+    assert_eq!(model["finished"]["passed"], 1);
+}

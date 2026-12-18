@@ -439,7 +439,7 @@ Set both, either or neither. With both, a run is deleted when either limit says 
 
 ## `golem serve`
 
-Show runs in a browser. `golem serve` prints each run's URL and keeps the daemon up while they are being watched. Each URL shows only its own run, and the page follows a live run as it goes. For now, a run's page lists its events as they arrive. The page loads nothing from beyond the daemon, so it works offline; its Licenses link lists any third-party code it embeds.
+Show runs in a browser. `golem serve` prints each run's URL and keeps the daemon up while they are being watched. Each URL shows only its own run, and the page follows a live run as it goes. A run's page shows each flow run with a lane per device: the device's latest screenshot and its steps as they pass or fail. After a `--trace` run, a slider steps through the screenshot taken after each step, and clicking a step shows its own. Install output is folded away, except the end of a failed install's. The page loads nothing from beyond the daemon, so it works offline; its Licenses link lists any third-party code it embeds.
 
 ```bash
 golem serve 01ma3cj70e5f                 # a run by a unique prefix of its id, as `golem results` lists it
