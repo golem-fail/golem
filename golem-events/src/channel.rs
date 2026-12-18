@@ -107,6 +107,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         );
 
@@ -131,6 +132,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         );
         sender.emit(
@@ -169,6 +171,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         );
         sender.emit(
@@ -221,6 +224,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         );
         sender.emit(
@@ -230,6 +234,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         );
 

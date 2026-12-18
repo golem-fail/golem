@@ -96,3 +96,36 @@ fn walk(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     }
     out
 }
+
+#[test]
+fn the_devices_of_one_flow_run_start_under_one_flow_run_number() {
+    // Two apps that cannot share a device make one flow run with two slots.
+    let first = run_stub("", &[]);
+    let flow = common::fixture_flow().replace(
+        "[[block]]",
+        &format!(
+            "[[flow.apps]]\nname = \"other\"\nbundle = \"{}\"\n[[flow.apps.devices]]\nos = [\"android:latest\"]\ntype = \"tablet\"\n\n[[block]]",
+            golem_driver::stub::STUB_BUNDLE_ID
+        ),
+    );
+    std::fs::write(first.dir.join("two.test.toml"), flow).expect("write flow");
+    let r = run_stub_opts(
+        "",
+        &["--flow", "two.test.toml"],
+        StubOpts {
+            again: Some(first),
+            ..StubOpts::default()
+        },
+    );
+    assert_eq!(r.code, 0, "stderr: {}", r.stderr);
+    let started: Vec<(String, Option<usize>)> = log(&r)
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            EventKind::FlowStarted { flow_run, .. } => Some((e.device_id.0, flow_run)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(started.len(), 2, "{started:?}");
+    assert_ne!(started[0].0, started[1].0, "two devices: {started:?}");
+    assert!(started.iter().all(|(_, n)| *n == Some(1)), "{started:?}");
+}
