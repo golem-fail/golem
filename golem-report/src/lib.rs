@@ -24,6 +24,7 @@ pub mod json;
 pub mod junit;
 pub mod output;
 pub mod rerun;
+pub mod run_index;
 pub mod stream;
 pub mod toon;
 

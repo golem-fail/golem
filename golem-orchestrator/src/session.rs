@@ -55,6 +55,9 @@ pub struct OpenRequest {
     pub stub: bool,
     /// Whether the open runs the app's `install_script`.
     pub install: InstallMode,
+    /// Where the session's token is indexed for the run viewer; none in
+    /// tests.
+    pub runs: Option<Arc<crate::viewer::Runs>>,
     /// Show the device and the browser in windows, for someone watching.
     pub headed: bool,
     /// The `[[apps]]` profile to use, as `golem run --profile`.
@@ -598,12 +601,13 @@ struct Record {
     dir: Option<PathBuf>,
     log: Arc<Mutex<Option<golem_report::event_log::EventLog>>>,
     _lock: Option<golem_report::history::RunLock>,
+    _live: Option<crate::viewer::LiveRun>,
 }
 
 impl Record {
     /// A new folder under the project's results, or none when it cannot be
     /// created, which does not stop the session.
-    fn begin(project_root: &Path) -> Record {
+    fn begin(project_root: &Path, runs: Option<&Arc<crate::viewer::Runs>>) -> Record {
         let root = project_root.join(".golem/results");
         let token = golem_report::history::new_token(SystemTime::now());
         let (dir, lock) = match golem_report::history::begin_session(&root, &token) {
@@ -626,10 +630,21 @@ impl Record {
                 None
             }
         };
+        let live = runs.and_then(|runs| match runs.begin(&dir, &token) {
+            Ok(live) => Some(live),
+            Err(e) => {
+                eprintln!(
+                    "  [session] could not write the session's token in {}: {e}",
+                    dir.display()
+                );
+                None
+            }
+        });
         Record {
             dir: Some(dir),
             log: Arc::new(Mutex::new(log)),
             _lock: Some(lock),
+            _live: live,
         }
     }
 
@@ -1299,7 +1314,7 @@ async fn open(
         .then(|| Work::from_parts(stub_parts(req.project_root.clone())));
     #[cfg(not(debug_assertions))]
     let stubbed: Option<Work> = None;
-    let record = Record::begin(&req.project_root);
+    let record = Record::begin(&req.project_root, req.runs.as_ref());
     let result = match stubbed {
         Some(work) => Ok((work, None, None)),
         None => match req.flow.clone() {
@@ -4425,6 +4440,7 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
                 vars: Vec::new(),
                 stub: false,
                 install: InstallMode::Auto,
+                runs: None,
                 headed: false,
                 profile: None,
             },
@@ -4495,6 +4511,7 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
             vars: Vec::new(),
             stub: false,
             install,
+            runs: None,
             headed: false,
             profile: None,
         }
@@ -4649,7 +4666,7 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
         );
         let _g = set_test_runner(fake);
 
-        let record = Record::begin(project.path());
+        let record = Record::begin(project.path(), None);
         let android = install_device(golem_devices::Platform::Android, false);
         let err = install_on_open(
             &OpenRequest {
@@ -4829,6 +4846,7 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
             vars: Vec::new(),
             stub: true,
             install: InstallMode::Auto,
+            runs: None,
             headed: false,
             profile: None,
         }
@@ -4983,6 +5001,30 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
 
     /// The one session folder under `project`'s results, and its log as
     /// (seq, event kind) per line.
+    #[test]
+    fn a_session_is_indexed_under_its_folder_name_while_it_is_open() {
+        let project = tempfile::tempdir().expect("tmp");
+        let runs = crate::viewer::Runs::open(
+            project.path().join("golem.viewer.json"),
+            golem_report::run_index::DEFAULT_TTL,
+        );
+        let record = Record::begin(project.path(), Some(&runs));
+        let dir = record.dir.clone().expect("folder");
+        let token = dir
+            .file_name()
+            .and_then(|n| n.to_str())
+            .expect("name")
+            .to_string();
+        assert!(golem_report::run_index::holds_token(&dir, &token));
+        assert!(runs.is_live(&token));
+        assert_eq!(
+            runs.resolve(&token, SystemTime::now()),
+            Some(std::fs::canonicalize(&dir).expect("canonical"))
+        );
+        drop(record);
+        assert!(!runs.is_live(&token));
+    }
+
     fn session_log(project: &Path) -> (PathBuf, Vec<(u64, String)>) {
         let root = project.join(".golem/results");
         let runs = golem_report::history::list_runs(&root).expect("runs");

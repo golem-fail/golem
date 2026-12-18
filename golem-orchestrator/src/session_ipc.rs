@@ -110,6 +110,8 @@ pub(crate) struct Resources {
     pub slots: Arc<crate::session::Slots>,
     /// Open sessions, for the daemon's idle check.
     pub sessions: Arc<std::sync::atomic::AtomicU64>,
+    /// Each run's token, for the run viewer.
+    pub runs: Arc<crate::viewer::Runs>,
 }
 
 /// Answer one `session_*` message in its own task.
@@ -269,6 +271,7 @@ async fn open(msg: &serde_json::Value, home: &Home, resources: &Resources) -> se
         install_cache,
         slots,
         sessions,
+        runs,
     } = resources;
     // Held until the new session is in place, so two opens cannot race.
     let mut conn_slot = None;
@@ -346,6 +349,7 @@ async fn open(msg: &serde_json::Value, home: &Home, resources: &Resources) -> se
             headed: msg["headed"].as_bool().unwrap_or(false),
             profile: msg["profile"].as_str().map(str::to_string),
             install,
+            runs: Some(runs.clone()),
         },
         resource_mgr.clone(),
         install_cache.clone(),

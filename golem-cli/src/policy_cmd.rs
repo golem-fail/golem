@@ -58,15 +58,7 @@ impl PolicySource {
     }
 }
 
-/// `~/.golem/config.toml`, or the file `GOLEM_CONFIG` names.
-pub fn user_config_path() -> Result<PathBuf> {
-    if let Some(path) = std::env::var_os("GOLEM_CONFIG") {
-        return Ok(PathBuf::from(path));
-    }
-    Ok(dirs::home_dir()
-        .context("could not determine the home directory")?
-        .join(".golem/config.toml"))
-}
+pub use golem_orchestrator::viewer::user_config_path;
 
 /// The `[mcp.policy]` of the file at `path`; none when there is no file.
 fn read_config(path: &Path) -> Result<PolicyConfig> {

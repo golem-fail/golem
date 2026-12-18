@@ -94,3 +94,53 @@ fn a_bad_results_setting_fails_the_run_before_it_starts() {
         "no run folder for a run that never started"
     );
 }
+
+fn viewer_index(res: &RunResult) -> golem_report::run_index::Index {
+    golem_report::run_index::Index::load(&res.dir.join(".golem/golem.viewer.json"))
+}
+
+fn token_of(dir: &std::path::Path) -> String {
+    std::fs::read_to_string(dir.join(golem_report::run_index::TOKEN_FILE))
+        .unwrap_or_else(|e| panic!("read the token in {}: {e}", dir.display()))
+        .trim_end()
+        .to_string()
+}
+
+#[test]
+fn each_run_holds_its_token_and_the_daemon_indexes_its_folder() {
+    let first = run_stub("", &[]);
+    assert_eq!(first.code, 0, "stderr: {}", first.stderr);
+    let dir = run_dir(&first);
+    let token = token_of(&dir);
+    assert_eq!(
+        dir.file_name().and_then(|n| n.to_str()),
+        Some(token.as_str()),
+        "a history run's token SHALL be its folder name"
+    );
+    assert_eq!(
+        viewer_index(&first).folder_of(&token),
+        Some(std::fs::canonicalize(&dir).expect("canonical").as_path())
+    );
+
+    let custom = again(first, &["--output-dir", "custom"]);
+    assert_eq!(custom.code, 0, "stderr: {}", custom.stderr);
+    let out = custom.dir.join("custom");
+    let first_custom = token_of(&out);
+    assert!(golem_report::history::is_token(&first_custom));
+
+    let second = again(custom, &["--output-dir", "custom"]);
+    assert_eq!(second.code, 0, "stderr: {}", second.stderr);
+    let second_custom = token_of(&second.dir.join("custom"));
+    assert_ne!(first_custom, second_custom);
+    let index = viewer_index(&second);
+    assert_eq!(
+        index.folder_of(&first_custom),
+        None,
+        "a second run in one --output-dir SHALL replace the first's entry"
+    );
+    assert!(index.folder_of(&second_custom).is_some());
+    assert!(
+        index.folder_of(&token).is_some(),
+        "the history run SHALL keep its entry"
+    );
+}
