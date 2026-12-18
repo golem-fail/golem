@@ -389,6 +389,11 @@ pub enum EventKind {
         /// The flow file the run read, so a failure can say how to rerun it.
         #[serde(default)]
         path: Option<String>,
+        /// The flow run this device is part of, numbered from 1 as in
+        /// `SuitePlanned`: a flow run that drives several devices starts
+        /// once on each, under one number.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        flow_run: Option<usize>,
     },
     FlowFinished {
         flow_name: String,

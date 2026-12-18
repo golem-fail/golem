@@ -884,7 +884,7 @@ impl SuiteRunner {
         let mut handles = Vec::new();
         let mut handle_paths = Vec::new();
         let used_devices: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
-        for run in parsed.flow_runs.iter() {
+        for (run_number, run) in (1..).zip(parsed.flow_runs.iter()) {
             let Some(pf) = parsed.flows.get(run.flow_idx) else {
                 continue;
             };
@@ -974,7 +974,12 @@ impl SuiteRunner {
                     None => None,
                 };
                 let reports = execute_flow_run(
-                    FlowRunTarget { path, flow, slots },
+                    FlowRunTarget {
+                        path,
+                        flow,
+                        slots,
+                        number: run_number,
+                    },
                     FlowRunProvisioning {
                         resource_mgr: rm,
                         install_cache,
@@ -1430,6 +1435,8 @@ struct FlowRunTarget {
     path: PathBuf,
     flow: FlowFile,
     slots: Vec<DeviceSlot>,
+    /// Numbered from 1, as `SuitePlanned` lists the flow runs.
+    number: usize,
 }
 
 /// A flow that fails before it reaches a device.
@@ -1545,7 +1552,12 @@ async fn execute_flow_run(
     cfg: FlowRunConfig,
     coverage: CoverageCtx,
 ) -> Vec<FlowReport> {
-    let FlowRunTarget { path, flow, slots } = target;
+    let FlowRunTarget {
+        path,
+        flow,
+        slots,
+        number,
+    } = target;
     let FlowRunProvisioning {
         resource_mgr,
         install_cache,
@@ -1628,7 +1640,7 @@ async fn execute_flow_run(
     // Held until the flow is done with its devices: dropping a lease, or
     // aborting this task, releases the device.
     let mut leases: Vec<golem_devices::resource_manager::DeviceLease> = Vec::new();
-    for slot in &slots {
+    for (slot_index, slot) in (0u32..).zip(&slots) {
         match setup_slot(
             slot,
             &SlotHandles {
@@ -1656,7 +1668,9 @@ async fn execute_flow_run(
                 updates_plan: &cfg.updates_plan,
             },
             cfg.stub_fail_on_runs.is_some(),
-            cfg.repeat_ctx.map(|r| r.index).unwrap_or(0),
+            // Each slot of a run is its own stub device, as it would be a
+            // real one.
+            cfg.repeat_ctx.map(|r| r.index).unwrap_or(0) + 1000 * slot_index,
         )
         .await
         {
@@ -1771,6 +1785,7 @@ async fn execute_flow_run(
                     flow_name: flow_name_c,
                     flow_dir: flow_dir_c,
                     flow_path: flow_path_c,
+                    number,
                 },
                 DeviceTarget {
                     device,
@@ -3878,6 +3893,8 @@ struct FlowDeviceRun {
     flow_name: String,
     flow_dir: PathBuf,
     flow_path: String,
+    /// The flow run's number, shared by its devices.
+    number: usize,
 }
 
 /// Where to run it.
@@ -4012,6 +4029,7 @@ async fn run_flow_on_device(
         flow_name,
         flow_dir,
         flow_path,
+        number,
     } = run;
     let DeviceTarget {
         device,
@@ -4460,6 +4478,7 @@ async fn run_flow_on_device(
         os_major: device.os_major,
         repeat: repeat_ctx,
         path: Some(flow_path.clone()),
+        flow_run: Some(number),
     });
     // CLI --start takes precedence over flow-level start field.
     let effective_start = start_block.as_deref().or(flow.flow.start.as_deref());
