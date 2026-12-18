@@ -129,3 +129,28 @@ fn the_devices_of_one_flow_run_start_under_one_flow_run_number() {
     assert_ne!(started[0].0, started[1].0, "two devices: {started:?}");
     assert!(started.iter().all(|(_, n)| *n == Some(1)), "{started:?}");
 }
+
+#[test]
+fn a_trace_run_logs_each_snapshot_once_it_is_on_disk() {
+    // Unrecorded, so each frame is captured live whether or not ffmpeg is
+    // installed: the stub's recording is not a real video to cut frames from.
+    let r = run_stub("", &["--trace", "--no-record"]);
+    assert_eq!(r.code, 0, "stderr: {}", r.stderr);
+    let shots: Vec<(Option<u64>, String, String)> = log(&r)
+        .into_iter()
+        .filter_map(|e| match e.kind {
+            EventKind::TraceCaptured {
+                after_step,
+                screenshot_path,
+                tree_path,
+            } => Some((after_step, screenshot_path, tree_path)),
+            _ => None,
+        })
+        .collect();
+    let steps: Vec<Option<u64>> = shots.iter().map(|s| s.0).collect();
+    assert_eq!(steps, vec![None, Some(1)], "{shots:?}");
+    for (_, png, tree) in &shots {
+        assert!(std::path::Path::new(png).is_file(), "{png}");
+        assert!(std::path::Path::new(tree).is_file(), "{tree}");
+    }
+}

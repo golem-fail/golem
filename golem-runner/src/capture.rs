@@ -590,32 +590,57 @@ pub async fn extract_recording_frame(
         return None;
     }
     let before = secs_before_end.max(0.0);
-    let output = tokio::process::Command::new("ffmpeg")
-        .args([
-            "-nostdin",
-            "-loglevel",
-            "error",
-            "-sseof",
-            &format!("-{before:.3}"),
-        ])
-        .arg("-i")
-        .arg(mp4)
+    let mut frame = if before > 0.0 {
+        ffmpeg_frame(mp4, before, false).await
+    } else {
+        None
+    };
+    if frame.is_none() {
+        // A capture right before the stop seeks past the last frame the
+        // encoder wrote (simctl writes one only when the screen changes),
+        // which yields nothing, or to exactly EOF, which ffmpeg rejects.
+        // The screen hasn't changed since that last frame, so take it.
+        frame = ffmpeg_frame(mp4, before + LAST_FRAME_WINDOW_SECS, true).await;
+    }
+    let frame = frame?;
+    // Strip any letterbox/pillarbox the encoder added (it scales the
+    // display into a fixed box when it can't encode native — see
+    // `aspect_crop_frame`) so the content fills the frame and the a11y
+    // geometry mapping (screenshot px ÷ viewport width) stays correct.
+    Some(match device_dims {
+        Some((w, h)) => aspect_crop_frame(frame, w, h),
+        None => frame,
+    })
+}
+
+/// How far back from the end [`extract_recording_frame`] decodes to find the
+/// recording's last frame.
+const LAST_FRAME_WINDOW_SECS: f64 = 5.0;
+
+/// One PNG frame from `before` (> 0) seconds before the end of `mp4`: the
+/// first frame from there on, or with `last` the final frame of the video.
+async fn ffmpeg_frame(mp4: &Path, before: f64, last: bool) -> Option<Vec<u8>> {
+    let mut cmd = tokio::process::Command::new("ffmpeg");
+    cmd.args([
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-sseof",
+        &format!("-{before:.3}"),
+    ]);
+    cmd.arg("-i").arg(mp4);
+    if last {
+        cmd.args(["-vf", "reverse"]);
+    }
+    let output = cmd
         .args(["-frames:v", "1", "-f", "image2pipe", "-c:v", "png", "-"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
         .output()
         .await
         .ok()?;
-    if output.status.success() && !output.stdout.is_empty() {
-        // Strip any letterbox/pillarbox the encoder added (it scales the
-        // display into a fixed box when it can't encode native — see
-        // `aspect_crop_frame`) so the content fills the frame and the a11y
-        // geometry mapping (screenshot px ÷ viewport width) stays correct.
-        Some(match device_dims {
-            Some((w, h)) => aspect_crop_frame(output.stdout, w, h),
-            None => output.stdout,
-        })
-    } else {
-        None
-    }
+    (output.status.success() && !output.stdout.is_empty()).then_some(output.stdout)
 }
 
 /// Width and height of an encoded PNG, read straight from its IHDR header
@@ -689,6 +714,41 @@ mod tests {
     use super::*;
     use golem_driver::MockPlatformDriver;
     use golem_element::{Bounds, Element};
+
+    /// A video of two frames, one second apart, whose end lies a frame after
+    /// the last one, as simctl's do.
+    fn two_frame_video(dir: &Path) -> Option<PathBuf> {
+        let mp4 = dir.join("v.mp4");
+        let ok = std::process::Command::new("ffmpeg")
+            .args(["-nostdin", "-loglevel", "error", "-y", "-f", "lavfi"])
+            .args(["-i", "testsrc=s=64x64:r=1:d=2", "-c:v", "mpeg4"])
+            .arg(&mp4)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        ok.then_some(mp4)
+    }
+
+    #[tokio::test]
+    async fn a_frame_from_the_tail_past_the_last_frame_is_the_last_frame() {
+        if !ffmpeg_available() {
+            return;
+        }
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mp4 = two_frame_video(dir.path()).expect("ffmpeg writes the video");
+        let last = extract_recording_frame(&mp4, 1.0, None).await;
+        let first = extract_recording_frame(&mp4, 2.0, None).await;
+        assert!(last.is_some() && last != first);
+        for before in [0.0, 0.01, -1.0] {
+            assert_eq!(
+                extract_recording_frame(&mp4, before, None).await,
+                last,
+                "{before}s before the end"
+            );
+        }
+    }
 
     fn solid_png(w: u32, h: u32) -> Vec<u8> {
         let img = image::RgbImage::from_pixel(w, h, image::Rgb([200, 200, 200]));
