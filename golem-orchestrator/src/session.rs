@@ -1303,7 +1303,7 @@ async fn open(
     let result = match stubbed {
         Some(work) => Ok((work, None, None)),
         None => match req.flow.clone() {
-            None => open_device(&req, &resource_mgr, &install_cache, &status).await,
+            None => open_device(&req, &resource_mgr, &install_cache, &status, &record).await,
             Some(f) => open_flow(&req, f, resource_mgr, install_cache, &status, &record)
                 .await
                 .map(|(work, report)| (work, report, None)),
@@ -1385,6 +1385,7 @@ async fn open_device(
     resource_mgr: &Arc<ResourceManager>,
     install_cache: &golem_runner::installer::InstallCache,
     status: &Arc<Mutex<Status>>,
+    record: &Record,
 ) -> Result<(Work, Option<String>, Option<String>)> {
     let (project, _) = crate::project::ProjectConfig::load_from(&req.project_root)?;
     let apps = crate::plan::pick_project_apps(
@@ -1412,6 +1413,7 @@ async fn open_device(
         &selection.bundle,
         install_cache,
         status,
+        record,
     )
     .await?;
     let target = target::connect(selection).await?;
@@ -1456,6 +1458,7 @@ async fn open_device(
 /// caller: that it installed the app, or that the build on the device was
 /// made from other source. Fails, before any companion starts, for an app
 /// that is not on the device when nothing will install it.
+#[allow(clippy::too_many_arguments)]
 async fn install_on_open(
     req: &OpenRequest,
     apps: &[golem_parser::ProjectAppConfig],
@@ -1464,6 +1467,7 @@ async fn install_on_open(
     bundle: &str,
     install_cache: &golem_runner::installer::InstallCache,
     status: &Arc<Mutex<Status>>,
+    record: &Record,
 ) -> Result<Option<String>> {
     if bundle.is_empty() {
         return Ok(None);
@@ -1568,8 +1572,10 @@ async fn install_on_open(
     install_cache
         .begin_run(&fingerprint, &format!("{bundle}:{settings}"), false)
         .await;
-    let (events, _subs) = golem_events::channel::event_channel();
-    crate::suite::install_app(
+    let (events, subs) = golem_events::channel::event_channel();
+    let writer = record.follow(&subs);
+    drop(subs);
+    let installed = crate::suite::install_app(
         device,
         entry,
         install_cache,
@@ -1579,7 +1585,10 @@ async fn install_on_open(
         req.child_env.as_ref(),
         &events,
     )
-    .await?;
+    .await;
+    drop(events);
+    finish_writing(writer).await;
+    installed?;
     Ok(Some(installed_note(
         &app.name,
         req.profile.as_deref(),
@@ -4544,6 +4553,7 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
             "com.example.app",
             &golem_runner::installer::InstallCache::new(),
             &status,
+            &Record::default(),
         )
         .await
     }
@@ -4583,6 +4593,107 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
             text.contains("com.example.app is not installed on dev")
                 && text.contains("golem install-script"),
             "{text}"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_install_on_open_is_logged_with_the_run_install_events_and_code() {
+        use golem_common::command::{set_test_runner, Canned, FakeCommandRunner};
+        let project = tempfile::tempdir().expect("tempdir");
+        let script = project.path().join("i.sh");
+        std::fs::write(&script, "#!/bin/sh\n").expect("script");
+        let fake = Arc::new(FakeCommandRunner::new());
+        fake.expect(
+            &[
+                "adb",
+                "-s",
+                "emulator-5554",
+                "shell",
+                "pm",
+                "path",
+                "com.example.app",
+            ],
+            Canned::exit(1, "", ""),
+        );
+        // The device is ready to install, as golem run checks first.
+        fake.expect(
+            &[
+                "adb",
+                "-s",
+                "emulator-5554",
+                "shell",
+                "getprop",
+                "sys.boot_completed",
+            ],
+            Canned::ok("1\n", ""),
+        );
+        fake.expect(
+            &[
+                "adb",
+                "-s",
+                "emulator-5554",
+                "shell",
+                "pm",
+                "list",
+                "packages",
+                "-f",
+                "android",
+            ],
+            Canned::ok("package:android\n", ""),
+        );
+        let script_path = script.display().to_string();
+        fake.expect_stream(
+            &[&script_path, "android", "emulator-5554", "com.example.app"],
+            &["building", "the build broke"],
+            Some(1),
+        );
+        let _g = set_test_runner(fake);
+
+        let record = Record::begin(project.path());
+        let android = install_device(golem_devices::Platform::Android, false);
+        let err = install_on_open(
+            &OpenRequest {
+                project_root: project.path().to_path_buf(),
+                ..install_req(InstallMode::Auto)
+            },
+            std::slice::from_ref(&registry_app(Some("i.sh"))),
+            std::slice::from_ref(&registry_app(Some("i.sh"))),
+            &android,
+            "com.example.app",
+            &golem_runner::installer::InstallCache::new(),
+            &Arc::new(Mutex::new(Status::Ended(String::new()))),
+            &record,
+        )
+        .await
+        .expect_err("a failed install SHALL fail the open");
+
+        let (_, log) = session_log(project.path());
+        assert_eq!(
+            kinds(&log),
+            [
+                "InstallStarted",
+                "InstallOutput",
+                "InstallOutput",
+                "InstallFinished"
+            ],
+            "{log:?}"
+        );
+        let text = std::fs::read_to_string(
+            record
+                .dir
+                .as_ref()
+                .expect("dir")
+                .join(golem_report::event_log::FILE_NAME),
+        )
+        .expect("log");
+        let finished: serde_json::Value =
+            serde_json::from_str(text.lines().last().expect("line")).expect("json");
+        let finished = &finished["kind"]["InstallFinished"];
+        assert_eq!(finished["success"], false, "{finished}");
+        assert_eq!(
+            finished["code"],
+            serde_json::to_value(golem_events::extract_code(&err)).expect("code"),
+            "the log SHALL carry the code the open failed with"
         );
     }
 
