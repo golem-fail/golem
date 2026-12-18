@@ -65,6 +65,7 @@ jobs:
               - 'data/names.json'
               - 'golem-driver/src/ios_display.toml'
               - 'golem-driver/src/dom_traversal.js'
+              - 'golem-orchestrator/src/viewer/web/**'
               - 'golem-cli/templates/install-scripts/**/*.sh'
               - 'docs/src/**'
               - 'docs/actions-reference.md'
@@ -112,6 +113,7 @@ jobs:
               - 'companions/android/app/build.gradle'
               - 'companions/android/THIRD-PARTY-NOTICES.md'
               - 'scripts/check-third-party-notices.sh'
+              - 'golem-orchestrator/src/viewer/web/vendor/**'
               - '.github/workflows/ci.yml'
 
   fmt:

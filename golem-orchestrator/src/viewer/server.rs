@@ -28,7 +28,7 @@ use golem_report::event_log;
 use golem_report::run_index;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
-use super::Runs;
+use super::{assets, Runs};
 
 /// The port the viewer listens on unless `[viewer] bind` says otherwise. A
 /// fixed port keeps a run's URL working after the daemon restarts.
@@ -218,6 +218,9 @@ fn router(shared: Arc<Shared>) -> Router {
         .route("/{token}", get(to_page))
         .route("/{token}/", get(page))
         .route("/{token}/events", get(events))
+        .route("/{token}/assets/{*path}", get(asset))
+        .route("/{token}/licenses", get(licenses))
+        .route("/{token}/file/{*path}", get(run_file))
         .fallback(|| async { not_found() })
         .with_state(shared)
 }
@@ -237,19 +240,31 @@ async fn to_page(
         .into_response()
 }
 
-/// Until the run pages (#625), each event as a line of JSON.
-const PAGE: &str = r#"<!doctype html>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width">
-<title>golem run</title>
-<pre id="log"></pre>
-<script>
-const log = document.getElementById("log");
-new EventSource("events").onmessage = (e) => {
-  log.textContent += e.lastEventId + " " + e.data + "\n";
-};
-</script>
-"#;
+/// What the viewer's pages may load: only the daemon itself, with no inline
+/// script, so a page works offline and an event's text cannot run as code.
+const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; \
+                   media-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; \
+                   frame-ancestors 'none'";
+
+/// Headers every response to a page or its files carries.
+fn guard(mut response: Response) -> Response {
+    let h = response.headers_mut();
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(CSP),
+    );
+    // The token is the URL's secret: keep it out of other sites' logs.
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
 
 async fn page(
     State(shared): State<Arc<Shared>>,
@@ -259,19 +274,90 @@ async fn page(
     if let Err(refused) = shared.folder(&headers, &token) {
         return refuse(refused);
     }
-    let mut response = PAGE.into_response();
-    let h = response.headers_mut();
-    h.insert(
+    match assets::get("index.html") {
+        Some(index) => guard(assets::respond(index, &headers)),
+        None => not_found(),
+    }
+}
+
+async fn asset(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    UrlPath((token, path)): UrlPath<(String, String)>,
+) -> Response {
+    if let Err(refused) = shared.folder(&headers, &token) {
+        return refuse(refused);
+    }
+    match assets::get(&path) {
+        Some(asset) => guard(assets::respond(asset, &headers)),
+        None => not_found(),
+    }
+}
+
+async fn licenses(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    UrlPath(token): UrlPath<String>,
+) -> Response {
+    if let Err(refused) = shared.folder(&headers, &token) {
+        return refuse(refused);
+    }
+    let mut response = assets::licenses_page().into_response();
+    response.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("text/html; charset=utf-8"),
     );
-    // The token is the URL's secret: keep it out of other sites' logs.
-    h.insert(
-        header::REFERRER_POLICY,
-        HeaderValue::from_static("no-referrer"),
-    );
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
+    guard(response)
+}
+
+/// A file the run wrote, named by the absolute path its events give, such
+/// as a step's screenshot. Only a file inside the run's folder is served:
+/// the path is resolved first, so `..` and symlinks cannot lead out.
+async fn run_file(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    UrlPath((token, path)): UrlPath<(String, String)>,
+) -> Response {
+    let folder = match shared.folder(&headers, &token) {
+        Ok(folder) => folder,
+        Err(refused) => return refuse(refused),
+    };
+    let Some(file) = inside(&folder, &path) else {
+        return not_found();
+    };
+    let Some(kind) = file_type(&file) else {
+        return not_found();
+    };
+    match tokio::fs::read(&file).await {
+        Ok(bytes) => {
+            let mut response = bytes.into_response();
+            response
+                .headers_mut()
+                .insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
+            guard(response)
+        }
+        Err(_) => not_found(),
+    }
+}
+
+/// `path` (absolute, without its leading `/`) resolved, if it is a file in
+/// `folder`.
+fn inside(folder: &std::path::Path, path: &str) -> Option<PathBuf> {
+    let file = std::fs::canonicalize(std::path::Path::new("/").join(path)).ok()?;
+    let folder = std::fs::canonicalize(folder).ok()?;
+    (file.starts_with(&folder) && file.is_file()).then_some(file)
+}
+
+/// The content type of a run file the viewer shows; none for any other.
+fn file_type(file: &std::path::Path) -> Option<&'static str> {
+    match file.extension()?.to_str()? {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "mp4" => Some("video/mp4"),
+        "json" => Some("application/json"),
+        "txt" | "log" => Some("text/plain; charset=utf-8"),
+        _ => None,
+    }
 }
 
 async fn events(
@@ -491,12 +577,24 @@ mod tests {
         let host = format!("127.0.0.1:{}", s.port);
         let (status, body) = get(s.port, &format!("/{}/", s.token), &host).await;
         assert_eq!(status, 200);
-        assert!(body.contains("EventSource"), "{body}");
+        assert!(body.contains("assets/app.js"), "{body}");
+        let (status, script) = get(s.port, &format!("/{}/assets/app.js", s.token), &host).await;
+        assert_eq!(status, 200);
+        assert!(script.contains("EventSource"), "{script}");
+        assert_eq!(
+            get(s.port, &format!("/{}/licenses", s.token), &host)
+                .await
+                .0,
+            200
+        );
 
         let wrong = history::new_token(SystemTime::now());
         for path in [
             format!("/{wrong}/"),
             format!("/{wrong}/events"),
+            format!("/{wrong}/assets/app.js"),
+            format!("/{wrong}/licenses"),
+            format!("/{}/assets/nothing.js", s.token),
             "/".to_string(),
             "/run/".to_string(),
             "/../run/events".to_string(),
@@ -525,7 +623,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_page_keeps_its_token_out_of_referrers() {
+    async fn the_page_keeps_its_token_out_of_referrers_and_loads_only_from_the_daemon() {
         let s = served().await;
         let response = golem_common::http::client()
             .get(format!("http://127.0.0.1:{}/{}/", s.port, s.token))
@@ -533,6 +631,43 @@ mod tests {
             .await
             .expect("send");
         assert_eq!(response.headers()[header::REFERRER_POLICY], "no-referrer");
+        let csp = response.headers()[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .expect("ascii");
+        assert!(csp.starts_with("default-src 'none'"), "{csp}");
+        assert!(!csp.contains("unsafe-inline"), "{csp}");
+    }
+
+    #[tokio::test]
+    async fn a_run_file_is_served_only_from_inside_the_run_folder() {
+        let s = served().await;
+        let host = format!("127.0.0.1:{}", s.port);
+        let shots = s.dir.join("flow/device/screenshots");
+        std::fs::create_dir_all(&shots).expect("mkdir");
+        std::fs::write(shots.join("1.png"), b"png").expect("png");
+        std::fs::write(s.dir.join("notes.toml"), b"x").expect("toml");
+        let outside = s._tmp.path().join("secret.png");
+        std::fs::write(&outside, b"secret").expect("secret");
+        std::os::unix::fs::symlink(&outside, shots.join("link.png")).expect("symlink");
+        let url = |path: &std::path::Path| format!("/{}/file{}", s.token, path.display());
+
+        let (status, body) = get(s.port, &url(&shots.join("1.png")), &host).await;
+        assert_eq!((status, body.as_str()), (200, "png"));
+        for path in [
+            outside.clone(),
+            shots.join("link.png"),
+            shots.join("../../../../secret.png"),
+            s.dir.join("notes.toml"),
+            s.dir.join(".token"),
+            s.dir.clone(),
+        ] {
+            assert_eq!(
+                get(s.port, &url(&path), &host).await.0,
+                404,
+                "{}",
+                path.display()
+            );
+        }
     }
 
     #[tokio::test]

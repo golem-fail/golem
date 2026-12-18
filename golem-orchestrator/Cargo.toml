@@ -13,6 +13,7 @@ default = []
 browser = ["golem-browser/browser"]
 
 [dependencies]
+flate2 = "1"
 golem-browser = { path = "../golem-browser" }
 golem-parser = { path = "../golem-parser" }
 golem-devices = { path = "../golem-devices" }
@@ -43,6 +44,11 @@ futures-util = "0.3"
 md-5 = { workspace = true }
 ring = "0.17"
 base64 = "0.22"
+
+[build-dependencies]
+# Gzips the run viewer's files (src/viewer/web/) at build time; already in
+# the tree through reqwest.
+flate2 = "1"
 
 [dev-dependencies]
 tempfile = "3"

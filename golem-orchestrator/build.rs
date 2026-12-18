@@ -13,6 +13,57 @@ fn main() {
 
     build_ios_companion(workspace_root, &out_dir);
     build_android_companion(workspace_root, &out_dir);
+    embed_viewer_assets(&manifest_dir, &out_dir);
+}
+
+/// Embed the run viewer's files (`src/viewer/web/`) twice: as they are, and
+/// gzipped for browsers that accept it, so building golem needs no node and
+/// serving costs no compression.
+fn embed_viewer_assets(manifest_dir: &Path, out_dir: &Path) {
+    use std::io::Write;
+    let web = manifest_dir.join("src/viewer/web");
+    println!("cargo:rerun-if-changed={}", web.display());
+    let gz_dir = out_dir.join("viewer");
+    fs::create_dir_all(&gz_dir).expect("create the viewer asset folder");
+    let mut files = Vec::new();
+    collect_files(&web, &web, &mut files);
+    files.sort();
+    let mut table = String::from("pub static ASSETS: &[Asset] = &[\n");
+    for rel in files {
+        let source = web.join(&rel);
+        println!("cargo:rerun-if-changed={}", source.display());
+        let bytes = fs::read(&source).expect("read a viewer asset");
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+        gz.write_all(&bytes).expect("gzip a viewer asset");
+        let gz_path = gz_dir.join(format!("{}.gz", rel.replace('/', "__")));
+        fs::write(&gz_path, gz.finish().expect("gzip a viewer asset"))
+            .expect("write a gzipped viewer asset");
+        table.push_str(&format!(
+            "    Asset {{ path: {rel:?}, gzip: include_bytes!({:?}) }},\n",
+            gz_path.display().to_string(),
+        ));
+    }
+    table.push_str("];\n");
+    fs::write(out_dir.join("viewer_assets.rs"), table).expect("write the viewer asset table");
+}
+
+fn collect_files(root: &Path, dir: &Path, out: &mut Vec<String>) {
+    let mut entries: Vec<_> = fs::read_dir(dir)
+        .expect("list the viewer assets")
+        .map(|e| e.expect("a viewer asset").path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            collect_files(root, &path, out);
+        } else if path.is_file() {
+            let rel = path.strip_prefix(root).expect("under the asset root");
+            out.push(
+                rel.to_string_lossy()
+                    .replace(std::path::MAIN_SEPARATOR, "/"),
+            );
+        }
+    }
 }
 
 fn build_ios_companion(workspace_root: &Path, out_dir: &Path) {
