@@ -48,7 +48,14 @@ function schedule() {
 }
 
 let connected = false;
+// Nothing serves the run any more: `golem serve` ended or timed out.
+let stopped = false;
 const source = new EventSource("events");
+source.addEventListener("stopped", () => {
+  stopped = true;
+  source.close();
+  schedule();
+});
 source.addEventListener("open", () => {
   connected = true;
   schedule();
@@ -132,7 +139,13 @@ function renderHeader() {
   } else if (all.length) {
     parts.push(`${counts.running} running, ${counts.passed} passed, ${counts.failed} failed`);
   }
-  const state = finished ? "finished" : connected ? "live" : "reconnecting";
+  const state = stopped
+    ? "stopped"
+    : finished
+      ? "finished"
+      : connected
+        ? "live"
+        : "reconnecting";
   const name = title(model);
   document.title = `${MARK[overallStatus(model)]} ${name} — golem`;
   replace(
@@ -143,7 +156,13 @@ function renderHeader() {
     el("span", "muted", parts.join(" ")),
     runId ? idButton() : "",
   );
+  stoppedNote.hidden = !stopped;
+  stoppedNote.textContent = `This run is no longer served, so the page no longer updates and images not yet shown won't load. Run \`golem serve ${shortId ?? ""}\` and reload to see it again.`;
 }
+
+const stoppedNote = el("div", "stopped-note");
+stoppedNote.hidden = true;
+root.prepend(stoppedNote);
 
 // Kept across renders so its "copied" note isn't wiped by the next event.
 let idNode = null;

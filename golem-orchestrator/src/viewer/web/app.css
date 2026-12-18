@@ -126,6 +126,7 @@ h3 {
 }
 .badge.warning,
 .badge.flow.skipped,
+.badge.stopped,
 .badge.reconnecting {
   color: var(--warn);
 }
@@ -251,4 +252,10 @@ button.link:disabled {
 ul {
   margin: 0;
   padding-left: 1.2rem;
+}
+.stopped-note {
+  border: 1px solid var(--warn);
+  color: var(--warn);
+  border-radius: 0.5rem;
+  padding: 0.5rem 0.75rem;
 }

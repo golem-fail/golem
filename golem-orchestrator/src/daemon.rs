@@ -740,7 +740,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn a_tab_that_shows_a_run_keeps_the_daemon_up_until_it_closes() {
+    async fn a_tab_that_shows_a_served_run_keeps_the_daemon_up_until_it_closes() {
         let dir = short_tempdir();
         let socket = socket_in(&dir);
         let config = dir.path().join("config.toml");
@@ -769,9 +769,13 @@ mod tests {
         let stream = ipc::attach(&socket, &ipc::Identity::current(), ipc::HELLO_TIMEOUT)
             .await
             .expect("attach");
-        let reply = ipc::request(stream, &serde_json::json!({"type": "viewer"}))
-            .await
-            .expect("viewer");
+        // Detached, so no connection holds the run: only the tab does.
+        let reply = ipc::request(
+            stream,
+            &serde_json::json!({"type": "viewer", "tokens": [token], "detach_secs": 1}),
+        )
+        .await
+        .expect("viewer");
         let base = reply["base_url"].as_str().expect("base_url").to_string();
         let tab = golem_common::http::client()
             .get(format!("{base}/{token}/events"))
@@ -789,7 +793,7 @@ mod tests {
         drop(tab);
         tokio::time::timeout(Duration::from_secs(5), daemon)
             .await
-            .expect("the daemon SHALL exit once the tab closes and the grace passes")
+            .expect("the daemon SHALL exit once the tab closes and the hold and grace pass")
             .expect("daemon task")
             .expect("clean exit");
     }
