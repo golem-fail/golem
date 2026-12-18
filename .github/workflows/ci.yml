@@ -65,6 +65,7 @@ jobs:
               - 'data/names.json'
               - 'golem-driver/src/ios_display.toml'
               - 'golem-driver/src/dom_traversal.js'
+              - 'golem-orchestrator/src/viewer/web/**'
               - 'golem-cli/templates/install-scripts/**/*.sh'
               - 'docs/src/**'
               - 'docs/actions-reference.md'
