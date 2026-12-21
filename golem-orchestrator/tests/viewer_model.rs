@@ -118,6 +118,11 @@ fn the_devices_of_one_flow_run_are_lanes_of_one_run() {
     assert_eq!(lanes, [(PHONE, "passed"), (TABLET, "failed")]);
     assert_eq!(runs[0]["lanes"][1]["steps"], json!([[1, "failed"]]));
     assert_eq!(runs[0]["lanes"][1]["latest"], "/r/fail.png");
+    assert_eq!(
+        runs[0]["failure"],
+        json!({ "step": 1, "code": "ElementNotFound", "message": "not found" }),
+        "a failed run SHALL name its first failed step"
+    );
 }
 
 #[test]
@@ -288,6 +293,10 @@ fn a_run_that_could_not_run_failed_with_its_code() {
     };
     assert_eq!(s["runs"][0]["status"], "failed");
     assert_eq!(s["runs"][0]["code"], "DeviceNotFound");
+    assert_eq!(
+        s["runs"][0]["failure"],
+        json!({ "step": null, "code": "DeviceNotFound", "message": "no device fits" })
+    );
 }
 
 #[test]
@@ -326,7 +335,7 @@ fn planned(runs: &[&str]) -> (&'static str, Value) {
 }
 
 #[test]
-fn a_run_is_titled_by_its_flow_or_by_how_many_flows_it_ran() {
+fn a_run_is_titled_by_its_flows_names() {
     let one = summarize(&[planned(&[
         "#1 Sign in: with SSO: android/v36/phone apps=[app]",
     ])]);
@@ -345,7 +354,16 @@ fn a_run_is_titled_by_its_flow_or_by_how_many_flows_it_ran() {
         "#2 Checkout: android/v36/phone apps=[app]",
     ])])
     .expect("node");
-    assert_eq!(suite["title"], "2 flows");
+    assert_eq!(suite["title"], "Login, Checkout");
+    let more = summarize(&[planned(&[
+        "#1 Login: android/v36/phone apps=[app]",
+        "#2 Checkout: android/v36/phone apps=[app]",
+        "#3 Search: android/v36/phone apps=[app]",
+        "#4 Logout: android/v36/phone apps=[app]",
+    ])])
+    .expect("node");
+    assert_eq!(more["title"], "Login, Checkout and 2 more");
+    assert_eq!(more["runs"][0]["target"], "android/v36/phone");
     let session = summarize(&[(PHONE, step_started(1))]).expect("node");
     assert_eq!(session["title"], "Session");
 }
@@ -383,4 +401,83 @@ fn a_run_started_at_its_first_event() {
         return;
     };
     assert_eq!(s["startedAt"], 1_797_562_787_500.0);
+}
+
+fn block_started(name: &str) -> Value {
+    json!({ "BlockStarted": { "block_name": name, "block_index": 0, "iteration": 0 } })
+}
+
+fn a11y_audit(issues: usize, screenshot: Option<&str>) -> Value {
+    let issue =
+        json!({ "check_id": "touch_target_too_small", "severity": "warning", "message": "small" });
+    json!({ "A11yAudit": { "audit": { "label": "b", "issues": vec![issue; issues], "screenshot_path": screenshot } } })
+}
+
+#[test]
+fn each_accessibility_audit_keeps_its_numbered_issues_and_marked_screenshot() {
+    let Some(s) = summarize(&[
+        (PHONE, flow_started(Some(1))),
+        (PHONE, block_started("login")),
+        (PHONE, a11y_audit(2, Some("/r/s/1_login_0_a11y.png"))),
+        (PHONE, block_started("verify")),
+        (PHONE, a11y_audit(1, None)),
+    ]) else {
+        return;
+    };
+    assert_eq!(
+        s["runs"][0]["lanes"][0]["a11y"],
+        json!([
+            { "block": "login", "issues": [1, 2], "shot": "/r/s/1_login_0_a11y.png" },
+            { "block": "verify", "issues": [1], "shot": null },
+        ]),
+        "each audit's issues SHALL be numbered from 1, as its screenshot marks them"
+    );
+}
+
+#[test]
+fn a_block_is_placed_within_its_flow_and_a_step_within_its_block() {
+    // (seconds since 0, event): a 10 s flow whose block runs from 2 s to
+    // 7 s, with a 1 s step a second into the block, and one still running.
+    let at = |secs: f64, kind: Value| {
+        json!({ "seq": 1, "device_id": PHONE, "wall_time_unix_nanos": (secs * 1e9) as u64 + 1_000_000_000_000, "kind": kind })
+            .to_string()
+    };
+    let mut lines = vec![
+        at(0.0, flow_started(Some(1))),
+        at(2.0, block_started("login")),
+        at(3.0, step_started(1)),
+        at(4.0, step_finished(1, json!("Success"), None)),
+        at(4.0, step_started(2)),
+        at(4.5, step_finished(2, json!("Success"), None)),
+        at(
+            7.0,
+            json!({ "BlockFinished": { "block_name": "login", "block_index": 0, "iteration": 0, "recording_path": null } }),
+        ),
+        at(10.0, flow_finished(true)),
+    ];
+    let Some(done) = summarize_log(&lines.join("\n")) else {
+        return;
+    };
+    assert_eq!(
+        done["runs"][0]["lanes"][0]["timeline"],
+        json!([{
+            "block": "login",
+            "span": { "offset": 0.2, "width": 0.5 },
+            "steps": [{ "offset": 0.2, "width": 0.2 }, { "offset": 0.4, "width": 0.1 }],
+        }])
+    );
+
+    // Live: nothing after the second step started at 4 s, so the block and
+    // the step reach the latest event, and the flow does too.
+    lines.truncate(5);
+    let live = summarize_log(&lines.join("\n")).expect("node");
+    assert_eq!(
+        live["runs"][0]["lanes"][0]["timeline"],
+        json!([{
+            "block": "login",
+            "span": { "offset": 0.5, "width": 0.5 },
+            "steps": [{ "offset": 0.5, "width": 0.5 }, { "offset": 1, "width": 0 }],
+        }]),
+        "an end not reached yet SHALL be the latest event"
+    );
 }
