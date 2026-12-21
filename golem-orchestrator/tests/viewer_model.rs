@@ -481,3 +481,74 @@ fn a_block_is_placed_within_its_flow_and_a_step_within_its_block() {
         "an end not reached yet SHALL be the latest event"
     );
 }
+
+#[test]
+fn each_substep_belongs_to_its_devices_step_started_last_and_reads_as_the_cli_words_it() {
+    let substep = |kind: Value| json!({ "Substep": kind });
+    let mut slow = step_finished(2, json!("Success"), None);
+    slow["StepFinished"]["duration_ms"] = json!(6000);
+    slow["StepFinished"]["retry_count"] = json!(1);
+    let Some(summary) = summarize(&[
+        (PHONE, flow_started(Some(1))),
+        (PHONE, step_started(1)),
+        (
+            PHONE,
+            substep(
+                json!({ "ElementResolved": { "selector": "OK", "bounds": { "x": 1, "y": 2, "width": 3, "height": 4 }, "tap_point": { "x": 2, "y": 4 } } }),
+            ),
+        ),
+        (
+            PHONE,
+            substep(json!({ "Tap": { "point": { "x": 2, "y": 4 }, "element_bounds": null } })),
+        ),
+        (PHONE, step_finished(1, json!("Success"), None)),
+        // A settle reported after its step ended stays with it.
+        (
+            PHONE,
+            substep(
+                json!({ "PostSettle": { "action": "tap", "duration_ms": 120, "stable": true } }),
+            ),
+        ),
+        (PHONE, step_started(2)),
+        (
+            PHONE,
+            substep(
+                json!({ "CompanionRestarted": { "attempt": 1, "max": 3, "reconnect_ms": 1500 } }),
+            ),
+        ),
+        (
+            PHONE,
+            substep(
+                json!({ "ScrollAttempt": { "attempt": 1, "direction": "Down", "strategy_index": 0, "container": false, "from": { "x": 5, "y": 90 }, "to": { "x": 5, "y": 10 }, "result": { "Stall": { "count": 1, "max": 3 } }, "tree_stats": { "fetches": 2, "min_nodes": 10, "max_nodes": 12 } } }),
+            ),
+        ),
+        (PHONE, slow),
+        (PHONE, step_started(3)),
+        (PHONE, step_finished(3, json!("Success"), None)),
+    ]) else {
+        return;
+    };
+    assert_eq!(
+        summary["runs"][0]["lanes"][0]["details"],
+        json!([
+            [
+                1,
+                [],
+                [
+                    "element_resolved \"OK\" bounds=(1,2,3,4) tap=(2,4)",
+                    "tap (2,4)",
+                    "post_settle tap 120ms (stable)",
+                ]
+            ],
+            [
+                2,
+                ["RETRY 1", "SLOW", "companion restart 1.5s"],
+                [
+                    "[recovered] companion restart 1/3 (reconnect 1500ms)",
+                    "[scroll] ↓ preset 1 (5,90)→(5,10) → stall 1/3 {2 trees, 10~12 nodes}",
+                ]
+            ],
+        ]),
+        "a step with neither substeps nor tags has no details"
+    );
+}

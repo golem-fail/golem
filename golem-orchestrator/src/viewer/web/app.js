@@ -1,4 +1,6 @@
 import {
+  stepTags,
+  substepText,
   apply,
   counts,
   createModel,
@@ -30,6 +32,9 @@ const ui = {
   // from 1 and `n` the step on the Steps tab, the marked screenshot from 1
   // on the Accessibility tab.
   view: null,
+  // Steps the reader opened or closed, by `<laneId>|<step>`; the rest show
+  // their substeps only if they failed.
+  openSteps: new Map(),
 };
 
 // The reader's choices live in the URL's fragment too, so a reload or a
@@ -981,7 +986,13 @@ function stepRow(step, lane, block, now, shown, select) {
       "step-line",
       el("span", "n mono", String(step.index)),
       chip("step", STEP_WORDS, step.status),
-      el("span", "what", el("strong", null, step.action), step.selector ? el("span", "mono muted small", ` ${step.selector}`) : ""),
+      el(
+        "span",
+        "what",
+        el("strong", null, step.action),
+        step.selector ? el("span", "mono muted small", ` ${step.selector}`) : "",
+        ...stepTags(step).map((t) => el("span", `tag ${t.tone}`, t.text)),
+      ),
       bar,
       el("span", "time mono muted small", seconds(step.durationMs)),
     ),
@@ -991,7 +1002,59 @@ function stepRow(step, lane, block, now, shown, select) {
     row.append(el("span", `message ${step.status}`, code, step.message));
   }
   if (hasFrame) row.addEventListener("click", () => select(step.index));
-  return row;
+
+  const item = el("div", "step", el("span"), row);
+  const subs = step.substeps;
+  if (!subs.length && !step.treeStats) return item;
+  const key = `${laneId(lane)}|${step.index}`;
+  const open = ui.openSteps.get(key) ?? step.status === "failed";
+  const toggle = el("button", `disclose${open ? " open" : ""}`, icon("next"));
+  const what = subs.length ? plural(subs.length, "substep") : "tree stats";
+  const label = `${open ? "Hide" : "Show"} the ${what} of step ${step.index}`;
+  toggle.title = label;
+  toggle.setAttribute("aria-label", label);
+  toggle.setAttribute("aria-expanded", String(open));
+  toggle.addEventListener("click", () => {
+    ui.openSteps.set(key, !open);
+    render();
+  });
+  item.firstChild.replaceWith(toggle);
+  if (!open) return item;
+  // Each substep on the step's own scale, which a settle reported after
+  // the step ended stretches. An instant is a tick; one with a duration is
+  // a bar that ends when it was reported.
+  const from = step.startedAt;
+  const to = Math.max(step.endedAt ?? now ?? 0, ...subs.map((x) => x.at ?? 0));
+  const list = el(
+    "ol",
+    "substeps mono small",
+    ...subs.map((sub) => {
+      const { text, tone } = substepText(sub);
+      const lasted = sub.duration_ms ?? 0;
+      const where = sub.at === null ? null : span(sub.at - lasted, sub.at, from, to, now);
+      const s = (ms) => `${(Math.max(0, ms) / 1000).toFixed(3)} s`;
+      const label =
+        sub.at === null || from === null
+          ? ""
+          : lasted
+            ? `${s(sub.at - lasted - from)} to ${s(sub.at - from)} into the step`
+            : `At ${s(sub.at - from)} into the step`;
+      return el(
+        "li",
+        tone ?? null,
+        el("span", "text", text),
+        timeline(where, `sub${lasted ? "" : " instant"}`, label),
+        el("span", "time"),
+      );
+    }),
+  );
+  if (step.treeStats) {
+    const t = step.treeStats;
+    const nodes = t.min_nodes === t.max_nodes ? t.max_nodes : `${t.min_nodes}~${t.max_nodes}`;
+    list.append(el("li", "muted", el("span", "text", `{${t.fetches} trees, ${nodes} nodes}`)));
+  }
+  item.append(list);
+  return item;
 }
 
 // Videos keep their element, so one playing isn't reset by the next event.
