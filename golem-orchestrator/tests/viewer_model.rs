@@ -21,7 +21,12 @@ fn summarize(events: &[(&str, Value)]) -> Option<Value> {
 }
 
 fn summarize_log(log: &str) -> Option<Value> {
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/viewer_js/summarize.mjs");
+    node("summarize.mjs", log)
+}
+
+/// What `script` (in `tests/viewer_js`) prints for `input` on its stdin.
+fn node(script: &str, input: &str) -> Option<Value> {
+    let script = format!("{}/tests/viewer_js/{script}", env!("CARGO_MANIFEST_DIR"));
     let child = Command::new("node")
         .arg(script)
         .stdin(Stdio::piped())
@@ -40,8 +45,8 @@ fn summarize_log(log: &str) -> Option<Value> {
         .stdin
         .take()
         .expect("stdin")
-        .write_all(log.as_bytes())
-        .expect("write log");
+        .write_all(input.as_bytes())
+        .expect("write input");
     let out = child.wait_with_output().expect("node runs");
     assert!(
         out.status.success(),
@@ -550,5 +555,227 @@ fn each_substep_belongs_to_its_devices_step_started_last_and_reads_as_the_cli_wo
             ],
         ]),
         "a step with neither substeps nor tags has no details"
+    );
+}
+
+const CHECKOUT: &str = r#"
+[flow]
+name = "Check out"
+
+[[data]]
+term = "lamp"
+[[data]]
+term = "desk"
+
+[[block]]
+name = "launch"
+[[block]]
+name = "sign_in"
+[[block.branch]]
+if_visible = "Welcome tour"
+goto = "skip_tour"
+[[block.branch]]
+goto = "browse"
+[[block]]
+name = "skip_tour"
+next = "browse"
+[[block]]
+name = "browse"
+for_each = "data"
+[[block]]
+name = "apple_pay"
+where = { os = "ios" }
+[[block]]
+name = "done"
+"#;
+
+fn block_at(name: &str, index: u64, iteration: u64) -> Value {
+    json!({ "BlockStarted": { "block_name": name, "block_index": index, "iteration": iteration } })
+}
+
+fn branch_taken(block: &str, taken: Value, goto: &str) -> Value {
+    json!({ "BranchTaken": { "block_name": block, "iteration": 0, "taken": taken, "goto": goto, "waited_ms": 5 } })
+}
+
+#[test]
+fn each_device_follows_its_own_path_through_the_flows_chart() {
+    let chart = golem_orchestrator::viewer::flow::chart(CHECKOUT).expect("chart");
+    let edge = |from: &str, kind: &str| {
+        chart
+            .edges
+            .iter()
+            .position(|e| {
+                let id = match e.from {
+                    golem_orchestrator::viewer::flow::Node::Block(i) => format!("b{i}"),
+                    golem_orchestrator::viewer::flow::Node::Branch(i) => format!("d{i}"),
+                };
+                let k = serde_json::to_value(e).expect("edge")["kind"].clone();
+                id == from && k == kind
+            })
+            .expect("edge")
+    };
+    let log: String = [
+        (PHONE, flow_started(Some(1))),
+        (TABLET, flow_started(Some(1))),
+        (PHONE, block_at("launch", 0, 0)),
+        (TABLET, block_at("launch", 0, 0)),
+        (PHONE, block_at("sign_in", 1, 0)),
+        (TABLET, block_at("sign_in", 1, 0)),
+        (
+            PHONE,
+            branch_taken("sign_in", json!({ "by": "else" }), "browse"),
+        ),
+        (
+            TABLET,
+            branch_taken(
+                "sign_in",
+                json!({ "by": "arm", "index": 0, "condition": "if_visible \"Welcome tour\"" }),
+                "skip_tour",
+            ),
+        ),
+        (PHONE, block_at("browse", 3, 0)),
+        (TABLET, block_at("skip_tour", 2, 0)),
+        (PHONE, block_at("browse", 3, 1)),
+        (PHONE, block_at("done", 5, 0)),
+        (PHONE, flow_finished(true)),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, (device, kind))| {
+        json!({ "seq": i + 1, "device_id": device, "wall_time_unix_nanos": 0, "kind": kind })
+            .to_string()
+            + "\n"
+    })
+    .collect();
+    let input = json!({ "log": log, "chart": chart }).to_string();
+    let Some(paths) = node("flow_path.mjs", &input) else {
+        return;
+    };
+    assert_eq!(
+        paths[0],
+        json!({
+            "device": PHONE,
+            "blocks": { "0": "passed", "1": "passed", "3": "passed", "4": "skipped", "5": "passed" },
+            "edges": [
+                edge("b0", "fall"),
+                edge("b1", "decide"),
+                edge("d1", "else"),
+                edge("b3", "fall"),
+                edge("b4", "fall"),
+                edge("b5", "fall"),
+            ],
+        }),
+        "the else arm, the data rows in one block, past apple_pay's where, to the end"
+    );
+    assert_eq!(
+        paths[1],
+        json!({
+            "device": TABLET,
+            "blocks": { "0": "passed", "1": "passed", "2": "running" },
+            "edges": [edge("b0", "fall"), edge("b1", "decide"), edge("d1", "arm")],
+        }),
+        "the arm that matched, and the block it is in now"
+    );
+}
+
+#[test]
+fn a_branch_that_loops_back_into_its_own_block_is_a_path_taken() {
+    let chart = golem_orchestrator::viewer::flow::chart(
+        r#"
+[flow]
+name = "Loop"
+[[block]]
+name = "count"
+[[block.branch]]
+if_var = "_loop"
+gte = 1
+goto = "done"
+[[block.branch]]
+goto = "count"
+[[block]]
+name = "done"
+"#,
+    )
+    .expect("chart");
+    let log: String = [
+        flow_started(Some(1)),
+        block_at("count", 0, 0),
+        json!({ "BranchTaken": { "block_name": "count", "iteration": 0, "taken": { "by": "else" }, "goto": "count", "waited_ms": 0 } }),
+        block_at("count", 0, 1),
+        json!({ "BranchTaken": { "block_name": "count", "iteration": 1, "taken": { "by": "arm", "index": 0, "condition": "if_var _loop gte 1" }, "goto": "done", "waited_ms": 0 } }),
+        block_at("done", 1, 0),
+        flow_finished(true),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, kind)| {
+        json!({ "seq": i + 1, "device_id": PHONE, "wall_time_unix_nanos": 0, "kind": kind })
+            .to_string()
+            + "\n"
+    })
+    .collect();
+    let input = json!({ "log": log, "chart": chart }).to_string();
+    let Some(paths) = node("flow_path.mjs", &input) else {
+        return;
+    };
+    // b0→d0 decide, d0 arm 0 → b1, d0 else → b0, b1 → end.
+    assert_eq!(paths[0]["edges"], json!([0, 1, 2, 3]), "{paths}");
+}
+
+#[test]
+fn a_child_flows_blocks_stay_off_the_chart_and_its_run_flow_block_runs_in_their_stead() {
+    let chart = golem_orchestrator::viewer::flow::chart(
+        r#"
+[flow]
+name = "Parent"
+[[block]]
+name = "open"
+[[block]]
+name = "log_in"
+run_flow = "login.test.toml"
+[[block]]
+name = "check"
+"#,
+    )
+    .expect("chart");
+    let lane_log = |events: &[Value]| -> String {
+        events
+            .iter()
+            .enumerate()
+            .map(|(i, kind)| {
+                json!({ "seq": i + 1, "device_id": PHONE, "wall_time_unix_nanos": 0, "kind": kind })
+                    .to_string()
+                    + "\n"
+            })
+            .collect()
+    };
+    let inside = [
+        flow_started(Some(1)),
+        block_at("open", 0, 0),
+        // The child's blocks, numbered in its own file.
+        block_at("type_email", 0, 0),
+        block_at("submit", 1, 0),
+    ];
+    let input = json!({ "log": lane_log(&inside), "chart": chart }).to_string();
+    let Some(paths) = node("flow_path.mjs", &input) else {
+        return;
+    };
+    assert_eq!(
+        paths[0],
+        json!({ "device": PHONE, "blocks": { "0": "passed", "1": "running" }, "edges": [0] }),
+        "while its child flow runs, the run_flow block is the one running"
+    );
+
+    let mut done = inside.to_vec();
+    done.extend([block_at("check", 2, 0), flow_finished(true)]);
+    let input = json!({ "log": lane_log(&done), "chart": chart }).to_string();
+    let paths = node("flow_path.mjs", &input).expect("node");
+    assert_eq!(
+        paths[0],
+        json!({
+            "device": PHONE,
+            "blocks": { "0": "passed", "1": "passed", "2": "passed" },
+            "edges": [0, 1, 2],
+        })
     );
 }

@@ -18,7 +18,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result};
-use axum::extract::{Path as UrlPath, State};
+use axum::extract::{Path as UrlPath, RawQuery, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
@@ -347,6 +347,7 @@ fn router(shared: Arc<Shared>) -> Router {
         .route("/{token}/run", get(run_info))
         .route("/{token}/assets/{*path}", get(asset))
         .route("/{token}/file/{*path}", get(run_file))
+        .route("/{token}/flow/{*name}", get(flow_chart))
         .fallback(|| async { not_found() })
         .with_state(shared)
 }
@@ -498,6 +499,49 @@ async fn run_file(
         }
         Err(_) => not_found(),
     }
+}
+
+/// The flow file a flow run kept (`<flow>/flow.toml`), with its chart: the
+/// flow by its name as `FlowStarted` gives it, and `?repeat=N` (0-based, as
+/// `FlowStarted` numbers repeats) when the run repeats.
+async fn flow_chart(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    UrlPath((token, name)): UrlPath<(String, String)>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let folder = match shared.folder(&headers, &token) {
+        Ok(folder) => folder,
+        Err(refused) => return refuse(refused),
+    };
+    let repeat = match query.as_deref().and_then(|q| q.strip_prefix("repeat=")) {
+        None if query.is_none() => None,
+        Some(n) => match n.parse::<u32>() {
+            Ok(n) => Some(n),
+            Err(_) => return not_found(),
+        },
+        None => return not_found(),
+    };
+    let mut dir = folder;
+    if let Some(r) = repeat {
+        dir = dir.join(format!("run_{}", u64::from(r) + 1));
+    }
+    let file = dir
+        .join(golem_runner::capture::sanitize_filename(&name))
+        .join("flow.toml");
+    let Ok(source) = tokio::fs::read_to_string(&file).await else {
+        return not_found();
+    };
+    let body = match super::flow::chart(&source) {
+        Ok(chart) => serde_json::json!({ "source": source, "chart": chart }),
+        Err(e) => serde_json::json!({ "source": source, "error": format!("{e:#}") }),
+    };
+    let mut response = body.to_string().into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    guard(response)
 }
 
 /// `path` (absolute, without its leading `/`) resolved, if it is a file in
@@ -798,6 +842,43 @@ mod tests {
             format!("/{}x/", s.token),
         ] {
             assert_eq!(get(s.port, &path, &host).await.0, 404, "{path}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_flow_run_serves_the_flow_file_it_kept_with_its_chart() {
+        let s = served().await;
+        let host = format!("127.0.0.1:{}", s.port);
+        let flow = "[flow]\nname = \"Sign in\"\n[[block]]\nname = \"a\"\n";
+        std::fs::create_dir_all(s.dir.join("sign_in_test")).expect("dir");
+        std::fs::write(s.dir.join("sign_in_test/flow.toml"), flow).expect("write");
+        std::fs::create_dir_all(s.dir.join("run_2/sign_in_test")).expect("dir");
+        std::fs::write(s.dir.join("run_2/sign_in_test/flow.toml"), "not toml [").expect("write");
+
+        let url = |q: &str| format!("/{}/flow/{q}", s.token);
+        let (status, body) = get(s.port, &url("sign_in.test"), &host).await;
+        assert_eq!(status, 200);
+        let body: serde_json::Value = serde_json::from_str(&body).expect("JSON");
+        assert_eq!(body["source"], flow);
+        assert_eq!(body["chart"]["blocks"][0]["name"], "a");
+
+        let (status, body) = get(s.port, &url("sign_in.test?repeat=1"), &host).await;
+        assert_eq!(status, 200, "repeat 1 (0-based) is the run_2 folder");
+        let body: serde_json::Value = serde_json::from_str(&body).expect("JSON");
+        assert!(
+            body["error"].is_string(),
+            "a file that no longer parses still shows: {body}"
+        );
+
+        for q in [
+            "other",
+            "..%2Fsign_in_test",
+            "../sign_in_test",
+            "sign_in.test?repeat=x",
+            "sign_in.test?other=1",
+            "sign_in.test?repeat=0",
+        ] {
+            assert_eq!(get(s.port, &url(q), &host).await.0, 404, "{q}");
         }
     }
 

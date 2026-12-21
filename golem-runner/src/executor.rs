@@ -56,7 +56,7 @@ const DEFAULT_MAX_RUNTIME_SECS: u64 = 3600;
 
 /// Build a target label for a step (excludes action name).
 /// E.g. `on_text="Submit"` or `app="app"`.
-pub(crate) fn step_target(step: &golem_parser::Step) -> String {
+pub fn step_target(step: &golem_parser::Step) -> String {
     let mut parts = Vec::new();
     if let Some(ref t) = step.on_text {
         parts.push(format!("on_text=\"{t}\""));

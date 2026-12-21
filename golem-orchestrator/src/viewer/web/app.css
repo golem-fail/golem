@@ -951,3 +951,262 @@ button.step-row:hover {
 .substeps .warning {
   color: var(--warn);
 }
+
+/* ---- flow tab ---- */
+.flow {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+.flow-device {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.6rem;
+}
+.flow-device select {
+  height: 2rem;
+  padding: 0 0.5rem;
+  border-radius: 0.4rem;
+  border: 1px solid var(--line-strong);
+  background: var(--raised);
+  color: var(--fg);
+  font: inherit;
+}
+.flow-panes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  align-items: flex-start;
+}
+.flow-chart,
+.flow-file {
+  flex: 1 1 26rem;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 0.7rem;
+  background: var(--card);
+  overflow: hidden;
+}
+.flow-box-head {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.6rem 0.9rem;
+  border-bottom: 1px solid var(--line);
+}
+.flowchart-body {
+  padding: 0.8rem;
+  overflow: auto;
+  max-height: 80vh;
+}
+.flowchart {
+  display: block;
+  font: 13px ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.flowchart .node rect,
+.flowchart .node path {
+  fill: var(--card);
+  stroke: var(--line-strong);
+  stroke-width: 1;
+}
+.flowchart .node.block {
+  cursor: pointer;
+}
+.flowchart .node text {
+  fill: var(--soft);
+}
+.flowchart .node .name {
+  fill: var(--fg);
+  font-weight: 700;
+}
+.flowchart .node .sub {
+  fill: var(--muted);
+  font-size: 12px;
+}
+.flowchart .decision text,
+.flowchart .end text {
+  text-anchor: middle;
+  fill: var(--muted);
+}
+.flowchart .decision path {
+  fill: var(--raised);
+  stroke: none;
+}
+.flowchart .block.passed rect {
+  stroke: var(--pass);
+}
+.flowchart .block.failed rect {
+  stroke: var(--fail);
+  stroke-width: 2;
+  fill: color-mix(in srgb, var(--fail) var(--tint), var(--card));
+}
+.flowchart .block.running rect {
+  stroke: var(--run);
+  stroke-width: 2;
+  fill: color-mix(in srgb, var(--run) var(--tint), var(--card));
+}
+.flowchart .block.skipped rect {
+  stroke-dasharray: 5 4;
+  fill: transparent;
+}
+.flowchart .block.picked rect {
+  stroke-width: 3;
+}
+.flowchart .edge {
+  stroke: var(--line-strong);
+  stroke-width: 1.5;
+}
+.flowchart .edge.skip {
+  stroke-dasharray: 5 4;
+}
+.flowchart .edge.taken {
+  stroke: var(--soft);
+  stroke-width: 2.5;
+}
+.flowchart .edge-label {
+  fill: var(--muted);
+  font-size: 12px;
+  paint-order: stroke;
+  stroke: var(--card);
+  stroke-width: 4px;
+}
+.flowchart .edge-label.taken {
+  fill: var(--fg);
+}
+.flow-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.2rem;
+  padding: 0.6rem 0.9rem;
+  border-top: 1px solid var(--line);
+}
+.flow-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.swatch {
+  width: 1.1rem;
+  height: 0.75rem;
+  border-radius: 0.2rem;
+  border: 1px solid var(--line-strong);
+}
+.swatch.passed {
+  border-color: var(--pass);
+}
+.swatch.running {
+  border: 2px solid var(--run);
+}
+.swatch.failed {
+  border: 2px solid var(--fail);
+}
+.swatch.skipped {
+  border-style: dashed;
+}
+.segs {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: 0.5rem;
+  border: 1px solid var(--line);
+  background: var(--bg);
+}
+.seg {
+  height: 1.8rem;
+  padding: 0 0.8rem;
+  border: 0;
+  border-radius: 0.4rem;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+.seg[aria-selected="true"] {
+  background: var(--raised);
+  color: var(--fg);
+}
+.flow-file-body {
+  max-height: 80vh;
+  overflow: auto;
+}
+.readable {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.6rem;
+}
+.flow-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid transparent;
+  border-radius: 0.6rem;
+}
+.flow-block.picked {
+  border-color: var(--line-strong);
+  background: var(--pick);
+}
+.flow-block-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.6rem;
+}
+.flow-block .state {
+  color: var(--muted);
+}
+.flow-block.passed .state {
+  color: var(--pass);
+}
+.flow-block.failed .state {
+  color: var(--fail);
+}
+.flow-block.running .state {
+  color: var(--run);
+}
+.flow-steps {
+  margin: 0;
+  padding-left: 1.4rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  overflow-wrap: anywhere;
+}
+.flow-steps li.chosen {
+  color: var(--fg);
+  font-weight: 600;
+}
+.flow-steps li.now::after {
+  content: " running";
+  color: var(--run);
+  font-size: 0.85em;
+  font-weight: 600;
+}
+.toml {
+  margin: 0;
+  padding: 0.6rem 0;
+  list-style: none;
+  counter-reset: line;
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+.toml-line {
+  display: flex;
+  counter-increment: line;
+}
+.toml-line::before {
+  content: counter(line);
+  flex: none;
+  width: 4ch;
+  padding-right: 1ch;
+  text-align: right;
+  color: var(--muted);
+  user-select: none;
+}
+.toml-line .code {
+  white-space: pre;
+  padding-right: 1rem;
+}
+.toml-line.picked {
+  background: var(--pick);
+}
