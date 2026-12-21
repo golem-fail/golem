@@ -96,6 +96,7 @@ mod tests {
             os_major: 36,
             repeat: None,
             path: None,
+            flow_run: None,
         }
     }
 

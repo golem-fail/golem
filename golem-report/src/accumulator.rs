@@ -118,6 +118,7 @@ impl ReportAccumulator {
                 os_major,
                 repeat,
                 path,
+                ..
             } => {
                 let idx = self.flows.len();
                 self.flows.push(AccumulatedFlow {
@@ -587,6 +588,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         ));
 
@@ -725,6 +727,7 @@ mod tests {
             os_major: 36,
             repeat: None,
             path: None,
+            flow_run: None,
         }
     }
 
@@ -799,6 +802,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         ));
         acc.process(&make_event(
@@ -881,6 +885,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         ));
         acc.process(&make_event(
@@ -945,6 +950,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         ));
         acc.process(&make_event(
@@ -1028,6 +1034,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         ));
         acc.process(&make_event(
@@ -1071,6 +1078,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         ));
         acc.process(&make_event(
@@ -1189,6 +1197,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         ));
         acc.process(&make_event(
@@ -1199,6 +1208,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         ));
 
@@ -1326,6 +1336,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         ));
         acc.process(&make_event(
@@ -1379,6 +1390,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         ));
 
@@ -1480,6 +1492,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         ));
         acc.process(&make_event(
@@ -1545,6 +1558,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         ));
         acc.process(&make_event(
@@ -1601,6 +1615,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         ));
         acc.process(&make_event(
@@ -1648,6 +1663,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         ));
         acc.process(&make_event(
@@ -1698,6 +1714,7 @@ mod tests {
             os_major: 0,
             repeat: None,
             path: None,
+            flow_run: None,
         }];
         events.extend(step(0));
         events.push(EventKind::BranchTaken {
@@ -1738,6 +1755,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         ));
         acc.process(&make_event(
@@ -1871,6 +1889,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         ));
         // First failure
@@ -1952,6 +1971,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         ));
         // Warning first
@@ -2037,6 +2057,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         ));
         acc.process(&make_event(
@@ -2084,6 +2105,7 @@ mod tests {
                 os_major: 0,
                 repeat: Some(golem_events::RepeatContext { index: 2, total: 5 }),
                 path: None,
+                flow_run: None,
             },
         ));
 
@@ -2106,6 +2128,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         );
         let started_iso = iso8601_utc(first.wall_time);
@@ -2148,6 +2171,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         ));
         // No StepStarted; this substep has nowhere to land.
@@ -2180,6 +2204,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         ));
         acc.process(&make_event(
@@ -2255,6 +2280,7 @@ mod tests {
                 os_major: 0,
                 repeat: None,
                 path: None,
+                flow_run: None,
             },
         ))
         .expect("send SHALL succeed");

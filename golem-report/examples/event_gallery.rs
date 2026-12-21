@@ -459,6 +459,7 @@ fn gallery() -> Vec<(DeviceId, EventKind)> {
             os_major: 26,
             repeat: None,
             path: None,
+            flow_run: None,
         },
     ));
     ev.push((
