@@ -1,4 +1,5 @@
 import {
+  flowPath,
   stepTags,
   substepText,
   apply,
@@ -35,6 +36,11 @@ const ui = {
   // Steps the reader opened or closed, by `<laneId>|<step>`; the rest show
   // their substeps only if they failed.
   openSteps: new Map(),
+  // The Flow tab: the file as `readable` or `toml`, the device whose path
+  // the chart shows (by its place from 1), and the block picked on it.
+  flowView: "readable",
+  flowDevice: "1",
+  flowBlock: null,
 };
 
 // The reader's choices live in the URL's fragment too, so a reload or a
@@ -74,6 +80,8 @@ function readHash() {
   if (block && ui.selected === null) unplacedBlock = `${block[1] ?? 1}|${block[2]}`;
   const view = /^(?:(\d+)\.)?(\d+)$/.exec(params.get("view") ?? "");
   ui.view = view ? { device: view[1] ?? "1", n: Number(view[2]) } : null;
+  ui.flowView = params.get("file") === "toml" ? "toml" : "readable";
+  ui.flowDevice = /^\d+$/.test(params.get("path") ?? "") ? params.get("path") : "1";
 }
 
 /** Put the view in the URL: a new history entry for another run, so Back
@@ -96,6 +104,10 @@ function writeHash(push = false) {
     params.set("block", device === "1" ? block : `${device}.${block}`);
   }
   if (ui.view) params.set("view", ui.view.device === "1" ? String(ui.view.n) : `${ui.view.device}.${ui.view.n}`);
+  if (ui.tab === "flow") {
+    if (ui.flowView !== "readable") params.set("file", ui.flowView);
+    if (ui.flowDevice !== "1") params.set("path", ui.flowDevice);
+  }
   const hash = params.toString();
   const url = `${location.pathname}${location.search}${hash ? `#${hash}` : ""}`;
   if (url === `${location.pathname}${location.search}${location.hash}`) return;
@@ -222,7 +234,7 @@ function blockKey(lane, at) {
   return `${laneId(lane)}|${at + 1}`;
 }
 
-const TAB_NAMES = { steps: "Steps", recording: "Recording", a11y: "Accessibility" };
+const TAB_NAMES = { steps: "Steps", flow: "Flow", recording: "Recording", a11y: "Accessibility" };
 
 /** Buttons to the same block in the other tabs that show it. */
 function blockLinks(lane, at, here) {
@@ -534,6 +546,8 @@ function renderNav() {
       ui.selected = entry.key;
       ui.focus = null;
       ui.view = null;
+      ui.flowDevice = "1";
+      ui.flowBlock = null;
       writeHash(true);
       render();
     });
@@ -648,7 +662,8 @@ function renderDetail() {
     const tabs = tabList(lanes);
     parts.push(tabs.node);
     shown = { lanes, tab: tabs.current };
-    if (tabs.current === "recording") parts.push(...lanes.map(recordingCard));
+    if (tabs.current === "flow") parts.push(flowCard(entry.run, lanes));
+    else if (tabs.current === "recording") parts.push(...lanes.map(recordingCard));
     else if (tabs.current === "a11y") parts.push(...lanes.map(a11yCard));
     else parts.push(...lanes.map(laneCard));
   }
@@ -681,6 +696,8 @@ function tabList(lanes) {
   const recordings = lanes.reduce((n, l) => n + l.blocks.filter((b) => b.recording).length, 0);
   const issues = lanes.reduce((n, l) => n + l.a11yIssues, 0);
   const tabs = [["steps", "Steps", 0]];
+  const run = model.runs.get(lanes[0]?.run);
+  if (run?.flowName) tabs.push(["flow", "Flow", 0]);
   if (recordings) tabs.push(["recording", "Recording", 0]);
   if (issues) tabs.push(["a11y", "Accessibility", issues]);
   const current = tabs.some(([k]) => k === ui.tab) ? ui.tab : "steps";
@@ -693,6 +710,7 @@ function tabList(lanes) {
     tab.addEventListener("click", () => {
       ui.tab = key;
       ui.focus = null;
+      ui.flowBlock = null;
       ui.view = null;
       writeHash();
       render();
@@ -726,6 +744,243 @@ function copyButton(label, text) {
     }, 1500);
   });
   return button;
+}
+
+// ---- flow ----------------------------------------------------------------
+
+// Each flow's chart as the daemon gives it, by `<flow>|<repeat>`: `null`
+// while it loads, `{missing: true}` for a run that kept no copy of its
+// flow file.
+const flowFiles = new Map();
+
+function flowFile(run, lane) {
+  const repeat = lane?.repeat?.index ?? null;
+  const key = `${run.flowName}|${repeat}`;
+  if (!flowFiles.has(key)) {
+    flowFiles.set(key, null);
+    fetch(`flow/${encodeURIComponent(run.flowName)}${repeat === null ? "" : `?repeat=${repeat}`}`)
+      .then((r) => (r.ok ? r.json() : { missing: true }))
+      .catch(() => ({ missing: true }))
+      .then((file) => {
+        flowFiles.set(key, file);
+        schedule();
+      });
+  }
+  return flowFiles.get(key);
+}
+
+// The flow card keeps its element, so the chart's scroll and the file's
+// stay put as events arrive.
+const flowCards = new Map();
+
+function flowCard(run, lanes) {
+  const device = Math.min(Math.max(Number(ui.flowDevice), 1), lanes.length);
+  const lane = lanes[device - 1];
+  const file = flowFile(run, lane);
+  if (!file) return el("p", "muted", "Loading the flow…");
+  if (file.missing && lanes.some((l) => l.status === "running")) {
+    // Asked for before the run kept it, perhaps: ask again on a later render.
+    flowFiles.delete(`${run.flowName}|${lane.repeat?.index ?? null}`);
+    return el("p", "muted", "Loading the flow…");
+  }
+  if (file.missing) {
+    return el("p", "note", "This run kept no copy of its flow file. Runs from this version of golem on keep one.");
+  }
+  const key = `${run.key}|${lane.repeat?.index ?? ""}`;
+  let card = flowCards.get(key);
+  if (!card) {
+    card = createFlowCard(file);
+    flowCards.set(key, card);
+  }
+  card.update(lanes, device);
+  return card.root;
+}
+
+const FLOW_STATE_WORDS = {
+  passed: "passed",
+  failed: "failed",
+  running: "running",
+  skipped: "skipped: where misses",
+};
+
+function createFlowCard(file) {
+  const chart = file.chart ?? null;
+  const root = el("div", "flow");
+  const picker = el("div", "flow-device muted small");
+
+  const chartBody = el("div", "flowchart-body");
+  if (chart) {
+    const doc = new DOMParser().parseFromString(chart.svg, "image/svg+xml");
+    chartBody.append(document.importNode(doc.documentElement, true));
+    chartBody.addEventListener("click", (event) => {
+      const node = event.target.closest?.("[data-block]");
+      if (!node) return;
+      ui.flowBlock = Number(node.dataset.block);
+      render();
+      root.querySelector(`.flow-block[data-block="${ui.flowBlock}"], .toml-line.picked`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    });
+  }
+  const legend = el(
+    "footer",
+    "flow-legend muted small",
+    ...[
+      ["passed", "passed"],
+      ["running", "running"],
+      ["failed", "failed"],
+      ["skipped", "skipped: where misses"],
+      ["idle", "not run"],
+    ].map(([cls, label]) => el("span", null, el("span", `swatch ${cls}`), label)),
+  );
+  const chartBox = el(
+    "section",
+    "flow-chart",
+    el("header", "flow-box-head", el("strong", null, "Flowchart"), el("span", "spacer"), chart ? copyButton("Copy as Mermaid", chart.mermaid) : ""),
+    chart ? chartBody : el("p", "note", `This flow file no longer parses: ${file.error}`),
+    chart ? legend : "",
+  );
+  chartBox.setAttribute("aria-label", "Flowchart");
+
+  const readableTab = el("button", "seg", "Readable");
+  const tomlTab = el("button", "seg", "TOML");
+  for (const [button, view] of [
+    [readableTab, "readable"],
+    [tomlTab, "toml"],
+  ]) {
+    button.setAttribute("role", "tab");
+    button.addEventListener("click", () => {
+      ui.flowView = view;
+      writeHash();
+      render();
+    });
+  }
+  const segs = el("div", "segs", readableTab, tomlTab);
+  segs.setAttribute("role", "tablist");
+  segs.setAttribute("aria-label", "How to show the flow file");
+  const fileBody = el("div", "flow-file-body");
+  const fileBox = el(
+    "section",
+    "flow-file",
+    el("header", "flow-box-head", segs, el("span", "spacer"), copyButton("Copy TOML", file.source)),
+    fileBody,
+  );
+  fileBox.setAttribute("aria-label", "Flow file");
+
+  const lines = file.source.split("\n");
+  if (lines.at(-1) === "") lines.pop();
+  const toml = el(
+    "ol",
+    "toml mono",
+    ...lines.map((text) => el("li", "toml-line", el("span", "code", text || " "))),
+  );
+  const readable = chart ? el("div", "readable", ...chart.blocks.map((b) => readableBlock(chart, b))) : el("p", "muted", "Only the TOML shows while the file does not parse.");
+  if (chart?.teardown.length) {
+    readable.append(
+      el(
+        "section",
+        "flow-block",
+        el("div", "flow-block-head", el("strong", null, "Teardown"), el("span", "spacer"), el("span", "muted small", "after the flow, pass or fail")),
+        stepList(chart.teardown),
+      ),
+    );
+  }
+  root.append(picker, el("div", "flow-panes", chartBox, fileBox));
+
+  function update(lanes, device) {
+    const lane = lanes[device - 1];
+    if (lanes.length > 1) {
+      const select = el("select");
+      select.id = "flow-device";
+      lanes.forEach((l, i) => {
+        const option = el("option", null, `${deviceName(l.device)} · ${splitDevice(l.device)[0]}`);
+        option.value = String(i + 1);
+        option.selected = i + 1 === device;
+        select.append(option);
+      });
+      select.addEventListener("change", () => {
+        ui.flowDevice = select.value;
+        writeHash();
+        render();
+      });
+      const label = el("label", null, "Path shown for");
+      label.htmlFor = "flow-device";
+      replace(picker, label, select, el("span", null, "Each device can take its own path through the flow."));
+    } else {
+      replace(picker, `Path taken on ${deviceName(lane.device)}`);
+    }
+
+    const path = chart ? flowPath(lane, chart) : { blocks: new Map(), edges: new Set() };
+    const running = [...lane.steps.values()].reverse().find((s) => s.status === "running");
+    const here = [...path.blocks].find(([, state]) => state === "running" || state === "failed")?.[0] ?? null;
+    // The step picked on the Steps tab or the filmstrip, if any.
+    const chosen = lane.steps.get(ui.scrub.get(laneId(lane)));
+    const chosenBlock = chosen ? (lane.blocks[chosen.blockAt]?.index ?? null) : null;
+    const picked = ui.flowBlock ?? chosenBlock ?? here;
+    for (const node of chartBody.querySelectorAll("[data-block]")) {
+      const i = Number(node.dataset.block);
+      node.setAttribute("class", `node block ${path.blocks.get(i) ?? "idle"}${i === picked ? " picked" : ""}${i === chart.entry ? " entry" : ""}`);
+    }
+    for (const node of chartBody.querySelectorAll("[data-edge]")) {
+      node.classList.toggle("taken", path.edges.has(Number(node.dataset.edge)));
+    }
+    for (const node of readable.querySelectorAll(".flow-block[data-block]")) {
+      const i = Number(node.dataset.block);
+      const state = path.blocks.get(i) ?? "idle";
+      node.className = `flow-block ${state}${i === picked ? " picked" : ""}`;
+      node.querySelector(".state").textContent = FLOW_STATE_WORDS[state] ?? "not run";
+      node.querySelectorAll("li").forEach((li, n) => {
+        li.classList.toggle("now", state === "running" && running?.inBlock === n);
+        li.classList.toggle("chosen", i === chosenBlock && chosen?.inBlock === n);
+      });
+    }
+    const span = chart?.blocks[picked]?.lines ?? null;
+    [...toml.children].forEach((li, n) => {
+      li.classList.toggle("picked", span !== null && n + 1 >= span[0] && n + 1 <= span[1]);
+    });
+
+    const view = ui.flowView === "toml" || !chart ? "toml" : "readable";
+    readableTab.setAttribute("aria-selected", String(view === "readable"));
+    tomlTab.setAttribute("aria-selected", String(view === "toml"));
+    const shown = view === "toml" ? toml : readable;
+    if (fileBody.firstChild !== shown) replace(fileBody, shown);
+  }
+  return { root, update };
+}
+
+function readableBlock(chart, b) {
+  const notes = [];
+  if (b.for_each) notes.push(`Once for each row of [[data]] (${plural(chart.data_rows, "row")})`);
+  if (b.where) notes.push(["Only where ", el("span", "mono", b.where)]);
+  if (b.run_flow) notes.push(["Runs the flow ", el("span", "mono", b.run_flow)]);
+  if (b.max_iterations !== null) notes.push(`At most ${plural(b.max_iterations, "time")}`);
+  const then = [];
+  if (b.branch.length) {
+    const arms = b.branch.map((a) =>
+      a.condition === null ? ["otherwise go to ", el("span", "mono", a.goto)] : ["if ", el("span", "mono", a.condition), ", go to ", el("span", "mono", a.goto)],
+    );
+    if (b.next && !b.branch.some((a) => a.condition === null)) arms.push(["otherwise go to ", el("span", "mono", b.next)]);
+    then.push("Then: ", ...arms.flatMap((arm, i) => [i ? "; " : "", ...arm]), ".");
+  } else if (b.next) {
+    then.push("Then go to ", el("span", "mono", b.next), ".");
+  }
+  const section = el(
+    "section",
+    "flow-block",
+    el("div", "flow-block-head", el("span", "mono muted small", String(b.index + 1)), el("strong", "mono", b.name), el("span", "spacer"), el("span", "state small")),
+    ...notes.map((n) => el("div", "muted small", ...[n].flat())),
+    stepList(b.steps),
+    then.length ? el("div", "muted small", ...then) : "",
+  );
+  section.dataset.block = String(b.index);
+  return section;
+}
+
+function stepList(steps) {
+  if (!steps.length) return el("p", "muted small", "No steps.");
+  return el(
+    "ol",
+    "flow-steps",
+    ...steps.map((s) => el("li", null, el("span", "mono", s.action), s.target ? " " : "", s.target ? el("span", "mono muted", s.target) : "")),
+  );
 }
 
 // ---- lanes ---------------------------------------------------------------

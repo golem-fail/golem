@@ -3,6 +3,7 @@
 //! that shows a run at its token's URL.
 
 pub mod assets;
+pub mod flow;
 pub mod server;
 
 use std::collections::HashMap;

@@ -126,7 +126,11 @@ const HANDLERS = {
     if (lane.startedAt === null) lane.startedAt = at(event);
     lane.blocks.push({
       name: body.block_name,
+      // Its place among the flow's `[[block]]`s, as the Flow tab charts them.
+      index: body.block_index ?? null,
       iteration: body.iteration,
+      // Which part of its branch sent the flow on, once it has.
+      taken: null,
       startedAt: at(event),
       endedAt: null,
       recording: null,
@@ -147,6 +151,12 @@ const HANDLERS = {
     block.endedAt = at(event);
   },
 
+  BranchTaken(model, device, body) {
+    const lane = laneOf(model, device);
+    const block = lane && [...lane.blocks].reverse().find((b) => b.name === body.block_name && b.iteration === body.iteration);
+    if (block) block.taken = body.taken;
+  },
+
   StepStarted(model, device, body, event) {
     const lane = laneOrSession(model, device);
     lane.steps.set(body.global_step_index, {
@@ -154,6 +164,7 @@ const HANDLERS = {
       block: body.block_name,
       // Its place in `lane.blocks`: a block run twice is two groups.
       blockAt: lane.blocks.length - 1,
+      inBlock: body.step_index_in_block ?? null,
       action: body.action,
       selector: body.selector_label ?? null,
       status: "running",
@@ -544,6 +555,78 @@ export function substepText(sub) {
     default:
       return { text: sub.kind };
   }
+}
+
+/** Where `lane` went through `chart` (a flow's chart, as the server gives
+ * it): each block's state, by index (`passed`, `failed`, `running`, or
+ * `skipped` for one whose `where` missed the device; a block not listed
+ * never ran), and the indices of the chart's edges it followed. */
+export function flowPath(lane, chart) {
+  const blocks = new Map();
+  const edges = new Set();
+  const out = (from, node) => chart.edges.map((e, i) => [e, i]).filter(([e]) => e.from.node === node && e.from.index === from);
+  // From block `from`'s steps to where the flow went, as its branch decided.
+  const leave = (from, taken) => {
+    const own = out(from, "block").filter(([e]) => e.kind !== "skip");
+    const decide = own.find(([e]) => e.kind === "decide");
+    if (!decide) return own[0] ?? null;
+    edges.add(decide[1]);
+    const arms = out(from, "branch");
+    if (taken?.by === "arm") return arms.find(([e]) => e.kind === "arm" && e.index === taken.index) ?? null;
+    if (taken?.by) return arms.find(([e]) => e.kind === taken.by) ?? null;
+    return null;
+  };
+  // On from `at` to `until` past each block whose `where` missed and each
+  // `run_flow` block, which reports no start of its own: its child flow's
+  // blocks report theirs. A `run_flow` block still going is left `here`.
+  const pass = (at, until, here) => {
+    const seen = new Set();
+    while (at !== until && at !== null && at !== undefined && !seen.has(at)) {
+      seen.add(at);
+      const block = chart.blocks[at];
+      let on;
+      if (block?.where && !block.run_flow) {
+        blocks.set(at, "skipped");
+        on = out(at, "block").find(([e]) => e.kind === "skip") ?? out(at, "block").find(([e]) => e.kind === "fall");
+      } else if (block?.run_flow) {
+        if (until === undefined && here) {
+          blocks.set(at, here);
+          return;
+        }
+        blocks.set(at, "passed");
+        on = leave(at, null);
+      } else {
+        return;
+      }
+      if (!on) return;
+      edges.add(on[1]);
+      at = on[0].to;
+    }
+  };
+  // A child flow's blocks are numbered in its own file: keep the blocks
+  // this chart has.
+  const own = (b) => b.index !== null && chart.blocks[b.index]?.name === b.name;
+  const ran = lane.blocks.filter(own);
+  // Still inside (or failed inside) a child flow: in the `run_flow` block.
+  const inChild = lane.blocks.length > 0 && !own(lane.blocks.at(-1));
+  const laneState = lane.status === "running" ? "running" : lane.status === "failed" ? "failed" : "passed";
+  if (ran.length) pass(chart.entry, ran[0].index);
+  else if (inChild) pass(chart.entry, undefined, laneState);
+  ran.forEach((b, i) => {
+    const last = i === ran.length - 1;
+    const ending = last && !inChild;
+    const state = !ending || b.endedAt !== null ? "passed" : laneState;
+    if (blocks.get(b.index) !== "failed") blocks.set(b.index, ending && lane.status === "failed" ? "failed" : state);
+    const then = last ? (inChild ? undefined : null) : ran[i + 1].index;
+    // A `for_each` block's next row re-enters it with no branch decided.
+    if (then === b.index && !b.taken) return;
+    if (ending && lane.status !== "passed") return;
+    const e = leave(b.index, b.taken);
+    if (!e) return;
+    edges.add(e[1]);
+    pass(e[0].to, then, laneState);
+  });
+  return { blocks, edges };
 }
 
 export function summary(model) {

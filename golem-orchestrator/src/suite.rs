@@ -3289,6 +3289,32 @@ async fn reboot_ios_device(udid: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Copy the flow file into the run's folder as `<flow>/flow.toml`, so the
+/// viewer shows the flow as it ran, not as the file reads later. Each
+/// device of the flow writes the same bytes; a rename makes each write
+/// whole.
+fn keep_flow_copy(capture: &CaptureConfig, flow_path: &std::path::Path, device: &str) {
+    let dir = capture
+        .output_dir
+        .join(golem_runner::capture::sanitize_filename(&capture.flow_name));
+    let copy = || -> std::io::Result<()> {
+        let text = std::fs::read(flow_path)?;
+        std::fs::create_dir_all(&dir)?;
+        let part = dir.join(format!(
+            ".flow.toml.{}",
+            golem_runner::capture::sanitize_filename(device)
+        ));
+        std::fs::write(&part, text)?;
+        std::fs::rename(&part, dir.join("flow.toml"))
+    };
+    if let Err(e) = copy() {
+        golem_common::diag::warn(format!(
+            "could not keep a copy of {} with the run: {e}",
+            flow_path.display()
+        ));
+    }
+}
+
 /// Persist the planned FlowRun list to `<output_dir>/plan.json` for
 /// post-hoc auditing. Always called under `--trace`. The file is the
 /// orchestrator's view of intent — what was scheduled before any flow
@@ -4484,6 +4510,14 @@ async fn run_flow_on_device(
         }
     }
 
+    // Before FlowStarted: a page that sees the flow start asks for the copy.
+    if capture_config.write_to_disk {
+        keep_flow_copy(
+            &capture_config,
+            std::path::Path::new(&flow_path),
+            &device_label,
+        );
+    }
     ctx.emit(golem_events::EventKind::FlowStarted {
         flow_name: flow_name.clone(),
         os_major: device.os_major,
@@ -5109,6 +5143,35 @@ pub fn suite_stats(report: &SuiteReport) -> SuiteStats {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_keeps_its_flow_file_as_it_was_beside_the_flows_device_folders() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let flow = dir.path().join("sign in.test.toml");
+        std::fs::write(&flow, "[flow]\nname = \"x\"\n").expect("write flow");
+        let capture = CaptureConfig {
+            output_dir: dir.path().join("results"),
+            flow_name: "sign in.test".into(),
+            ..CaptureConfig::default()
+        };
+        keep_flow_copy(&capture, &flow, "android/Pixel 9");
+        std::fs::write(&flow, "changed").expect("edit flow");
+        let kept = dir.path().join("results/sign_in_test/flow.toml");
+        assert_eq!(
+            std::fs::read_to_string(&kept).expect("kept copy"),
+            "[flow]\nname = \"x\"\n",
+            "the copy is the file as the run read it"
+        );
+        let left: Vec<_> = std::fs::read_dir(kept.parent().expect("dir"))
+            .expect("read dir")
+            .map(|e| e.expect("entry").file_name())
+            .collect();
+        assert_eq!(
+            left,
+            vec![std::ffi::OsString::from("flow.toml")],
+            "no partial file stays"
+        );
+    }
 
     #[test]
     fn a_suite_leaves_the_companion_of_a_device_another_client_holds() {
