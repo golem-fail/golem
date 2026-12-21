@@ -154,3 +154,111 @@ fn a_trace_run_logs_each_snapshot_once_it_is_on_disk() {
         assert!(std::path::Path::new(tree).is_file(), "{tree}");
     }
 }
+
+/// The run page's model of a run's log (see golem-orchestrator's
+/// `viewer_model.rs`): `None` without node, outside CI.
+fn run_page_model(res: &RunResult) -> Option<serde_json::Value> {
+    use std::io::Write;
+    let script = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../golem-orchestrator/tests/viewer_js/summarize.mjs"
+    );
+    let log = std::fs::read(run_dir(res).join("events.jsonl")).expect("read log");
+    let mut child = match std::process::Command::new("node")
+        .arg(script)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(_) if std::env::var_os("CI").is_none() => return None,
+        Err(e) => panic!("node is needed to test the run page's model: {e}"),
+    };
+    child
+        .stdin
+        .take()
+        .expect("stdin")
+        .write_all(&log)
+        .expect("write log");
+    let out = child.wait_with_output().expect("node runs");
+    assert!(out.status.success());
+    Some(serde_json::from_slice(&out.stdout).expect("summary is JSON"))
+}
+
+#[test]
+fn the_run_page_shows_a_trace_run_as_one_lane_with_a_frame_per_step() {
+    let r = run_stub("", &["--trace", "--no-record"]);
+    assert_eq!(r.code, 0, "stderr: {}", r.stderr);
+    let Some(model) = run_page_model(&r) else {
+        return;
+    };
+    let runs = model["runs"].as_array().expect("runs");
+    assert_eq!(runs.len(), 1, "{model}");
+    assert_eq!(runs[0]["status"], "passed");
+    let lane = &runs[0]["lanes"][0];
+    assert_eq!(lane["status"], "passed");
+    assert_eq!(lane["steps"], serde_json::json!([[1, "passed"]]));
+    assert_eq!(lane["frames"], serde_json::json!([0, 1]));
+    let latest = lane["latest"].as_str().expect("a screenshot");
+    assert!(std::path::Path::new(latest).is_file(), "{latest}");
+    assert_eq!(model["finished"]["passed"], 1);
+    assert_eq!(model["status"], "passed");
+    assert!(
+        model["title"]
+            .as_str()
+            .is_some_and(|t| !t.is_empty() && t != "Run"),
+        "{model}"
+    );
+}
+
+#[test]
+fn a_skipped_flow_run_is_named_by_its_number() {
+    // `--coverage one` runs one of the two axes and skips the other.
+    let r = run_stub("", &["--flow", "coverage.test.toml", "--coverage", "one"]);
+    assert_eq!(r.code, 0, "stderr: {}", r.stderr);
+    let events = log(&r);
+    let started: Vec<Option<usize>> = events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::FlowStarted { flow_run, .. } => Some(*flow_run),
+            _ => None,
+        })
+        .collect();
+    let skipped: Vec<Option<usize>> = events
+        .iter()
+        .filter_map(|e| match &e.kind {
+            EventKind::FlowSkipped { flow_run, .. } => Some(*flow_run),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(started.len(), 1, "{started:?}");
+    assert_eq!(skipped.len(), 1, "{skipped:?}");
+    let mut both = [started[0], skipped[0]];
+    both.sort();
+    assert_eq!(both, [Some(1), Some(2)], "one run each");
+
+    let Some(model) = run_page_model(&r) else {
+        return;
+    };
+    let mut statuses: Vec<(u64, String)> = model["runs"]
+        .as_array()
+        .expect("runs")
+        .iter()
+        .map(|r| {
+            (
+                r["key"].as_u64().expect("numbered"),
+                r["status"].as_str().expect("status").to_string(),
+            )
+        })
+        .collect();
+    statuses.sort();
+    let skipped_run = skipped[0].expect("numbered") as u64;
+    for (key, status) in statuses {
+        let expected = if key == skipped_run {
+            "skipped"
+        } else {
+            "passed"
+        };
+        assert_eq!(status, expected, "run #{key}: {model}");
+    }
+}

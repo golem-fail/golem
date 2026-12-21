@@ -568,6 +568,7 @@ fn gallery() -> Vec<(DeviceId, EventKind)> {
         EventKind::FlowSkipped {
             flow_name: "tap.test".into(),
             reason: "coverage satisfied by a peer run".into(),
+            flow_run: None,
         },
     ));
     ev.push((
@@ -592,6 +593,7 @@ fn gallery() -> Vec<(DeviceId, EventKind)> {
             flow_name: "checkout.test".into(),
             reason: "install script failed".into(),
             code: FailureCode::FlowExternalFailed,
+            flow_run: None,
         },
     ));
     ev.push((

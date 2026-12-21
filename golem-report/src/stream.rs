@@ -963,7 +963,9 @@ pub async fn stream_human(
                     eprintln!("{ts}  {dp}{t} cache miss on {target} — {reason}");
                 }
             }
-            EventKind::FlowSkipped { flow_name, reason } => {
+            EventKind::FlowSkipped {
+                flow_name, reason, ..
+            } => {
                 // Deliberate skip / informational notice — never a failure.
                 let kw = keyword("SKIP", BOLD_YELLOW, use_color);
                 let name = fmt_flow_name(flow_name, use_color);
@@ -982,6 +984,7 @@ pub async fn stream_human(
                 flow_name,
                 reason,
                 code,
+                ..
             } => {
                 // The flow never ran — render FAIL with its code, matching the
                 // report files and exit code.

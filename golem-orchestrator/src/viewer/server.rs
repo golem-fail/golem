@@ -218,6 +218,7 @@ fn router(shared: Arc<Shared>) -> Router {
         .route("/{token}", get(to_page))
         .route("/{token}/", get(page))
         .route("/{token}/events", get(events))
+        .route("/{token}/run", get(run_info))
         .route("/{token}/assets/{*path}", get(asset))
         .route("/{token}/file/{*path}", get(run_file))
         .fallback(|| async { not_found() })
@@ -277,6 +278,41 @@ async fn page(
         Some(index) => guard(assets::respond(index, &headers)),
         None => not_found(),
     }
+}
+
+/// What the page shows about the run beyond its events: its id, and the
+/// short form `golem serve` takes for it, and each failure code's
+/// fragment, so the page renders codes as the CLI does.
+async fn run_info(
+    State(shared): State<Arc<Shared>>,
+    headers: HeaderMap,
+    UrlPath(token): UrlPath<String>,
+) -> Response {
+    if let Err(refused) = shared.folder(&headers, &token) {
+        return refuse(refused);
+    }
+    let short = shared.runs.short_id(&token);
+    let mut response =
+        serde_json::json!({ "id": token, "short": short, "codes": code_fragments() })
+            .to_string()
+            .into_response();
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
+    guard(response)
+}
+
+/// Each failure code, as events name it, to its fragment (`F404`); a
+/// severity letter in front makes the code the CLI prints (`EF404`).
+fn code_fragments() -> serde_json::Map<String, serde_json::Value> {
+    golem_events::FailureCode::ALL
+        .iter()
+        .filter_map(|code| match serde_json::to_value(code) {
+            Ok(serde_json::Value::String(name)) => Some((name, code.fragment().into())),
+            _ => None,
+        })
+        .collect()
 }
 
 async fn asset(
@@ -565,9 +601,26 @@ mod tests {
         assert_eq!(status, 200);
         assert!(script.contains("EventSource"), "{script}");
 
+        let (status, info) = get(s.port, &format!("/{}/run", s.token), &host).await;
+        assert_eq!(status, 200);
+        let info: serde_json::Value = serde_json::from_str(&info).expect("JSON");
+        assert_eq!(info["id"], s.token.as_str());
+        assert_eq!(info["short"], &s.token[..super::super::SHORT_ID_MIN]);
+        let code = golem_events::FailureCode::AppInstallFailed;
+        assert_eq!(
+            info["codes"]["AppInstallFailed"],
+            code.fragment(),
+            "a code's fragment, by the name events give it"
+        );
+        assert_eq!(
+            info["codes"].as_object().map(|c| c.len()),
+            Some(golem_events::FailureCode::ALL.len())
+        );
+
         let wrong = history::new_token(SystemTime::now());
         for path in [
             format!("/{wrong}/"),
+            format!("/{wrong}/run"),
             format!("/{wrong}/events"),
             format!("/{wrong}/assets/app.js"),
             format!("/{}/assets/nothing.js", s.token),

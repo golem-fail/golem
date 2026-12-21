@@ -523,6 +523,9 @@ pub enum EventKind {
     FlowSkipped {
         flow_name: String,
         reason: String,
+        /// The flow run, numbered as in `SuitePlanned`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        flow_run: Option<usize>,
     },
     /// A background device recovery (ANR / wedge) has begun — the
     /// triggering flow's own failure is reported separately on its own
@@ -558,6 +561,9 @@ pub enum EventKind {
         flow_name: String,
         reason: String,
         code: FailureCode,
+        /// The flow run, numbered as in `SuitePlanned`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        flow_run: Option<usize>,
     },
     /// The persistent install cache decided no install was needed for
     /// this `(device, bundle)`. Emitted once per skipped install. Lets

@@ -38,6 +38,7 @@ fn content_type(path: &str) -> &'static str {
         Some("css") => "text/css; charset=utf-8",
         Some("json") => "application/json",
         Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
         _ => "text/plain; charset=utf-8",
     }
 }
@@ -71,12 +72,31 @@ mod tests {
 
     #[test]
     fn the_page_and_its_script_and_styles_are_embedded_and_gzipped() {
-        for path in ["index.html", "app.js", "app.css"] {
+        for path in [
+            "index.html",
+            "app.js",
+            "model.mjs",
+            "app.css",
+            "favicon.png",
+        ] {
             let asset = get(path).unwrap_or_else(|| panic!("{path} embedded"));
             assert!(!asset.raw().is_empty(), "{path}");
             assert_eq!(&asset.gzip[..2], &[0x1f, 0x8b], "{path} gzipped");
         }
         assert!(get("../Cargo.toml").is_none());
+    }
+
+    #[test]
+    fn each_file_the_page_loads_is_served_as_its_type() {
+        for (path, kind) in [
+            ("index.html", "text/html"),
+            ("app.js", "text/javascript"),
+            ("model.mjs", "text/javascript"),
+            ("app.css", "text/css"),
+            ("favicon.png", "image/png"),
+        ] {
+            assert!(content_type(path).starts_with(kind), "{path}");
+        }
     }
 
     #[test]

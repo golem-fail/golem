@@ -169,7 +169,9 @@ impl ReportAccumulator {
                 }
                 self.current_flow_by_device.remove(&dev_key);
             }
-            EventKind::FlowSkipped { flow_name, reason } => {
+            EventKind::FlowSkipped {
+                flow_name, reason, ..
+            } => {
                 // A deliberate skip or informational notice — never a failure
                 // (coverage group satisfied, ANR-recovery reboot, etc.).
                 // Recorded as a synthetic success=true flow so it shows in
@@ -199,6 +201,7 @@ impl ReportAccumulator {
                 flow_name,
                 reason,
                 code,
+                ..
             } => {
                 // A precondition stopped the flow from running at all — it
                 // executed no steps, so it counts as a failure (exit 1) and
@@ -613,6 +616,7 @@ mod tests {
             EventKind::FlowSkipped {
                 flow_name: "spared".into(),
                 reason: "coverage group satisfied by peer run".into(),
+                flow_run: None,
             },
         ));
         let report = acc.into_suite_report();
@@ -776,6 +780,7 @@ mod tests {
                 flow_name: "needs_app".into(),
                 reason: "install_script failed".into(),
                 code: golem_events::FailureCode::AppInstallFailed,
+                flow_run: None,
             },
         ));
         let report = acc.into_suite_report();
