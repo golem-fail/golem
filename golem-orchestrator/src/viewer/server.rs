@@ -9,13 +9,13 @@
 //! alike, and its line numbers are the SSE ids a reconnecting tab resumes
 //! from.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::convert::Infallible;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result};
 use axum::extract::{Path as UrlPath, State};
@@ -46,7 +46,90 @@ pub struct Viewer {
     runs: Arc<Runs>,
     bind: Option<SocketAddr>,
     viewers: Arc<AtomicU32>,
+    holds: Arc<Holds>,
     bound: tokio::sync::Mutex<Option<Bound>>,
+}
+
+/// Which runs are served now. A run is served while something holds it: a
+/// connected `golem serve` that names it, a `golem serve --detach` until no
+/// tab has shown it for its idle timeout, or the run itself while it goes.
+/// Without a hold, a tab left open would keep the daemon, and the devices
+/// it booted, up for as long as the tab stays open.
+pub struct Holds {
+    runs: Arc<Runs>,
+    state: std::sync::Mutex<HashMap<String, HoldState>>,
+}
+
+#[derive(Debug, Default)]
+struct HoldState {
+    /// Connected `golem serve` commands that name the run.
+    clients: u32,
+    /// Open tabs that show it.
+    tabs: u32,
+    /// A detached hold: how long after its last tab it lasts, and until when.
+    detached: Option<(Duration, Instant)>,
+}
+
+impl Holds {
+    fn new(runs: Arc<Runs>) -> Self {
+        Self {
+            runs,
+            state: std::sync::Mutex::default(),
+        }
+    }
+
+    /// Whether `token` is served now. A detached hold with a tab open is
+    /// pushed back as this is asked, which every open stream does.
+    pub fn serving(&self, token: &str) -> bool {
+        if self.runs.is_live(token) {
+            return true;
+        }
+        let Ok(mut state) = self.state.lock() else {
+            return false;
+        };
+        let Some(hold) = state.get_mut(token) else {
+            return false;
+        };
+        let now = Instant::now();
+        if let Some((idle, until)) = hold.detached.as_mut() {
+            if hold.tabs > 0 {
+                *until = now + *idle;
+            }
+        }
+        hold.clients > 0 || hold.detached.is_some_and(|(_, until)| until > now)
+    }
+
+    /// Whether a detached hold still runs, which keeps the daemon up so its
+    /// URL works with no tab open yet.
+    pub fn detached(&self) -> bool {
+        let now = Instant::now();
+        self.state.lock().is_ok_and(|state| {
+            state
+                .values()
+                .any(|h| h.detached.is_some_and(|(_, until)| until > now))
+        })
+    }
+
+    fn change(&self, token: &str, f: impl FnOnce(&mut HoldState)) {
+        if let Ok(mut state) = self.state.lock() {
+            f(state.entry(token.to_string()).or_default());
+        }
+    }
+}
+
+/// A connected `golem serve`'s hold on its runs, released when dropped.
+pub struct Hold {
+    holds: Arc<Holds>,
+    tokens: Vec<String>,
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        for token in &self.tokens {
+            self.holds
+                .change(token, |h| h.clients = h.clients.saturating_sub(1));
+        }
+    }
 }
 
 struct Bound {
@@ -65,11 +148,37 @@ pub struct Started {
 impl Viewer {
     pub fn new(runs: Arc<Runs>, bind: Option<SocketAddr>) -> Self {
         Self {
+            holds: Arc::new(Holds::new(runs.clone())),
             runs,
             bind,
             viewers: Arc::default(),
             bound: tokio::sync::Mutex::default(),
         }
+    }
+
+    /// Serve `tokens` while the returned hold lives.
+    pub fn hold(&self, tokens: Vec<String>) -> Hold {
+        for token in &tokens {
+            self.holds.change(token, |h| h.clients += 1);
+        }
+        Hold {
+            holds: self.holds.clone(),
+            tokens,
+        }
+    }
+
+    /// Serve `tokens` until no tab has shown one for `idle`.
+    pub fn detach(&self, tokens: &[String], idle: Duration) {
+        let until = Instant::now() + idle;
+        for token in tokens {
+            self.holds
+                .change(token, |h| h.detached = Some((idle, until)));
+        }
+    }
+
+    /// Which runs are served now.
+    pub fn holds(&self) -> &Arc<Holds> {
+        &self.holds
     }
 
     /// The runs this server shows.
@@ -91,6 +200,7 @@ impl Viewer {
             runs: self.runs.clone(),
             hosts: allowed_hosts(addr),
             viewers: self.viewers.clone(),
+            holds: self.holds.clone(),
         }));
         let task = tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
@@ -184,10 +294,12 @@ struct Shared {
     runs: Arc<Runs>,
     hosts: Option<Vec<String>>,
     viewers: Arc<AtomicU32>,
+    holds: Arc<Holds>,
 }
 
 impl Shared {
-    /// The folder of `token`, or the status that refuses the request.
+    /// The folder of `token`, or the status that refuses the request: 410
+    /// for a run nothing serves now.
     fn folder(&self, headers: &HeaderMap, token: &str) -> Result<PathBuf, StatusCode> {
         if let Some(hosts) = &self.hosts {
             let host = headers.get(header::HOST).and_then(|h| h.to_str().ok());
@@ -195,9 +307,14 @@ impl Shared {
                 return Err(StatusCode::FORBIDDEN);
             }
         }
-        self.runs
+        let folder = self
+            .runs
             .resolve(token, SystemTime::now())
-            .ok_or(StatusCode::NOT_FOUND)
+            .ok_or(StatusCode::NOT_FOUND)?;
+        if !self.holds.serving(token) {
+            return Err(StatusCode::GONE);
+        }
+        Ok(folder)
     }
 }
 
@@ -205,12 +322,21 @@ fn not_found() -> Response {
     refuse(StatusCode::NOT_FOUND)
 }
 
+/// A refusal. Never cached: a browser may keep a 404 or 410 by default,
+/// and a run refused now is served again once `golem serve` names it.
 fn refuse(status: StatusCode) -> Response {
-    let text = status
-        .canonical_reason()
-        .unwrap_or("refused")
-        .to_lowercase();
-    (status, format!("{text}\n")).into_response()
+    let text = if status == StatusCode::GONE {
+        "This run is not being served now. `golem serve` serves it again.\n".to_string()
+    } else {
+        let reason = status.canonical_reason().unwrap_or("refused");
+        format!("{}\n", reason.to_lowercase())
+    };
+    (
+        status,
+        [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
+        text,
+    )
+        .into_response()
 }
 
 fn router(shared: Arc<Shared>) -> Router {
@@ -395,15 +521,27 @@ async fn events(
         .unwrap_or(0);
     let tail = Tail {
         folder,
-        token,
         offset: 0,
         line: 0,
         after,
         pending: VecDeque::new(),
-        _presence: Presence::new(&shared.viewers),
+        _presence: Presence::new(&shared.viewers, &shared.holds, &token),
+        holds: shared.holds.clone(),
+        stopped: false,
+        token,
     };
     let stream = futures_util::stream::unfold(tail, |mut tail| async move {
         loop {
+            if !tail.holds.serving(&tail.token) {
+                // Say so once, so the page stops reconnecting, then end.
+                // With data: a browser drops an event whose data is empty.
+                if tail.stopped {
+                    return None;
+                }
+                tail.stopped = true;
+                let event = Event::default().event("stopped").data("stopped");
+                return Some((Ok::<_, Infallible>(event), tail));
+            }
             if let Some((seq, data)) = tail.pending.pop_front() {
                 let event = Event::default().id(seq.to_string()).data(data);
                 return Some((Ok::<_, Infallible>(event), tail));
@@ -420,19 +558,30 @@ async fn events(
         .into_response()
 }
 
-/// Counts an open event stream while it lives.
-struct Presence(Arc<AtomicU32>);
+/// Counts an open event stream while it lives, in all and for its run.
+struct Presence {
+    viewers: Arc<AtomicU32>,
+    holds: Arc<Holds>,
+    token: String,
+}
 
 impl Presence {
-    fn new(viewers: &Arc<AtomicU32>) -> Self {
+    fn new(viewers: &Arc<AtomicU32>, holds: &Arc<Holds>, token: &str) -> Self {
         viewers.fetch_add(1, Ordering::AcqRel);
-        Self(viewers.clone())
+        holds.change(token, |h| h.tabs += 1);
+        Self {
+            viewers: viewers.clone(),
+            holds: holds.clone(),
+            token: token.to_string(),
+        }
     }
 }
 
 impl Drop for Presence {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::AcqRel);
+        self.viewers.fetch_sub(1, Ordering::AcqRel);
+        self.holds
+            .change(&self.token, |h| h.tabs = h.tabs.saturating_sub(1));
     }
 }
 
@@ -448,6 +597,9 @@ struct Tail {
     after: u64,
     pending: VecDeque<(u64, String)>,
     _presence: Presence,
+    holds: Arc<Holds>,
+    /// Whether the stream said the run stopped being served.
+    stopped: bool,
 }
 
 enum Read {
@@ -792,6 +944,91 @@ mod tests {
         .await;
         assert!(ended.is_ok(), "the stream SHALL end: {text}");
         assert!(!text.contains("id: 2"), "{text}");
+    }
+
+    async fn status(s: &Served, path: &str) -> u16 {
+        get(
+            s.port,
+            &format!("/{}/{path}", s.token),
+            &format!("127.0.0.1:{}", s.port),
+        )
+        .await
+        .0
+    }
+
+    #[tokio::test]
+    async fn a_finished_run_is_served_only_while_a_serve_holds_it() {
+        let mut s = served().await;
+        assert_eq!(status(&s, "").await, 200, "a run in progress is served");
+        drop(s.live.take());
+        assert_eq!(status(&s, "").await, 410);
+        assert_eq!(status(&s, "run").await, 410);
+        let gone = golem_common::http::client()
+            .get(format!("http://127.0.0.1:{}/{}/", s.port, s.token))
+            .send()
+            .await
+            .expect("send");
+        assert_eq!(
+            gone.headers()[header::CACHE_CONTROL],
+            "no-store",
+            "a browser SHALL ask again once the run is served again"
+        );
+        let hold = s.viewer.hold(vec![s.token.clone()]);
+        assert_eq!(status(&s, "").await, 200);
+        let second = s.viewer.hold(vec![s.token.clone()]);
+        drop(hold);
+        assert_eq!(status(&s, "").await, 200, "while another serve holds it");
+        drop(second);
+        assert_eq!(status(&s, "").await, 410);
+    }
+
+    #[tokio::test]
+    async fn an_open_tab_is_told_once_nothing_serves_its_run() {
+        let mut s = served().await;
+        write_lines(&s.dir, 1);
+        let hold = s.viewer.hold(vec![s.token.clone()]);
+        drop(s.live.take());
+        let mut response = golem_common::http::client()
+            .get(format!("http://127.0.0.1:{}/{}/events", s.port, s.token))
+            .send()
+            .await
+            .expect("send");
+        drop(hold);
+        let mut text = String::new();
+        let ended = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Ok(Some(chunk)) = response.chunk().await {
+                text.push_str(&String::from_utf8_lossy(&chunk));
+            }
+        })
+        .await;
+        assert!(ended.is_ok(), "the stream SHALL end: {text}");
+        assert!(text.contains("event: stopped\ndata: stopped"), "{text}");
+        assert_eq!(s.viewer.viewers(), 0, "and stop counting as a tab");
+    }
+
+    #[tokio::test]
+    async fn a_detached_run_is_served_until_no_tab_has_shown_it_for_its_idle_time() {
+        let mut s = served().await;
+        drop(s.live.take());
+        let idle = Duration::from_millis(250);
+        s.viewer.detach(std::slice::from_ref(&s.token), idle);
+        assert!(s.viewer.holds().detached(), "it keeps the daemon up");
+        let tab = golem_common::http::client()
+            .get(format!("http://127.0.0.1:{}/{}/events", s.port, s.token))
+            .send()
+            .await
+            .expect("send");
+        assert_eq!(tab.status().as_u16(), 200);
+        tokio::time::sleep(idle * 2).await;
+        assert_eq!(
+            status(&s, "").await,
+            200,
+            "a tab holds it past its idle time"
+        );
+        drop(tab);
+        tokio::time::sleep(idle * 2).await;
+        assert_eq!(status(&s, "").await, 410);
+        assert!(!s.viewer.holds().detached());
     }
 
     #[tokio::test]

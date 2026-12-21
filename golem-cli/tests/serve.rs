@@ -227,3 +227,66 @@ fn serve_lets_a_draining_daemon_go_and_serves_from_the_next() {
     serve.kill().expect("kill");
     let _ = serve.wait();
 }
+
+/// What an open stream sends, up to its `stopped` event or its end.
+fn stream_text(mut tab: TcpStream, within: Duration) -> String {
+    tab.set_read_timeout(Some(within)).expect("timeout");
+    let mut text = Vec::new();
+    let mut buf = [0u8; 4096];
+    while let Ok(n) = tab.read(&mut buf) {
+        if n == 0 {
+            break;
+        }
+        text.extend_from_slice(&buf[..n]);
+        if String::from_utf8_lossy(&text).contains("event: stopped\ndata: stopped") {
+            break;
+        }
+    }
+    String::from_utf8_lossy(&text).into_owned()
+}
+
+#[test]
+fn ctrl_c_stops_serving_the_run_and_tells_its_tab() {
+    let home = Home::new();
+    let token = home.run(SystemTime::now());
+    let mut serve = home.spawn(&["serve", &token]);
+    let url = first_line(&mut serve);
+    let (tab, status) = open(&format!("{url}events"));
+    assert_eq!(status, 200);
+
+    let interrupted = Command::new("kill")
+        .args(["-INT", &serve.id().to_string()])
+        .status()
+        .expect("kill");
+    assert!(interrupted.success());
+    assert!(wait(&mut serve, Duration::from_secs(5)).is_some());
+
+    let text = stream_text(tab, Duration::from_secs(5));
+    assert!(text.contains("event: stopped\ndata: stopped"), "{text}");
+    assert_eq!(open(&url).1, 410, "nothing serves it now");
+}
+
+#[test]
+fn a_detached_serve_returns_and_the_daemon_serves_until_no_tab_shows_the_run() {
+    let home = Home::new();
+    let token = home.run(SystemTime::now());
+    let mut serve = home.spawn(&["serve", &token, "--detach", "--idle-timeout", "1"]);
+    let url = first_line(&mut serve);
+    let exited = wait(&mut serve, Duration::from_secs(5)).expect("SHALL return");
+    assert!(exited.success(), "{exited:?}");
+
+    let (tab, status) = open(&format!("{url}events"));
+    assert_eq!(status, 200);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert_eq!(open(&url).1, 200, "a tab holds it past the idle timeout");
+    drop(tab);
+    std::thread::sleep(Duration::from_millis(2000));
+    // With nothing served, the daemon may have exited already, too.
+    let host = url
+        .strip_prefix("http://")
+        .and_then(|r| r.split('/').next())
+        .expect("host");
+    if TcpStream::connect(host).is_ok() {
+        assert_eq!(open(&url).1, 410, "no tab for the idle timeout ends it");
+    }
+}

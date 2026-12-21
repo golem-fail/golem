@@ -473,6 +473,7 @@ impl OrchestratorServer {
             .load(std::sync::atomic::Ordering::Acquire)
             > 0
             || self.shared.viewer.viewers() > 0
+            || self.shared.viewer.holds().detached()
         {
             if since.is_some() {
                 *since = Some(std::time::Instant::now());
@@ -606,6 +607,8 @@ async fn handle_client(stream: UnixStream, shared: &ServerShared) {
     // no environment, which this daemon would resolve against its own.
     let mut greeted = false;
     let session = crate::session_ipc::ConnSession::default();
+    // The runs a connected `golem serve` names, served until it goes.
+    let mut viewer_hold: Option<crate::viewer::server::Hold> = None;
 
     loop {
         line.clear();
@@ -742,6 +745,21 @@ async fn handle_client(stream: UnixStream, shared: &ServerShared) {
                         return;
                     }
                     Some("viewer") if greeted => {
+                        let tokens: Vec<String> = json["tokens"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|t| t.as_str().map(str::to_string))
+                            .collect();
+                        match json["detach_secs"].as_u64() {
+                            Some(secs) => shared
+                                .viewer
+                                .detach(&tokens, std::time::Duration::from_secs(secs)),
+                            None if viewer_hold.is_none() => {
+                                viewer_hold = Some(shared.viewer.hold(tokens));
+                            }
+                            None => {}
+                        }
                         let resp = match shared.viewer.start().await {
                             Ok(started) => serde_json::json!({
                                 "type": "viewer",

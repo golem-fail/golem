@@ -103,13 +103,67 @@ pub async fn run(args: &ServeArgs) -> Result<i32> {
         (picked, None)
     };
 
-    serve(
-        &socket,
-        &picked,
-        listing.as_deref(),
-        Duration::from_secs(args.idle_timeout),
-    )
-    .await
+    let idle_timeout = Duration::from_secs(args.idle_timeout);
+    if args.detach {
+        return detach(&socket, &picked, listing.as_deref(), idle_timeout).await;
+    }
+    serve(&socket, &picked, listing.as_deref(), idle_timeout).await
+}
+
+/// The `viewer` message that asks the daemon to serve `runs`: while this
+/// connection lasts, or with `detach`, until no tab has shown one for it.
+fn viewer_request(runs: &[Indexed], detach: Option<Duration>) -> Vec<u8> {
+    let tokens: Vec<&str> = runs.iter().map(|r| r.token.as_str()).collect();
+    let mut request = serde_json::json!({ "type": "viewer", "tokens": tokens });
+    if let Some(idle) = detach {
+        request["detach_secs"] = idle.as_secs().into();
+    }
+    let mut line = request.to_string().into_bytes();
+    line.push(b'\n');
+    line
+}
+
+/// Ask the daemon to serve `runs` on its own, print their URLs, and return.
+async fn detach(
+    socket: &Path,
+    runs: &[Indexed],
+    listing: Option<&[history::Run]>,
+    idle_timeout: Duration,
+) -> Result<i32> {
+    let stream = connect(socket, false).await?;
+    let (read, mut write) = stream.into_split();
+    write
+        .write_all(&viewer_request(runs, Some(idle_timeout)))
+        .await
+        .context("asking the golem daemon to serve the runs")?;
+    let line = BufReader::new(read)
+        .lines()
+        .next_line()
+        .await?
+        .context("the golem daemon closed the connection")?;
+    let reply: serde_json::Value =
+        serde_json::from_str(&line).context("invalid reply from the golem daemon")?;
+    if reply["type"] == "error" {
+        anyhow::bail!("{}", reply["message"].as_str().unwrap_or("unknown error"));
+    }
+    for warning in reply["warnings"].as_array().into_iter().flatten() {
+        eprintln!("golem serve: {}", warning.as_str().unwrap_or_default());
+    }
+    print_urls(
+        reply["base_url"].as_str().unwrap_or_default(),
+        runs,
+        listing,
+    );
+    eprintln!(
+        "Serving {} until no tab has shown one for {}s",
+        count(runs.len()),
+        idle_timeout.as_secs()
+    );
+    Ok(0)
+}
+
+fn count(runs: usize) -> String {
+    format!("{runs} run{}", if runs == 1 { "" } else { "s" })
 }
 
 const NOT_SERVABLE: &str = "its token has expired, or it ran before golem recorded tokens";
@@ -162,9 +216,10 @@ fn url(base: &str, token: &str) -> String {
     format!("{base}/{token}/")
 }
 
-/// Print the runs' URLs, then hold the daemon until no tab has shown a run
-/// for `idle_timeout`, or Ctrl-C. A daemon that drains for a newer golem is
-/// let go, and the newer one takes over.
+/// Print the runs' URLs, then serve them until no tab has shown one for
+/// `idle_timeout`, or Ctrl-C: the daemon serves a run only while some
+/// connection like this one names it. A daemon that drains for a newer
+/// golem is let go, and the newer one takes over.
 async fn serve(
     socket: &Path,
     runs: &[Indexed],
@@ -206,7 +261,7 @@ async fn serve(
         let (read, mut write) = stream.into_split();
         let mut lines = BufReader::new(read).lines();
         loop {
-            if write.write_all(b"{\"type\":\"viewer\"}\n").await.is_err() {
+            if write.write_all(&viewer_request(runs, None)).await.is_err() {
                 break;
             }
             let line = tokio::select! {
@@ -226,9 +281,8 @@ async fn serve(
                 }
                 print_urls(&base, runs, listing);
                 eprintln!(
-                    "Serving {} run{} until no tab has shown one for {}s; Ctrl-C stops",
-                    runs.len(),
-                    if runs.len() == 1 { "" } else { "s" },
+                    "Serving {} until no tab has shown one for {}s, or Ctrl-C",
+                    count(runs.len()),
                     idle_timeout.as_secs()
                 );
                 printed = Some(base);

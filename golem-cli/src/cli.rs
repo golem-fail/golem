@@ -112,9 +112,15 @@ pub struct ServeArgs {
     #[arg(long)]
     pub latest: bool,
 
-    /// Stop after this many seconds with no browser tab showing a run
+    /// Stop serving after this many seconds with no browser tab showing a
+    /// run
     #[arg(long, value_name = "SECS", default_value_t = 1800)]
     pub idle_timeout: u64,
+
+    /// Print the URLs and return; the daemon serves the runs on until no tab
+    /// has shown one for the idle timeout
+    #[arg(long)]
+    pub detach: bool,
 }
 
 #[derive(clap::Args, Debug)]
