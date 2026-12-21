@@ -418,10 +418,13 @@ async fn run_info(
         return refuse(refused);
     }
     let short = shared.runs.short_id(&token);
-    let mut response =
-        serde_json::json!({ "id": token, "short": short, "codes": code_fragments() })
-            .to_string()
-            .into_response();
+    let mut response = serde_json::json!({
+        "id": token,
+        "short": short,
+        "codes": code_fragments(),
+    })
+    .to_string()
+    .into_response();
     response.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/json"),
@@ -450,7 +453,19 @@ async fn asset(
         return refuse(refused);
     }
     match assets::get(&path) {
-        Some(asset) => guard(assets::respond(asset, &headers)),
+        Some(asset) => {
+            let mut response = guard(assets::respond(asset, &headers));
+            // The tab's icon is fetched again on every change of the URL's
+            // fragment unless it may be kept; scripts and styles stay
+            // `no-store` so a new golem's page never runs an old script.
+            if path.ends_with(".png") {
+                response.headers_mut().insert(
+                    header::CACHE_CONTROL,
+                    HeaderValue::from_static("private, max-age=86400"),
+                );
+            }
+            response
+        }
         None => not_found(),
     }
 }
@@ -980,6 +995,27 @@ mod tests {
         assert_eq!(status(&s, "").await, 200, "while another serve holds it");
         drop(second);
         assert_eq!(status(&s, "").await, 410);
+    }
+
+    #[tokio::test]
+    async fn the_icon_may_be_kept_but_the_scripts_are_fetched_fresh() {
+        let s = served().await;
+        let cache = |path: &'static str| {
+            let url = format!("http://127.0.0.1:{}/{}/assets/{path}", s.port, s.token);
+            async move {
+                let response = golem_common::http::client()
+                    .get(url)
+                    .send()
+                    .await
+                    .expect("send");
+                response.headers()[header::CACHE_CONTROL]
+                    .to_str()
+                    .expect("ascii")
+                    .to_owned()
+            }
+        };
+        assert_eq!(cache("favicon.png").await, "private, max-age=86400");
+        assert_eq!(cache("app.js").await, "no-store");
     }
 
     #[tokio::test]

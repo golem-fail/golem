@@ -1,18 +1,111 @@
 import {
   apply,
+  counts,
   createModel,
+  failure,
   frames,
   latestScreenshot,
   overallStatus,
   runStatus,
+  span,
   title,
 } from "./model.mjs";
 
 const model = createModel();
 // What the reader chose, kept apart from the model so a re-render keeps it:
+// the flow run shown (none = the page picks), the list's filter, the tab,
 // open install logs, and the frame each lane is scrubbed to (none = follow
 // the latest).
-const ui = { openLogs: new Set(), scrub: new Map() };
+const ui = {
+  selected: null,
+  filter: "all",
+  tab: "steps",
+  openLogs: new Set(),
+  // By `laneId`, so a frame named in the URL can wait for its lane.
+  scrub: new Map(),
+  // The block to bring into view: `<laneId>|<block>`, the block by its
+  // place in the device's flow from 1.
+  focus: null,
+  // The image open in the viewer: `{device, n}`, the device by its place
+  // from 1 and `n` the step on the Steps tab, the marked screenshot from 1
+  // on the Accessibility tab.
+  view: null,
+};
+
+// The reader's choices live in the URL's fragment too, so a reload or a
+// shared link opens the same view: `#run=3&filter=failed&tab=a11y&step=2`,
+// with the step as `<device>.<step>` when the run has several devices.
+// The fragment, not a query, as it never reaches the daemon.
+let scrollPending = false;
+// A step or block the URL named without its run: `[device, step]` pairs, and
+// `<device>|<block>`.
+let unplaced = [];
+let unplacedBlock = null;
+// Whether `ui.focus` still has to be scrolled to, and smoothly: a jump the
+// reader asked for slides, a URL loaded lands.
+let focusPending = false;
+let focusSmooth = false;
+
+function readHash() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  const run = params.get("run");
+  ui.selected = run === null ? null : /^\d+$/.test(run) ? Number(run) : run;
+  ui.filter = params.get("filter") ?? "all";
+  ui.tab = params.get("tab") ?? "steps";
+  ui.scrub = new Map();
+  const block = /^(?:(\d+)\.)?(\d+)$/.exec(params.get("block") ?? "");
+  ui.focus = block && ui.selected !== null ? `${ui.selected}|${block[1] ?? 1}|${block[2]}` : null;
+  focusPending = block !== null;
+  unplacedBlock = null;
+  // Without `run`, the run the page picks takes them, once it knows it.
+  unplaced = [];
+  for (const step of params.getAll("step")) {
+    const m = /^(?:(\d+)\.)?(\d+)$/.exec(step);
+    if (!m) continue;
+    if (ui.selected === null) unplaced.push([m[1] ?? "1", Number(m[2])]);
+    else ui.scrub.set(`${ui.selected}|${m[1] ?? 1}`, Number(m[2]));
+    scrollPending = true;
+  }
+  if (block && ui.selected === null) unplacedBlock = `${block[1] ?? 1}|${block[2]}`;
+  const view = /^(?:(\d+)\.)?(\d+)$/.exec(params.get("view") ?? "");
+  ui.view = view ? { device: view[1] ?? "1", n: Number(view[2]) } : null;
+}
+
+/** Put the view in the URL: a new history entry for another run, so Back
+ * returns to the last, else in place of the current one. */
+function writeHash(push = false) {
+  const params = new URLSearchParams();
+  if (ui.selected !== null) params.set("run", String(ui.selected));
+  if (ui.filter !== "all") params.set("filter", ui.filter);
+  if (ui.tab !== "steps") params.set("tab", ui.tab);
+  if (ui.selected !== null) {
+    const prefix = `${ui.selected}|`;
+    const mine = [...ui.scrub].filter(([k]) => k.startsWith(prefix));
+    for (const [key, step] of mine) {
+      const device = key.slice(prefix.length);
+      params.append("step", mine.length > 1 || device !== "1" ? `${device}.${step}` : String(step));
+    }
+  }
+  if (ui.focus !== null && ui.focus.startsWith(`${ui.selected}|`)) {
+    const [, device, block] = ui.focus.split("|");
+    params.set("block", device === "1" ? block : `${device}.${block}`);
+  }
+  if (ui.view) params.set("view", ui.view.device === "1" ? String(ui.view.n) : `${ui.view.device}.${ui.view.n}`);
+  const hash = params.toString();
+  const url = `${location.pathname}${location.search}${hash ? `#${hash}` : ""}`;
+  if (url === `${location.pathname}${location.search}${location.hash}`) return;
+  history[push ? "pushState" : "replaceState"](null, "", url);
+}
+
+readHash();
+window.addEventListener("popstate", () => {
+  readHash();
+  render();
+});
+window.addEventListener("hashchange", () => {
+  readHash();
+  render();
+});
 // The run's id, as `golem results` lists it, and each failure code's
 // fragment (`F404`); the events carry neither.
 let runId = null;
@@ -28,12 +121,17 @@ fetch("run")
   })
   .catch(() => {});
 
-const root = document.getElementById("run");
-const header = el("header", "summary");
-const installs = el("section", "installs");
+const topbar = el("header", "topbar");
+const stoppedNote = el("div", "stopped-note");
+stoppedNote.hidden = true;
+const summaryBox = el("section", "summary");
 const notices = el("section", "notices");
-const runs = el("section", "runs");
-root.append(header, notices, installs, runs);
+const nav = el("nav", "flow-runs");
+nav.setAttribute("aria-label", "Flow runs");
+const detail = el("section", "detail");
+const root = document.getElementById("run");
+root.append(stoppedNote, summaryBox, notices, el("div", "layout", nav, detail));
+document.body.prepend(topbar);
 
 // Rendering once per frame keeps a long log, which replays as thousands of
 // messages on load, from rebuilding the page once per line.
@@ -75,17 +173,121 @@ source.addEventListener("message", (message) => {
   schedule();
 });
 
+/** Give a URL's run-less step and block to the run the page shows, once
+ * there is one. */
+function placeUnplaced() {
+  if (!unplaced.length && unplacedBlock === null) return;
+  const entry = selected(entries());
+  if (!entry) return;
+  ui.selected = entry.key;
+  for (const [device, step] of unplaced) ui.scrub.set(`${entry.key}|${device}`, step);
+  if (unplacedBlock !== null) ui.focus = `${entry.key}|${unplacedBlock}`;
+  unplaced = [];
+  unplacedBlock = null;
+  writeHash();
+}
+
 function render() {
-  renderHeader();
+  placeUnplaced();
+  renderTopbar();
+  renderSummary();
   renderNotices();
-  renderInstalls();
-  renderRuns();
+  renderNav();
+  renderDetail();
+  syncViewer();
+  if (focusPending) scrollToFocus();
+  else if (scrollPending) scrollToChosenStep();
+}
+
+/** Bring `ui.focus` into view once its block is on the page. */
+function scrollToFocus() {
+  const target = [...detail.querySelectorAll("[data-block]")].find(
+    (node) => node.dataset.block === ui.focus,
+  );
+  if (!target) return;
+  focusPending = false;
+  scrollPending = false;
+  const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  target.scrollIntoView({ block: "start", behavior: focusSmooth && !still ? "smooth" : "auto" });
+  focusSmooth = false;
+}
+
+/** The block's key for `data-block` and `ui.focus`. */
+function blockKey(lane, at) {
+  return `${laneId(lane)}|${at + 1}`;
+}
+
+const TAB_NAMES = { steps: "Steps", recording: "Recording", a11y: "Accessibility" };
+
+/** Buttons to the same block in the other tabs that show it. */
+function blockLinks(lane, at, here) {
+  const block = lane.blocks[at];
+  if (!block) return "";
+  const has = {
+    steps: [...lane.steps.values()].some((s) => s.blockAt === at),
+    recording: Boolean(block.recording),
+    a11y: block.audits.length > 0,
+  };
+  const links = el("span", "block-links");
+  for (const tab of ["steps", "recording", "a11y"]) {
+    if (tab === here || !has[tab]) continue;
+    const issues = block.audits.reduce((n, a) => n + a.issues.length, 0);
+    const label = `${TAB_NAMES[tab]} of block ${block.name}${tab === "a11y" ? `: ${plural(issues, "issue")}` : ""}`;
+    const button = el("button", `icon-link to-${tab}`, icon(tab), tab === "a11y" ? el("span", "small", String(issues)) : "");
+    button.title = label;
+    button.setAttribute("aria-label", label);
+    button.addEventListener("click", () => {
+      ui.tab = tab;
+      ui.focus = blockKey(lane, at);
+      focusPending = true;
+      focusSmooth = true;
+      writeHash();
+      render();
+    });
+    links.append(button);
+  }
+  return links.childNodes.length ? links : "";
+}
+
+// Stroke icons, drawn inline: the page loads nothing it does not serve.
+const ICONS = {
+  steps: ["M9 6h11", "M9 12h11", "M9 18h11", "M4 6h1", "M4 12h1", "M4 18h1"],
+  recording: ["M4 6h11v12H4z", "M15 10l5-3v10l-5-3"],
+  a11y: ["M12 4.5a1 1 0 1 0 0 .01", "M5 8.5l7 1.5 7-1.5", "M12 10v4", "M9 21l3-7 3 7"],
+  prev: ["M15 5l-7 7 7 7"],
+  next: ["M9 5l7 7-7 7"],
+  close: ["M6 6l12 12", "M18 6L6 18"],
+};
+
+function icon(name) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  for (const d of ICONS[name]) {
+    const path = document.createElementNS(ns, "path");
+    path.setAttribute("d", d);
+    svg.append(path);
+  }
+  return svg;
+}
+
+/** Once, after a load that names a step: bring it into view as soon as its
+ * row is on the page, which in a long log is some events in. */
+function scrollToChosenStep() {
+  const chosen = [...ui.scrub.values()][0];
+  const row = [...detail.querySelectorAll(".step-row.on")].find(
+    (r) => r.querySelector(".n")?.textContent === String(chosen),
+  );
+  if (!row) return;
+  scrollPending = false;
+  row.scrollIntoView({ block: "center" });
 }
 
 const MARK = { running: "●", passed: "✓", failed: "✗" };
 
 // The words the CLI prints, so the page and a terminal read alike. A word
-// the CLI has none for is no longer than the CLI's own, and every badge in
+// the CLI has none for is no longer than the CLI's own, and every chip in
 // a column is as wide as its longest word, so nothing moves as one changes.
 const FLOW_WORDS = {
   planned: "PLAN",
@@ -109,9 +311,10 @@ const INSTALL_WORDS = {
   failed: "failed",
   skipped: "skipped",
 };
+const OVERALL_WORDS = { running: "RUNNING", passed: "PASSED", failed: "FAILED" };
 
-function badge(kind, words, status) {
-  return el("span", `badge ${kind} ${status}`, words[status] ?? status);
+function chip(kind, words, status) {
+  return el("span", `chip ${kind} ${status}`, words[status] ?? status);
 }
 
 /** A failure code as the CLI prints it (`EF404`): an error's, or with
@@ -122,47 +325,34 @@ function codeText(code, warning = false) {
   return fragment ? `${warning ? "W" : "E"}${fragment}` : String(code);
 }
 
-function renderHeader() {
+// ---- top bar -------------------------------------------------------------
+
+function renderTopbar() {
   const finished = model.suite.finished;
-  const all = [...model.runs.values()];
-  const counts = { passed: 0, failed: 0, running: 0 };
-  for (const run of all) {
-    const status = runStatus(model, run);
-    if (status in counts) counts[status] += 1;
-  }
-  const parts = [];
-  if (finished) {
-    parts.push(
-      `${finished.passed} passed, ${finished.failed} failed, ${finished.skipped} skipped`,
-      `in ${duration(finished.durationMs)}`,
-    );
-  } else if (all.length) {
-    parts.push(`${counts.running} running, ${counts.passed} passed, ${counts.failed} failed`);
-  }
-  const state = stopped
-    ? "stopped"
+  const [state, words] = stopped
+    ? ["stopped", "Stopped · not served"]
     : finished
-      ? "finished"
+      ? ["finished", "Finished"]
       : connected
-        ? "live"
-        : "reconnecting";
-  const name = title(model);
-  document.title = `${MARK[overallStatus(model)]} ${name} — golem`;
-  replace(
-    header,
-    el("h1", null, name),
-    model.startedAt !== null ? el("span", "muted", startTime(model.startedAt)) : "",
-    el("span", `badge state ${state}`, state),
-    el("span", "muted", parts.join(" ")),
-    runId ? idButton() : "",
-  );
+        ? ["live", "Live"]
+        : ["reconnecting", "Reconnecting…"];
+  connection.className = `connection ${state}`;
+  connectionWords.textContent = words;
+  if (runId && !idNode) topbar.insertBefore(idButton(), brand.nextSibling);
   stoppedNote.hidden = !stopped;
   stoppedNote.textContent = `This run is no longer served, so the page no longer updates and images not yet shown won't load. Run \`golem serve ${shortId ?? ""}\` and reload to see it again.`;
 }
 
-const stoppedNote = el("div", "stopped-note");
-stoppedNote.hidden = true;
-root.prepend(stoppedNote);
+// The top bar is built once: every response is `no-store`, so an image made
+// again is fetched again.
+const logo = el("img", "logo");
+logo.src = "assets/favicon.png";
+// Decorative: the word beside it names it.
+logo.alt = "";
+const brand = el("span", "brand", logo, el("strong", null, "golem"), el("span", "faint", "/"), "run");
+const connectionWords = el("span");
+const connection = el("span", "connection", el("span", "dot"), connectionWords);
+topbar.append(brand, el("span", "spacer"), connection);
 
 // Kept across renders so its "copied" note isn't wiped by the next event.
 let idNode = null;
@@ -197,104 +387,347 @@ async function copy(text) {
   }
 }
 
+// ---- summary -------------------------------------------------------------
+
+function renderSummary() {
+  const name = title(model);
+  const overall = overallStatus(model);
+  document.title = `${MARK[overall]} ${name} — golem`;
+  const finished = model.suite.finished;
+  const all = [...model.runs.values()];
+  const targets = [...new Set(all.map((r) => r.target).filter(Boolean))];
+  const meta = [];
+  if (model.startedAt !== null) meta.push(`Started ${startTime(model.startedAt)}`);
+  if (finished) meta.push(`took ${duration(finished.durationMs)}`);
+  if (all.length) {
+    meta.push(
+      `${plural(all.length, "flow run")}${targets.length ? ` on ${targets.join(", ")}` : ""}`,
+    );
+  }
+  const heading = el("div", "heading");
+  heading.append(
+    el("div", "title-row", el("h1", null, name), chip("overall", OVERALL_WORDS, overall)),
+    el("div", "muted", meta.join(" · ")),
+  );
+
+  const tally = counts(model);
+  const order = ["passed", "failed", "skipped", "running", "not run", "planned"];
+  const bar = el("div", "bar");
+  bar.setAttribute("role", "img");
+  const legend = el("div", "legend");
+  const said = [];
+  for (const status of order) {
+    const n = tally[status];
+    if (!n) continue;
+    const part = el("span", `part ${status}`);
+    part.style.flexGrow = String(n);
+    bar.append(part);
+    legend.append(el("span", null, el("b", `count ${status}`, String(n)), ` ${status}`));
+    said.push(`${n} ${status}`);
+  }
+  bar.setAttribute("aria-label", said.join(", "));
+  const progress = el("div", "progress");
+  progress.hidden = all.length === 0;
+  progress.append(bar, legend);
+  replace(summaryBox, heading, progress);
+}
+
 /** When the run started: the time alone today, else with the date. */
 function startTime(ms) {
   const at = new Date(ms);
   const today = new Date().toDateString() === at.toDateString();
   return today
-    ? at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    ? `today ${at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
     : at.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
 }
 
 function renderNotices() {
+  notices.hidden = model.notices.length === 0;
+  if (model.notices.length === notices.dataset.count * 1) return;
+  notices.dataset.count = model.notices.length;
   const items = model.notices.map((n) =>
     el("li", null, el("strong", null, n.kind), " ", n.text),
   );
-  notices.hidden = items.length === 0;
-  if (items.length !== notices.dataset.count * 1) {
-    notices.dataset.count = items.length;
-    replace(notices, el("h2", null, "Notices"), el("ul", null, ...items));
-  }
+  replace(notices, el("ul", null, ...items));
 }
 
-function renderInstalls() {
-  installs.hidden = model.installs.length === 0;
-  const rows = model.installs.map((install, i) => {
-    const key = String(i);
-    const open = ui.openLogs.has(key);
-    const row = el("div", `install ${install.status}`);
-    const title = el(
-      "div",
-      "install-title",
-      badge("install", INSTALL_WORDS, install.status),
-      ` ${install.app} on ${install.target}`,
-      install.durationMs !== null ? el("span", "muted", ` ${duration(install.durationMs)}`) : "",
-    );
-    row.append(title);
-    if (install.error) row.append(el("div", "muted", install.error));
-    if (install.lines.length) {
-      const toggle = el(
-        "button",
-        "link",
-        `${open ? "Hide" : "Show"} output (${install.lines.length} lines)`,
-      );
-      toggle.addEventListener("click", () => {
-        if (ui.openLogs.has(key)) ui.openLogs.delete(key);
-        else ui.openLogs.add(key);
-        render();
-      });
-      row.append(toggle);
-      // The output's DOM exists only while it is open: an iOS rebuild
-      // writes thousands of lines.
-      if (open) row.append(el("pre", "log", install.lines.join("\n")));
-      else if (install.status === "failed") {
-        row.append(el("pre", "log", install.lines.slice(-20).join("\n")));
-      }
-    }
-    return row;
-  });
-  replace(installs, el("h2", null, "Installs"), ...rows);
-}
+// ---- the list of flow runs -----------------------------------------------
 
-// Lane cards keep their element between renders so a scrubber being
-// dragged is not replaced under the pointer.
-const laneCards = new Map();
+const FILTERS = [
+  ["all", "All", () => true],
+  ["failed", "Failed", (s) => s === "failed"],
+  ["passed", "Passed", (s) => s === "passed"],
+  ["skipped", "Skipped", (s) => s === "skipped" || s === "not run"],
+  ["running", "Running", (s) => s === "running" || s === "planned"],
+];
 
-function renderRuns() {
-  const cards = [...model.runs.values()].map((run) => {
-    const status = runStatus(model, run);
-    const card = el(
-      "article",
-      `run ${status}`,
-      el(
-        "h2",
-        null,
-        badge("flow", FLOW_WORDS, status),
-        ` ${typeof run.key === "number" ? `#${run.key} ` : ""}${run.label ?? run.flowName ?? ""}`,
-      ),
-    );
-    if (run.unrun) {
-      card.append(
-        el(
-          "div",
-          run.unrun.status === "failed" ? "message" : "muted",
-          run.unrun.code ? `${codeText(run.unrun.code)}: ${run.unrun.reason}` : run.unrun.reason,
-        ),
-      );
-    }
-    const lanes = el("div", "lanes");
-    for (const key of run.lanes) lanes.append(laneCard(model.lanes.get(key)));
-    card.append(lanes);
-    return card;
-  });
+/** The flow runs the page lists, and a session's lanes as one more. */
+function entries() {
+  const list = [...model.runs.values()].map((run) => ({
+    key: run.key,
+    run,
+    status: runStatus(model, run),
+  }));
   const sessions = [...model.lanes.values()].filter((l) => l.run === null);
   if (sessions.length) {
-    const lanes = el("div", "lanes");
-    for (const lane of sessions) lanes.append(laneCard(lane));
-    cards.push(el("article", "run", el("h2", null, "Session"), lanes));
+    list.push({
+      key: "session",
+      run: null,
+      lanes: sessions,
+      status: sessions.some((l) => l.status === "failed") ? "failed" : "running",
+    });
   }
-  replace(runs, ...cards);
+  return list;
 }
+
+/** The entry shown: the reader's pick, else the first failed, else the
+ * first running, else the first. */
+function selected(list) {
+  const picked = list.find((e) => e.key === ui.selected);
+  return (
+    picked ??
+    list.find((e) => e.status === "failed") ??
+    list.find((e) => e.status === "running") ??
+    list[0] ??
+    null
+  );
+}
+
+function renderNav() {
+  const list = entries();
+  const shown = selected(list);
+  const filters = el("div", "filters");
+  for (const [key, label, test] of FILTERS) {
+    const n = list.filter((e) => test(e.status)).length;
+    if (key !== "all" && n === 0) continue;
+    const button = el("button", `filter${ui.filter === key ? " on" : ""}`, label, el("span", "n", ` ${n}`));
+    button.setAttribute("aria-pressed", String(ui.filter === key));
+    button.addEventListener("click", () => {
+      ui.filter = key;
+      writeHash();
+      render();
+    });
+    filters.append(button);
+  }
+  const test = (FILTERS.find(([k]) => k === ui.filter) ?? FILTERS[0])[2];
+  const rows = el("div", "rows");
+  for (const entry of list.filter((e) => test(e.status))) {
+    const row = el(
+      "button",
+      `row${entry === shown ? " on" : ""}`,
+      chip("flow", FLOW_WORDS, entry.status),
+      el(
+        "span",
+        "row-text",
+        el("span", "row-name", entryName(entry)),
+        entry.run?.target ? el("span", "mono muted small", entry.run.target) : "",
+        el("span", "muted small", entryDetail(entry)),
+      ),
+    );
+    if (entry === shown) row.setAttribute("aria-current", "true");
+    row.addEventListener("click", () => {
+      ui.selected = entry.key;
+      ui.focus = null;
+      ui.view = null;
+      writeHash(true);
+      render();
+    });
+    rows.append(row);
+  }
+  replace(nav, filters, rows, setup());
+}
+
+function entryName(entry) {
+  if (!entry.run) return "Session";
+  const run = entry.run;
+  const number = typeof run.key === "number" ? `#${run.key} ` : "";
+  return `${number}${run.name ?? run.flowName ?? ""}`;
+}
+
+function entryDetail(entry) {
+  if (!entry.run) return plural(entry.lanes.length, "device");
+  const run = entry.run;
+  if (run.unrun) {
+    const code = run.unrun.code ? `${codeText(run.unrun.code)} · ` : "";
+    return `${code}${run.unrun.reason}`;
+  }
+  const lanes = run.lanes.map((k) => model.lanes.get(k));
+  if (!lanes.length) return entry.status === "not run" ? "Did not run" : "Waiting";
+  const steps = lanes.reduce((n, l) => n + l.steps.size, 0);
+  const longest = Math.max(...lanes.map((l) => l.durationMs ?? 0));
+  const parts = [];
+  const f = failure(model, run);
+  if (f?.code) parts.push(`${codeText(f.code)}${f.step ? ` at step ${f.step.index}` : ""}`);
+  else parts.push(plural(steps, "step"));
+  if (lanes.length > 1) parts.push(plural(lanes.length, "device"));
+  if (longest) parts.push(duration(longest));
+  return parts.join(" · ");
+}
+
+function setup() {
+  const box = el("details", "setup");
+  if (model.installs.some((i) => i.status === "failed" || i.status === "running")) box.open = true;
+  box.hidden = model.installs.length === 0;
+  const tally = {};
+  for (const i of model.installs) tally[i.status] = (tally[i.status] ?? 0) + 1;
+  const said = Object.entries(tally).map(([s, n]) => `${n} ${INSTALL_WORDS[s] ?? s}`);
+  box.append(el("summary", null, `Setup · ${plural(model.installs.length, "install")}: ${said.join(", ")}`));
+  model.installs.forEach((install, i) => box.append(installRow(install, String(i))));
+  box.addEventListener("toggle", () => {
+    setupOpen = box.open;
+  });
+  if (setupOpen !== null) box.open = setupOpen;
+  return box;
+}
+// Whether the reader opened or closed the setup box; null = never touched.
+let setupOpen = null;
+
+function installRow(install, key) {
+  const open = ui.openLogs.has(key);
+  const row = el(
+    "div",
+    "install",
+    el(
+      "div",
+      null,
+      chip("install", INSTALL_WORDS, install.status),
+      " ",
+      el("span", "mono", install.app),
+      ` on ${install.target}`,
+      install.durationMs !== null ? el("span", "muted", ` ${duration(install.durationMs)}`) : "",
+    ),
+  );
+  if (install.error) row.append(el("div", "muted small", install.error));
+  if (install.lines.length) {
+    const toggle = el("button", "link", `${open ? "Hide" : "Show"} output (${install.lines.length} lines)`);
+    toggle.addEventListener("click", () => {
+      if (ui.openLogs.has(key)) ui.openLogs.delete(key);
+      else ui.openLogs.add(key);
+      render();
+    });
+    row.append(toggle);
+    // The output's DOM exists only while it is open: an iOS rebuild
+    // writes thousands of lines.
+    if (open) row.append(el("pre", "log", install.lines.join("\n")));
+    else if (install.status === "failed") row.append(el("pre", "log", install.lines.slice(-20).join("\n")));
+  }
+  return row;
+}
+
+// ---- the flow run shown --------------------------------------------------
+
+// The device cards and tab on the page, for the viewer to find its images.
+let shown = { lanes: [], tab: "steps" };
+
+function renderDetail() {
+  const entry = selected(entries());
+  if (!entry) {
+    replace(detail, el("p", "muted", "Waiting for the run to start…"));
+    return;
+  }
+  const lanes = entry.run ? entry.run.lanes.map((k) => model.lanes.get(k)) : entry.lanes;
+  const head = el("div", "detail-head", el("h2", null, entryName(entry)), chip("flow", FLOW_WORDS, entry.status));
+  if (entry.run?.path) head.append(el("span", "mono muted small", fileName(entry.run.path)));
+  head.append(el("span", "spacer"));
+  const rerun = rerunCommand(entry.run, lanes);
+  if (rerun) head.append(copyButton("Copy re-run command", rerun));
+
+  const parts = [head];
+  if (entry.run?.unrun && entry.run.unrun.status !== "failed") {
+    parts.push(el("div", "note", `Skipped: ${entry.run.unrun.reason}`));
+  }
+  const f = entry.run ? failure(model, entry.run) : null;
+  if (f) parts.push(failureBox(f));
+
+  if (lanes.length) {
+    const tabs = tabList(lanes);
+    parts.push(tabs.node);
+    shown = { lanes, tab: tabs.current };
+    if (tabs.current === "recording") parts.push(...lanes.map(recordingCard));
+    else if (tabs.current === "a11y") parts.push(...lanes.map(a11yCard));
+    else parts.push(...lanes.map(laneCard));
+  }
+  replace(detail, ...parts);
+}
+
+function failureBox(f) {
+  const where = [];
+  if (f.step) where.push(`Step ${f.step.index}`, el("span", "mono", f.step.action), " in block ", el("span", "mono", f.step.block));
+  if (f.lane) where.push(` on ${deviceName(f.lane.device)}`);
+  const box = el(
+    "div",
+    "failure",
+    f.code ? el("span", "chip code failed", codeText(f.code)) : "",
+    el("div", "failure-text", el("strong", null, f.message ?? "Failed"), where.length ? el("span", "small", ...spaced(where)) : ""),
+  );
+  return box;
+}
+
+function spaced(parts) {
+  const out = [];
+  parts.forEach((p, i) => {
+    out.push(p);
+    if (i === 0 && parts.length > 1) out.push(" · ");
+  });
+  return out;
+}
+
+function tabList(lanes) {
+  const recordings = lanes.reduce((n, l) => n + l.blocks.filter((b) => b.recording).length, 0);
+  const issues = lanes.reduce((n, l) => n + l.a11yIssues, 0);
+  const tabs = [["steps", "Steps", 0]];
+  if (recordings) tabs.push(["recording", "Recording", 0]);
+  if (issues) tabs.push(["a11y", "Accessibility", issues]);
+  const current = tabs.some(([k]) => k === ui.tab) ? ui.tab : "steps";
+  const node = el("div", "tabs");
+  node.setAttribute("role", "tablist");
+  for (const [key, label, n] of tabs) {
+    const tab = el("button", `tab${key === current ? " on" : ""}`, label, n ? el("span", "chip warning count", String(n)) : "");
+    tab.setAttribute("role", "tab");
+    tab.setAttribute("aria-selected", String(key === current));
+    tab.addEventListener("click", () => {
+      ui.tab = key;
+      ui.focus = null;
+      ui.view = null;
+      writeHash();
+      render();
+    });
+    node.append(tab);
+  }
+  return { node, current };
+}
+
+/** `golem run` for this flow on the run's first platform with the seed it
+ * ran with, so fake data comes out the same. */
+function rerunCommand(run, lanes) {
+  if (!run?.path) return null;
+  const lane = lanes.find((l) => l.status === "failed" && l.seed !== null) ?? lanes.find((l) => l.seed !== null);
+  if (!lane) return null;
+  const platform = lane.device.split("/")[0];
+  return `golem run ${shellWord(run.path)} --platform ${shellWord(platform)} --seed ${lane.seed}`;
+}
+
+function shellWord(word) {
+  return /^[\w./=:@%+-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`;
+}
+
+function copyButton(label, text) {
+  const button = el("button", "button", label);
+  button.title = text;
+  button.addEventListener("click", async () => {
+    button.textContent = (await copy(text)) ? "Copied" : text;
+    setTimeout(() => {
+      button.textContent = label;
+    }, 1500);
+  });
+  return button;
+}
+
+// ---- lanes ---------------------------------------------------------------
+
+// Lane cards keep their element between renders, so a filmstrip scrolled
+// or a frame picked stays put as events arrive.
+const laneCards = new Map();
 
 function laneCard(lane) {
   let card = laneCards.get(lane.key);
@@ -306,52 +739,102 @@ function laneCard(lane) {
   return card.root;
 }
 
+function laneHead(lane) {
+  const [platform, name] = splitDevice(lane.device);
+  const facts = [plural(lane.steps.size, "step")];
+  if (lane.durationMs !== null) facts.push(duration(lane.durationMs));
+  if (lane.repeat !== null) facts.push(`repeat ${lane.repeat}`);
+  return el(
+    "header",
+    "lane-head",
+    chip("flow", FLOW_WORDS, lane.status),
+    el("strong", null, name),
+    el("span", "mono muted small", platform),
+    lane.code ? el("span", "chip code failed", codeText(lane.code)) : "",
+    el("span", "spacer"),
+    el("span", "muted small", facts.join(" · ")),
+  );
+}
+
 function createLaneCard(lane) {
-  const root = el("section", "lane");
-  const title = el("h3");
+  const root = el("article", "lane");
+  const head = el("header");
   const shot = el("img", "shot");
   shot.alt = "";
-  const placeholder = el("div", "shot placeholder", "No screenshot yet");
-  const caption = el("div", "caption muted");
-  const scrubber = el("input", "scrubber");
-  scrubber.type = "range";
-  scrubber.min = "0";
-  scrubber.step = "1";
-  scrubber.setAttribute("aria-label", "Step");
+  const placeholder = el("div", "shot placeholder");
+  const opener = el("button", "screen-open", shot);
+  opener.title = "Open in the viewer";
+  opener.addEventListener("click", () => {
+    const list = frames(current);
+    const chosen = ui.scrub.get(laneId(current)) ?? list.at(-1)?.afterStep;
+    if (chosen === undefined) return;
+    openViewer(laneId(current), chosen);
+  });
+  const screen = el("div", "screen", opener, placeholder);
+  const caption = el("span");
+  const position = el("span", "mono");
   const follow = el("button", "link", "Latest");
-  const controls = el("div", "controls", scrubber, follow);
-  const steps = el("ol", "steps");
-  root.append(title, shot, placeholder, controls, caption, steps);
+  const captionRow = el("div", "caption muted small", caption, el("span", "spacer"), position, follow);
+  const strip = el("div", "filmstrip");
+  strip.setAttribute("aria-label", "Screens after each step; arrow keys step through them");
+  strip.addEventListener("keydown", (event) => {
+    const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+    if (!step) return;
+    const list = frames(current);
+    const at = [...strip.children].findIndex((t) => t.classList.contains("on"));
+    const next = list[Math.min(Math.max(at + step, 0), list.length - 1)];
+    if (!next) return;
+    event.preventDefault();
+    select(next.afterStep);
+    thumbs.get(next.afterStep)?.focus({ preventScroll: true });
+  });
+  const steps = el("div", "steps");
+  // A fade marks a side the strip can still scroll to.
+  const edges = () => {
+    const end = strip.scrollWidth - strip.clientWidth;
+    strip.classList.toggle("more-left", strip.scrollLeft > 1);
+    strip.classList.toggle("more-right", strip.scrollLeft < end - 1);
+  };
+  strip.addEventListener("scroll", edges, { passive: true });
+  // Centre the frame shown in the strip, scrolling it alone, not the page.
+  // A strip not yet laid out has no width: its first size centres it.
+  let stripAt = -1;
+  const centre = (smooth) => {
+    const thumb = strip.children[stripAt];
+    if (!thumb || strip.clientWidth === 0) return;
+    const left = thumb.offsetLeft - strip.offsetLeft - (strip.clientWidth - thumb.offsetWidth) / 2;
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    strip.scrollTo({ left, behavior: smooth && !still ? "smooth" : "auto" });
+  };
+  new ResizeObserver(() => {
+    centre(false);
+    edges();
+  }).observe(strip);
+  const film = el("div", "film", strip);
+  root.append(head, el("div", "lane-body", el("div", "screen-col", screen, captionRow), steps), film);
 
   let current = lane;
-  scrubber.addEventListener("input", () => {
-    const list = frames(current);
-    const frame = list[Number(scrubber.value)];
-    if (frame) ui.scrub.set(current.key, frame.afterStep);
-    update(current);
-  });
+  const thumbs = new Map();
   follow.addEventListener("click", () => {
-    ui.scrub.delete(current.key);
+    ui.scrub.delete(laneId(current));
+    writeHash();
     update(current);
   });
 
   function select(afterStep) {
     if (!current.frames.has(afterStep)) return;
-    ui.scrub.set(current.key, afterStep);
+    if (ui.selected === null) ui.selected = entryKeyOf(current);
+    ui.scrub.set(laneId(current), afterStep);
+    writeHash();
     update(current);
   }
 
   function update(next) {
     current = next;
-    replace(
-      title,
-      badge("flow", FLOW_WORDS, next.status),
-      ` ${next.device}`,
-      next.code ? el("span", "code", ` ${codeText(next.code)}`) : "",
-      next.durationMs !== null ? el("span", "muted", ` ${duration(next.durationMs)}`) : "",
-    );
+    root.firstChild.replaceWith(laneHead(next));
+
     const list = frames(next);
-    const chosen = ui.scrub.get(next.key);
+    const chosen = ui.scrub.get(laneId(next));
     const index = chosen === undefined ? -1 : list.findIndex((f) => f.afterStep === chosen);
     const frame = index >= 0 ? list[index] : null;
     const path = frame ? frame.screenshot : latestScreenshot(next);
@@ -359,57 +842,473 @@ function createLaneCard(lane) {
       const src = fileUrl(path);
       if (shot.getAttribute("src") !== src) shot.src = src;
     }
-    shot.hidden = !path;
+    opener.hidden = !path;
     placeholder.hidden = Boolean(path);
     placeholder.textContent =
-      next.status === "running"
-        ? "No screenshot yet"
-        : "No screenshots: run with --trace for one after each step";
+      next.status === "running" ? "No screenshot yet" : "No screenshots: run with --trace for one after each step";
 
-    controls.hidden = list.length < 2;
-    scrubber.max = String(Math.max(list.length - 1, 0));
-    if (document.activeElement !== scrubber) {
-      scrubber.value = String(index >= 0 ? index : list.length - 1);
-    }
-    follow.disabled = index < 0;
-
-    const shown = frame ? frame.afterStep : null;
-    const described = frame ?? (path === list.at(-1)?.screenshot ? list.at(-1) : null);
+    const shownAt = frame ? index : path === list.at(-1)?.screenshot ? list.length - 1 : -1;
+    const described = shownAt >= 0 ? list[shownAt] : null;
     caption.textContent = !described
-      ? ""
+      ? path === next.evidence && path
+        ? "At the failure"
+        : ""
       : described.afterStep === 0
-        ? "Before the first step"
-        : `After step ${described.afterStep}${stepLabel(next.steps.get(described.afterStep))}`;
+        ? "At start"
+        : `After step ${described.afterStep} · ${STEP_WORDS[next.steps.get(described.afterStep)?.status] ?? ""}`;
+    position.textContent = shownAt >= 0 && list.length > 1 ? `${shownAt + 1} / ${list.length}` : "";
+    shot.alt = `${deviceName(next.device)}: ${caption.textContent || "latest screen"}`;
+    follow.hidden = index < 0;
 
-    const items = [...next.steps.values()].map((step) => {
-      const item = el(
-        "li",
-        `step ${step.status}${step.index === shown ? " current" : ""}`,
-        badge("step", STEP_WORDS, step.status),
-        ` ${step.index}. ${step.block} · ${step.action}`,
-        step.selector ? el("span", "muted", ` ${step.selector}`) : "",
-        step.durationMs !== null ? el("span", "muted", ` ${duration(step.durationMs)}`) : "",
-      );
-      if (step.message) {
-        const code = step.code ? `${codeText(step.code, step.status === "warning")}: ` : "";
-        item.append(el("div", `message ${step.status}`, `${code}${step.message}`));
+    film.hidden = list.length < 2;
+    const seen = new Set();
+    list.forEach((f, i) => {
+      seen.add(f.afterStep);
+      let thumb = thumbs.get(f.afterStep);
+      if (!thumb) {
+        const img = el("img");
+        img.alt = "";
+        img.loading = "lazy";
+        thumb = el("button", "thumb", img, el("span", "mono", ""));
+        thumb.addEventListener("click", () => select(f.afterStep));
+        thumbs.set(f.afterStep, thumb);
       }
-      if (next.frames.has(step.index)) {
-        item.classList.add("has-frame");
-        item.addEventListener("click", () => select(step.index));
-      }
-      return item;
+      const src = fileUrl(f.screenshot);
+      const img = thumb.firstChild;
+      if (img.getAttribute("src") !== src) img.src = src;
+      thumb.lastChild.textContent = f.afterStep === 0 ? "start" : String(f.afterStep);
+      const status = f.afterStep === 0 ? "start" : (next.steps.get(f.afterStep)?.status ?? "passed");
+      thumb.className = `thumb ${status}${i === shownAt ? " on" : ""}`;
+      thumb.setAttribute("aria-label", f.afterStep === 0 ? "Screen at start" : `Screen after step ${f.afterStep}`);
+      thumb.setAttribute("aria-current", String(i === shownAt));
+      if (strip.children[i] !== thumb) strip.insertBefore(thumb, strip.children[i] ?? null);
     });
-    replace(steps, ...items);
-    if (next.reason) steps.append(el("li", "message", next.reason));
+    if (shownAt !== stripAt) {
+      const first = stripAt < 0;
+      stripAt = shownAt;
+      centre(!first);
+    }
+    edges();
+    for (const [key, thumb] of thumbs) {
+      if (!seen.has(key)) {
+        thumb.remove();
+        thumbs.delete(key);
+      }
+    }
+
+    renderSteps(steps, next, described?.afterStep ?? null, select);
   }
 
   return { root, update };
 }
 
-function stepLabel(step) {
-  if (!step) return "";
-  return `: ${step.action}${step.selector ? ` ${step.selector}` : ""}`;
+function renderSteps(box, lane, shown, select) {
+  const all = [...lane.steps.values()];
+  const groups = [];
+  for (const step of all) {
+    const last = groups.at(-1);
+    if (last && last.at === step.blockAt) last.steps.push(step);
+    else groups.push({ at: step.blockAt, steps: [step] });
+  }
+  const now = model.latestAt;
+  const nodes = [];
+  if (groups.length) {
+    nodes.push(el("div", "timeline-key muted", "Bars: each block within the flow, each step within its block"));
+  }
+  for (const group of groups) {
+    const block = lane.blocks[group.at];
+    const facts = block ? iteration(lane, block) : "";
+    const took = block ? elapsed(block.startedAt, block.endedAt, now) : null;
+    const head = el(
+      "div",
+      "block-head",
+      el("span", "block-name mono", block?.name ?? group.steps[0].block),
+      el("span", null, facts),
+      blockLinks(lane, group.at, "steps"),
+      el("span", "rule"),
+        timeline(
+          block && span(block.startedAt, block.endedAt, lane.startedAt, lane.endedAt, now),
+          "block",
+          block && `Block: ${when(block.startedAt, block.endedAt, lane.startedAt, now)} of the flow's ${duration(elapsed(lane.startedAt, lane.endedAt, now))}`,
+        ),
+      el("span", "time mono small", seconds(took)),
+    );
+    head.dataset.block = blockKey(lane, group.at);
+    nodes.push(head);
+    for (const step of group.steps) nodes.push(stepRow(step, lane, block, now, shown, select));
+  }
+  if (lane.reason) nodes.push(el("div", "message failed", lane.reason));
+  replace(box, ...nodes);
+}
+
+/** A bar placed where `where` (from `span`) says, or an empty track. */
+function timeline(where, kind, label) {
+  const fill = el("span", `fill ${kind}`);
+  if (where) {
+    fill.style.left = `${(where.offset * 100).toFixed(2)}%`;
+    fill.style.width = `${(where.width * 100).toFixed(2)}%`;
+  } else {
+    fill.hidden = true;
+  }
+  const track = el("span", "track", fill);
+  if (label) track.title = label;
+  return track;
+}
+
+/** `[start, end]` as offsets from `from`: "2.6 s to 5.2 s". */
+function when(start, end, from, now) {
+  if (start === null || from === null) return "";
+  const s = (ms) => `${(ms / 1000).toFixed(1)} s`;
+  return `${s(start - from)} to ${s((end ?? now) - from)}`;
+}
+
+function elapsed(start, end, now) {
+  const stop = end ?? now;
+  return start === null || stop === null ? null : Math.max(0, Math.round(stop - start));
+}
+
+function stepRow(step, lane, block, now, shown, select) {
+  const hasFrame = lane.frames.has(step.index);
+  const row = el(hasFrame ? "button" : "div", `step-row${step.index === shown ? " on" : ""}`);
+  const bar = timeline(
+    block && span(step.startedAt, step.endedAt, block.startedAt, block.endedAt, now),
+    step.status,
+    block && `${when(step.startedAt, step.endedAt, block.startedAt, now)} of the block's ${duration(elapsed(block.startedAt, block.endedAt, now))}`,
+  );
+  row.append(
+    el(
+      "span",
+      "step-line",
+      el("span", "n mono", String(step.index)),
+      chip("step", STEP_WORDS, step.status),
+      el("span", "what", el("strong", null, step.action), step.selector ? el("span", "mono muted small", ` ${step.selector}`) : ""),
+      bar,
+      el("span", "time mono muted small", seconds(step.durationMs)),
+    ),
+  );
+  if (step.message) {
+    const code = step.code ? el("span", "mono", `${codeText(step.code, step.status === "warning")} `) : "";
+    row.append(el("span", `message ${step.status}`, code, step.message));
+  }
+  if (hasFrame) row.addEventListener("click", () => select(step.index));
+  return row;
+}
+
+// Videos keep their element, so one playing isn't reset by the next event.
+const videos = new Map();
+
+function recordingCard(lane) {
+  const items = lane.blocks
+    .map((b, at) => [b, at])
+    .filter(([b]) => b.recording)
+    .map(([b, at]) => {
+      let video = videos.get(b.recording);
+      if (!video) {
+        video = el("video");
+        video.controls = true;
+        video.preload = "metadata";
+        video.src = fileUrl(b.recording);
+        video.setAttribute("aria-label", `Recording of block ${b.name} on ${deviceName(lane.device)}`);
+        videos.set(b.recording, video);
+      }
+      const label = iteration(lane, b) ? `${b.name} · ${iteration(lane, b)}` : b.name;
+      const figure = el(
+        "figure",
+        "recording",
+        video,
+        el("figcaption", "small", el("span", "mono", label), blockLinks(lane, at, "recording")),
+      );
+      figure.dataset.block = blockKey(lane, at);
+      return figure;
+    });
+  return el(
+    "article",
+    "lane",
+    laneHead(lane),
+    items.length ? el("div", "recordings", ...items) : el("p", "muted pad", "No recordings for this device"),
+  );
+}
+
+// Marked screenshots keep their element, so a render doesn't fetch them again.
+const marked = new Map();
+
+function a11yCard(lane) {
+  const groups = lane.blocks
+    .flatMap((b, at) => b.audits.map((audit) => [b, audit, at]))
+    .map(([b, audit, at]) => {
+      const facts = iteration(lane, b);
+      // Numbered as the marked screenshot numbers them.
+      const issues = el(
+        "ul",
+        null,
+        ...audit.issues.map((i) => {
+          const status = i.severity === "error" ? "failed" : "warning";
+          return el(
+            "li",
+            null,
+            el("span", `mark ${status}`, String(i.number)),
+            chip("step", STEP_WORDS, status),
+            el("span", null, i.message),
+          );
+        }),
+      );
+      const body = el("div", "a11y-body");
+      if (audit.screenshot) {
+        let button = marked.get(audit.screenshot);
+        if (!button) {
+          const img = el("img", "shot");
+          img.alt = `Accessibility issues marked on the screen after block ${b.name}`;
+          img.loading = "lazy";
+          img.src = fileUrl(audit.screenshot);
+          button = el("button", "screen a11y-shot", img);
+          button.title = "Open in the viewer";
+          marked.set(audit.screenshot, button);
+        }
+        const n = a11yItems(lane).findIndex((item) => item.src === fileUrl(audit.screenshot)) + 1;
+        button.onclick = () => openViewer(laneId(lane), n);
+        body.append(button);
+      } else {
+        body.append(el("p", "muted small a11y-none", "No marked screenshot: this audit checked the UI tree only"));
+      }
+      body.append(issues);
+      const group = el(
+        "div",
+        "a11y",
+        el(
+          "div",
+          "block-head",
+          el("span", "block-name mono", b.name),
+          el("span", null, facts),
+          blockLinks(lane, at, "a11y"),
+          el("span", "rule"),
+        ),
+        body,
+      );
+      group.dataset.block = blockKey(lane, at);
+      return group;
+    });
+  return el(
+    "article",
+    "lane",
+    laneHead(lane),
+    groups.length ? el("div", "pad", ...groups) : el("p", "muted pad", "No accessibility issues on this device"),
+  );
+}
+
+// ---- image viewer ----------------------------------------------------------
+
+/** The Steps tab's images of a device: a frame per step, keyed by step. */
+function stepItems(lane) {
+  return frames(lane).map((f) => ({
+    key: f.afterStep,
+    src: fileUrl(f.screenshot),
+    caption:
+      f.afterStep === 0
+        ? "At start"
+        : `After step ${f.afterStep} · ${STEP_WORDS[lane.steps.get(f.afterStep)?.status] ?? ""}`,
+  }));
+}
+
+/** The Accessibility tab's marked screenshots of a device, keyed from 1. */
+function a11yItems(lane) {
+  return lane.blocks
+    .flatMap((b) => b.audits.filter((a) => a.screenshot).map((a) => [b, a]))
+    .map(([b, a], i) => ({
+      key: i + 1,
+      src: fileUrl(a.screenshot),
+      caption: `Block ${b.name}: ${plural(a.issues.length, "issue")} marked`,
+    }));
+}
+
+const viewer = (() => {
+  const dialog = el("dialog", "viewer");
+  dialog.setAttribute("aria-label", "Image viewer");
+  const img = el("img");
+  const stage = el("div", "viewer-stage", img);
+  // Focus lands here on opening, not on the first link or button.
+  stage.tabIndex = -1;
+  stage.autofocus = true;
+  const title = el("span", "viewer-title");
+  const count = el("span", "mono muted small");
+  const original = el("a", "small", "Open original");
+  original.target = "_blank";
+  const button = (name, label) => {
+    const b = el("button", `icon-link viewer-${name}`, icon(name));
+    b.title = label;
+    b.setAttribute("aria-label", label);
+    return b;
+  };
+  const prev = button("prev", "Previous image (←)");
+  const next = button("next", "Next image (→)");
+  const close = button("close", "Close (Esc)");
+  dialog.append(
+    el("div", "viewer-bar", title, count, el("span", "spacer"), original, close),
+    el("div", "viewer-body", prev, stage, next),
+  );
+  document.body.append(dialog);
+  return { dialog, img, stage, title, count, original, prev, next, close, items: [], at: 0, laneId: null };
+})();
+
+function openViewer(id, n) {
+  ui.view = { device: id.split("|")[1], n };
+  writeHash();
+  render();
+}
+
+/** Open, move or close the viewer as `ui.view` says. */
+function syncViewer() {
+  const v = viewer;
+  if (!ui.view) {
+    if (v.dialog.open) v.dialog.close();
+    return;
+  }
+  const lane = shown.lanes.find((l) => laneId(l).split("|")[1] === ui.view.device);
+  if (!lane || shown.tab === "recording") return;
+  const items = shown.tab === "a11y" ? a11yItems(lane) : stepItems(lane);
+  const at = items.findIndex((item) => item.key === ui.view.n);
+  if (at < 0) return;
+  v.items = items;
+  v.at = at;
+  v.laneId = laneId(lane);
+  const item = items[at];
+  // The Steps tab's frame is the one open, so closing leaves it there.
+  if (shown.tab === "steps" && ui.scrub.get(v.laneId) !== item.key) {
+    if (ui.selected === null) ui.selected = entryKeyOf(lane);
+    ui.scrub.set(v.laneId, item.key);
+    writeHash();
+    schedule();
+  }
+  if (v.img.getAttribute("src") !== item.src) {
+    v.img.src = item.src;
+    zoom(false);
+  }
+  v.img.alt = `${deviceName(lane.device)}: ${item.caption}`;
+  v.title.textContent = `${deviceName(lane.device)} · ${item.caption}`;
+  v.count.textContent = `${at + 1} / ${items.length}`;
+  v.original.href = item.src;
+  v.prev.disabled = at === 0;
+  v.next.disabled = at === items.length - 1;
+  if (!v.dialog.open) v.dialog.showModal();
+}
+
+function moveViewer(by) {
+  const v = viewer;
+  const item = v.items[v.at + by];
+  if (!item || !ui.view) return;
+  ui.view = { ...ui.view, n: item.key };
+  writeHash();
+  render();
+}
+
+/** Fit the image to the window, or show it at its own size to drag about. */
+function zoom(actual, at) {
+  const { stage, img } = viewer;
+  stage.classList.toggle("actual", actual);
+  if (actual && at) {
+    stage.scrollLeft = at.x * img.naturalWidth - stage.clientWidth / 2;
+    stage.scrollTop = at.y * img.naturalHeight - stage.clientHeight / 2;
+  }
+  updateZoomable();
+}
+
+/** Whether a click can change the size: not for an image that fits whole. */
+function updateZoomable() {
+  const { stage, img } = viewer;
+  const fits = img.naturalWidth <= stage.clientWidth && img.naturalHeight <= stage.clientHeight;
+  stage.classList.toggle("zoomable", !fits);
+}
+
+viewer.img.addEventListener("load", updateZoomable);
+new ResizeObserver(updateZoomable).observe(viewer.stage);
+viewer.prev.addEventListener("click", () => moveViewer(-1));
+viewer.next.addEventListener("click", () => moveViewer(1));
+viewer.close.addEventListener("click", () => viewer.dialog.close());
+viewer.dialog.addEventListener("close", () => {
+  if (!ui.view) return;
+  ui.view = null;
+  writeHash();
+});
+viewer.dialog.addEventListener("keydown", (event) => {
+  const by = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+  if (!by) return;
+  event.preventDefault();
+  moveViewer(by);
+});
+// A click on the backdrop, outside the dialog's box, closes it.
+viewer.dialog.addEventListener("click", (event) => {
+  if (event.target === viewer.dialog) viewer.dialog.close();
+});
+{
+  const { stage, img } = viewer;
+  let drag = null;
+  stage.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    drag = { x: event.clientX, y: event.clientY, left: stage.scrollLeft, top: stage.scrollTop, moved: false };
+    stage.setPointerCapture(event.pointerId);
+  });
+  stage.addEventListener("pointermove", (event) => {
+    if (!drag) return;
+    const dx = event.clientX - drag.x;
+    const dy = event.clientY - drag.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+    if (drag.moved && stage.classList.contains("actual")) {
+      stage.scrollLeft = drag.left - dx;
+      stage.scrollTop = drag.top - dy;
+    }
+  });
+  stage.addEventListener("pointerup", (event) => {
+    const was = drag;
+    drag = null;
+    // The stage captures the pointer, so the event's target is the stage
+    // even for a click on the picture: judge by where it landed.
+    if (!was || was.moved) return;
+    const actual = stage.classList.contains("actual");
+    if (!actual && !stage.classList.contains("zoomable")) return;
+    // Where on the picture, not its box: fitted, it is letterboxed.
+    const box = img.getBoundingClientRect();
+    const scale = actual ? 1 : Math.min(box.width / img.naturalWidth, box.height / img.naturalHeight);
+    const w = img.naturalWidth * scale;
+    const h = img.naturalHeight * scale;
+    const x = (event.clientX - box.left - (box.width - w) / 2) / w;
+    const y = (event.clientY - box.top - (box.height - h) / 2) / h;
+    if (x < 0 || x > 1 || y < 0 || y > 1) return;
+    zoom(!actual, { x, y });
+  });
+}
+
+// ---- helpers -------------------------------------------------------------
+
+/** Which entry a lane is shown under: its flow run, or the session. */
+function entryKeyOf(lane) {
+  return lane.run === null ? "session" : lane.run;
+}
+
+/** A lane as the URL names it: its entry, and its place among the
+ * entry's devices, from 1. */
+function laneId(lane) {
+  const keys =
+    lane.run === null
+      ? [...model.lanes.values()].filter((l) => l.run === null).map((l) => l.key)
+      : (model.runs.get(lane.run)?.lanes ?? []);
+  return `${entryKeyOf(lane)}|${keys.indexOf(lane.key) + 1}`;
+}
+
+/** `android/Pixel 8` → `["android", "Pixel 8"]`. */
+function splitDevice(device) {
+  const cut = device.indexOf("/");
+  return cut > 0 ? [device.slice(0, cut), device.slice(cut + 1)] : ["", device];
+}
+
+function deviceName(device) {
+  return splitDevice(device)[1];
+}
+
+function fileName(path) {
+  return path.split("/").at(-1);
+}
+
+function plural(n, word) {
+  return `${n} ${word}${n === 1 ? "" : "s"}`;
 }
 
 /** The URL the daemon serves a run's file at: its absolute path, each
@@ -420,6 +1319,18 @@ export function fileUrl(path) {
     .split("/")
     .map(encodeURIComponent)
     .join("/")}`;
+}
+
+/** `iteration 2` for a block run more than once, so its first run is
+ * labelled too; nothing for a block run once. */
+function iteration(lane, block) {
+  const again = block.iteration > 0 || lane.blocks.some((b) => b !== block && b.name === block.name);
+  return again ? `iteration ${block.iteration + 1}` : "";
+}
+
+/** Seconds to the millisecond, as `golem run` lists steps: `146.022s`. */
+function seconds(ms) {
+  return ms === null || ms === undefined ? "" : `${(ms / 1000).toFixed(3)}s`;
 }
 
 function duration(ms) {

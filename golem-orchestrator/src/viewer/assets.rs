@@ -109,7 +109,8 @@ mod tests {
                 continue;
             }
             let raw = asset.raw();
-            let text = String::from_utf8_lossy(&raw);
+            // SVG's namespace is a name the browser never fetches.
+            let text = String::from_utf8_lossy(&raw).replace("http://www.w3.org/2000/svg", "");
             for scheme in ["http://", "https://", "//cdn", "url(//"] {
                 assert!(
                     !text.contains(scheme),

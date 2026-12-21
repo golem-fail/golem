@@ -16,8 +16,11 @@ export function createModel() {
     openInstall: new Map(),
     notices: [],
     lastSeq: 0,
-    // The run's first event, in ms since the epoch.
+    // The run's first event and its latest, in ms since the epoch. The
+    // latest stands for "now" in a live run: it is the daemon's clock, not
+    // the browser's.
     startedAt: null,
+    latestAt: null,
   };
 }
 
@@ -27,6 +30,9 @@ export function apply(model, event) {
   const nanos = event.wall_time_unix_nanos;
   if (nanos && (model.startedAt === null || nanos / 1e6 < model.startedAt)) {
     model.startedAt = nanos / 1e6;
+  }
+  if (nanos && (model.latestAt === null || nanos / 1e6 > model.latestAt)) {
+    model.latestAt = nanos / 1e6;
   }
   const device = event.device_id;
   const kind = event.kind;
@@ -76,6 +82,7 @@ const HANDLERS = {
       // "<name>: <devices> apps=[…]"; a name may itself hold ": ".
       const cut = m[2].lastIndexOf(": ");
       run.name = cut > 0 ? m[2].slice(0, cut) : m[2];
+      if (cut > 0) run.target = m[2].slice(cut + 2).replace(/\s+apps=\[.*\]$/, "");
     }
     model.suite.planned = body.flow_runs ?? [];
   },
@@ -93,46 +100,60 @@ const HANDLERS = {
     const runKey = body.flow_run ?? `flow ${event.seq}`;
     const run = runFor(model, runKey);
     run.flowName = body.flow_name;
+    run.path = body.path ?? run.path;
     if (!run.label) run.label = body.flow_name;
     if (!run.name) run.name = body.flow_name;
     const lane = newLane(model, `${event.seq}`, device, run.key);
+    lane.startedAt = at(event);
     lane.flowName = body.flow_name;
     lane.repeat = body.repeat ?? null;
     run.lanes.push(lane.key);
   },
 
-  FlowFinished(model, device, body) {
+  FlowFinished(model, device, body, event) {
     const lane = laneOf(model, device);
     if (!lane) return;
+    lane.endedAt = at(event);
     lane.status = body.success ? "passed" : "failed";
     lane.durationMs = body.duration_ms;
     lane.code = body.code ?? null;
     lane.reason = body.reason ?? null;
+    lane.seed = body.seed ?? null;
   },
 
-  BlockStarted(model, device, body) {
+  BlockStarted(model, device, body, event) {
     const lane = laneOrSession(model, device);
+    if (lane.startedAt === null) lane.startedAt = at(event);
     lane.blocks.push({
       name: body.block_name,
       iteration: body.iteration,
+      startedAt: at(event),
+      endedAt: null,
       recording: null,
+      // Its accessibility audits: each one's issues, numbered as its marked
+      // screenshot numbers them, and that screenshot.
+      audits: [],
     });
   },
 
-  BlockFinished(model, device, body) {
+  BlockFinished(model, device, body, event) {
     const lane = laneOf(model, device);
     if (!lane) return;
     const block = [...lane.blocks]
       .reverse()
       .find((b) => b.name === body.block_name && b.iteration === body.iteration);
-    if (block) block.recording = body.recording_path ?? null;
+    if (!block) return;
+    block.recording = body.recording_path ?? null;
+    block.endedAt = at(event);
   },
 
-  StepStarted(model, device, body) {
+  StepStarted(model, device, body, event) {
     const lane = laneOrSession(model, device);
     lane.steps.set(body.global_step_index, {
       index: body.global_step_index,
       block: body.block_name,
+      // Its place in `lane.blocks`: a block run twice is two groups.
+      blockAt: lane.blocks.length - 1,
       action: body.action,
       selector: body.selector_label ?? null,
       status: "running",
@@ -140,13 +161,16 @@ const HANDLERS = {
       code: null,
       durationMs: null,
       screenshot: null,
+      startedAt: at(event),
+      endedAt: null,
     });
   },
 
-  StepFinished(model, device, body) {
+  StepFinished(model, device, body, event) {
     const lane = laneOrSession(model, device);
     const step = lane.steps.get(body.global_step_index);
     if (!step) return;
+    step.endedAt = at(event);
     const [status, detail] = outcome(body.outcome);
     step.status = status;
     step.message = detail?.message ?? null;
@@ -171,7 +195,16 @@ const HANDLERS = {
     const lane = laneOf(model, device);
     if (!lane) return;
     const audit = body.audit ?? {};
-    lane.a11yIssues += (audit.issues ?? []).length;
+    const issues = (audit.issues ?? []).map((i, at) => ({
+      number: at + 1,
+      severity: i.severity ?? "warning",
+      message: i.message ?? i.check_id ?? "",
+    }));
+    lane.a11yIssues += issues.length;
+    const block = lane.blocks.at(-1);
+    if (block && issues.length) {
+      block.audits.push({ issues, screenshot: audit.screenshot_path ?? null });
+    }
     if (audit.screenshot_path) lane.a11yShot = audit.screenshot_path;
   },
 
@@ -219,6 +252,12 @@ const HANDLERS = {
   },
 };
 
+/** When an event happened, in ms since the epoch; null if the log omits it. */
+function at(event) {
+  const nanos = event.wall_time_unix_nanos;
+  return nanos ? nanos / 1e6 : null;
+}
+
 function installKey(device, app) {
   return `${device}\u0000${app}`;
 }
@@ -226,7 +265,16 @@ function installKey(device, app) {
 function runFor(model, key) {
   let run = model.runs.get(key);
   if (!run) {
-    run = { key, label: null, name: null, flowName: null, lanes: [], unrun: null };
+    run = {
+      key,
+      label: null,
+      name: null,
+      flowName: null,
+      target: null,
+      path: null,
+      lanes: [],
+      unrun: null,
+    };
     model.runs.set(key, run);
   }
   return run;
@@ -243,6 +291,9 @@ function newLane(model, key, device, runKey) {
     durationMs: null,
     code: null,
     reason: null,
+    seed: null,
+    startedAt: null,
+    endedAt: null,
     blocks: [],
     steps: new Map(),
     frames: new Map(),
@@ -293,13 +344,40 @@ export function runStatus(model, run) {
   return "running";
 }
 
-/** What the run is, for its page's heading and tab: the flow's name, or
- * how many flows a suite of several ran. */
+/** What the run is, for its page's heading and tab: its flows' names, the
+ * first two and how many more. */
 export function title(model) {
-  const names = new Set([...model.runs.values()].map((r) => r.name).filter(Boolean));
-  if (names.size === 1) return [...names][0];
-  if (names.size > 1) return `${names.size} flows`;
+  const names = [...new Set([...model.runs.values()].map((r) => r.name).filter(Boolean))];
+  if (names.length > 2) return `${names[0]}, ${names[1]} and ${names.length - 2} more`;
+  if (names.length) return names.join(", ");
   return model.lanes.size ? "Session" : "Run";
+}
+
+/** How many flow runs have each status. */
+export function counts(model) {
+  const all = { passed: 0, failed: 0, skipped: 0, running: 0, planned: 0, "not run": 0 };
+  for (const run of model.runs.values()) all[runStatus(model, run)] += 1;
+  return all;
+}
+
+/** Where a run went wrong, for the page to show first: its first failed
+ * step, else its failure without one. Null for a run that has not failed. */
+export function failure(model, run) {
+  if (run.unrun?.status === "failed") {
+    return { lane: null, step: null, code: run.unrun.code, message: run.unrun.reason };
+  }
+  for (const key of run.lanes) {
+    const lane = model.lanes.get(key);
+    if (lane.status !== "failed") continue;
+    const step = [...lane.steps.values()].find((s) => s.status === "failed") ?? null;
+    return {
+      lane,
+      step,
+      code: step?.code ?? lane.code,
+      message: step?.message ?? lane.reason ?? "Failed",
+    };
+  }
+  return null;
 }
 
 /** The whole run's status: `running` until the suite ends. */
@@ -307,6 +385,20 @@ export function overallStatus(model) {
   const finished = model.suite.finished;
   if (!finished) return "running";
   return finished.failed > 0 ? "failed" : "passed";
+}
+
+/** Where `[start, end]` falls within `[from, to]`, as fractions of it: its
+ * offset and its width. An end not reached yet is `now`. Null when a time
+ * is missing. */
+export function span(start, end, from, to, now) {
+  const stop = end ?? now;
+  const until = to ?? now;
+  if ([start, stop, from, until].some((t) => t === null || t === undefined)) return null;
+  const whole = until - from;
+  if (whole <= 0) return null;
+  const clamp = (x) => Math.min(Math.max(x, 0), 1);
+  const offset = clamp((start - from) / whole);
+  return { offset, width: clamp((stop - from) / whole) - offset };
 }
 
 /** A lane's `--trace` frames, in step order. */
@@ -328,14 +420,16 @@ export function summary(model) {
   const runs = [...model.runs.values()].map((run) => ({
     key: run.key,
     label: run.label,
+    target: run.target,
     status: runStatus(model, run),
+    failure: failureSummary(failure(model, run)),
     reason: run.unrun?.reason ?? null,
     code: run.unrun?.code ?? null,
-    lanes: run.lanes.map((k) => laneSummary(model.lanes.get(k))),
+    lanes: run.lanes.map((k) => laneSummary(model.lanes.get(k), model.latestAt)),
   }));
   const sessions = [...model.lanes.values()]
     .filter((l) => l.run === null)
-    .map(laneSummary);
+    .map((l) => laneSummary(l, model.latestAt));
   return {
     runs,
     sessions,
@@ -353,13 +447,34 @@ export function summary(model) {
   };
 }
 
-function laneSummary(lane) {
+function failureSummary(f) {
+  return f && { step: f.step?.index ?? null, code: f.code, message: f.message };
+}
+
+function laneSummary(lane, now) {
+  const round = (where) =>
+    where && { offset: +where.offset.toFixed(3), width: +where.width.toFixed(3) };
   return {
+    // Each block within the flow, and its steps within it.
+    timeline: lane.blocks.map((b) => ({
+      block: b.name,
+      span: round(span(b.startedAt, b.endedAt, lane.startedAt, lane.endedAt, now)),
+      steps: [...lane.steps.values()]
+        .filter((s) => lane.blocks[s.blockAt] === b)
+        .map((s) => round(span(s.startedAt, s.endedAt, b.startedAt, b.endedAt, now))),
+    })),
     device: lane.device,
     flow: lane.flowName,
     status: lane.status,
     steps: [...lane.steps.values()].map((s) => [s.index, s.status]),
     frames: frames(lane).map((f) => f.afterStep),
+    a11y: lane.blocks.flatMap((b) =>
+      b.audits.map((a) => ({
+        block: b.name,
+        issues: a.issues.map((i) => i.number),
+        shot: a.screenshot,
+      })),
+    ),
     latest: latestScreenshot(lane),
   };
 }
