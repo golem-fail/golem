@@ -31,7 +31,7 @@ pub fn read_limits(path: &Path) -> Result<Limits> {
     limits_from(&doc).with_context(|| format!("reading [results] in {}", path.display()))
 }
 
-fn limits_from(doc: &toml::Table) -> Result<Limits> {
+pub(crate) fn limits_from(doc: &toml::Table) -> Result<Limits> {
     let mut limits = Limits::default();
     let Some(results) = doc.get("results") else {
         return Ok(limits);

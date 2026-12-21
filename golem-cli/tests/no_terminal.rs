@@ -29,8 +29,8 @@ fn each_interactive_command_names_a_way_on_without_a_terminal() {
         ),
         (&["config"][..], "golem config show"),
         (
-            &["config", "mcp", "set", "shell", "allow"][..],
-            "golem config mcp set shell allow",
+            &["config", "set", "mcp.policy.shell", "allow"][..],
+            "golem config set mcp.policy.shell allow",
         ),
     ] {
         let (code, stderr) = golem_without_a_terminal(args);

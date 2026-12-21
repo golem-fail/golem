@@ -320,16 +320,31 @@ A session runs one operation at a time. A call made while another runs answers `
 
 ## `golem config`
 
-Show or change your golem settings in `~/.golem/config.toml`: what an LLM may run through `golem mcp` (see [What the LLM may run](mcp.md#what-the-llm-may-run)), and whether sessions show windows.
+Show or change your golem settings in `~/.golem/config.toml` (or the file `GOLEM_CONFIG` names). `golem config` writes only that file, and keeps the rest of it, comments included.
 
 ```bash
-golem config                      # change the MCP policy interactively
-golem config show                 # print the policy that applies in this project, and headed
-golem config mcp set <NAME> <MODE>
-golem config headed on|off        # show sessions in windows; see "Watching a session"
+golem config                       # a menu of every setting
+golem config show                  # every setting, and the MCP policy that applies in this project
+golem config get <KEY>             # one value, on stdout
+golem config set <KEY> <VALUE>
+golem config unset <KEY>           # remove the key, so its default applies
 ```
 
-`NAME` is an action class (`read`, `device`, `device-data`, `browser`, `browser-secrets`, `http`, `email`, `script`, `shell`) or one action. `MODE` is `allow`, `ask` or `deny`. The command writes `[mcp.policy]` in `~/.golem/config.toml` (or the file `GOLEM_CONFIG` names), and keeps the rest of the file. A change that makes the policy looser needs a terminal, so an LLM cannot easily loosen its own policy.
+| Key | Values | Default | What it does |
+|-----|--------|---------|--------------|
+| `mcp.policy.<class>` | `allow`, `ask`, `deny` | `ask` for `http` and `shell`, `allow` for the rest | What an LLM may run through `golem mcp`, by class: `read`, `device`, `device-data`, `browser`, `browser-secrets`, `http`, `email`, `script`, `shell`. See [What the LLM may run](mcp.md#what-the-llm-may-run) |
+| `mcp.policy.actions.<action>` | `allow`, `ask`, `deny` | its class's mode | The same for one action, such as `delete_http` |
+| `mcp.headed` | `on`, `off` | `off` | Show the device and the browser of each `session_open` in windows. See [Watching a session](mcp.md#watching-a-session) |
+| `results.keep` | a whole number, 1 or more | no limit | Keep at most this many runs in `.golem/results/`. See [`golem results`](#golem-results) |
+| `results.max_age` | `90d`, `12h`, `30m`, or `off` | `90d` | Delete runs that started longer ago than this |
+| `viewer.bind` | an address and port | `127.0.0.1:7777` | Where the run viewer listens. See [`golem serve`](#golem-serve) |
+| `viewer.token_ttl` | `7d`, `12h`, `30m` | `7d` | How long after a run started its URL keeps working, once the run has ended |
+
+`set` checks a value as golem checks it when it reads the file, and refuses it with the same message. The `viewer` settings apply from the next daemon start.
+
+**The MCP policy has two levels.** Yours, in `~/.golem/config.toml`, can make a class looser or stricter than its default. A project's `golem.toml` can have an `[mcp.policy]` too, which can only make it stricter; golem takes the stricter of the two. `golem config` never writes `golem.toml`: edit it by hand, as a reviewed change in the project. `show` prints the policy in three columns, yours, the project's and what applies here, and `set` says so when the project overrides the value you set. A change that makes the policy looser needs a terminal, so an LLM cannot easily loosen its own policy.
+
+The other settings belong to the machine: a project's `golem.toml` cannot set them.
 
 ## `golem session`
 
@@ -427,7 +442,7 @@ cd "$(golem results --latest)"       # the newest run's folder, passing over ses
 
 **Layout.** Each `golem run` without `--output-dir` writes to its own folder, `.golem/results/<run-id>/`, so runs are kept side by side. Inside it the layout is one folder per flow and device, as with `--output-dir`. Run ids sort by start time, so the folders list oldest first.
 
-**Limits.** Old runs are deleted when a run starts, by two optional settings in `~/.golem/config.toml` (or the file `GOLEM_CONFIG` names):
+**Limits.** Old runs are deleted when a run starts, by two optional settings in `~/.golem/config.toml` (or the file `GOLEM_CONFIG` names), which [`golem config`](#golem-config) sets:
 
 ```toml
 [results]
@@ -461,7 +476,7 @@ golem serve --latest --detach            # print the URL and return; the daemon 
 - **Lifetime.** A run's URL works while the run is going, then for `token_ttl` after the run started. A daemon that restarts serves the same URLs once `golem serve` runs again; an open tab then reconnects by itself. A newer run in the same `--output-dir` takes the folder over, and the older run's URL stops working. When a URL expires, the run's files stay.
 - **Serving.** A run is served while it is going, while a `golem serve` that names it runs, and after `golem serve --detach` until no tab has shown it for the idle timeout. When nothing serves a run, an open tab says so and stops updating, and its URL answers 410 until `golem serve` serves the run again. So a tab left open does not keep the daemon, and the simulators and emulators it booted, up.
 - **The daemon.** `golem serve` starts the daemon if none is running. While it serves a run, the daemon stays up. When a newer golem replaces the daemon, `golem serve` connects to the new one.
-- **Settings.** `[viewer]` in `~/.golem/config.toml`, or the file `GOLEM_CONFIG` names. A project's `golem.toml` cannot set these.
+- **Settings.** `[viewer]` in `~/.golem/config.toml`, or the file `GOLEM_CONFIG` names, which [`golem config`](#golem-config) sets. A project's `golem.toml` cannot set these.
 
 ```toml
 [viewer]
