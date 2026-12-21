@@ -27,8 +27,8 @@ pub enum Commands {
     Probe(ProbeArgs),
     /// Run an MCP server over stdio, so an LLM client can drive a device
     Mcp(McpArgs),
-    /// Show or change your golem settings in ~/.golem/config.toml: what an
-    /// LLM may run through `golem mcp`, and whether sessions show windows
+    /// Show or change your golem settings in ~/.golem/config.toml: the MCP
+    /// policy, headed sessions, the results limits and the run viewer
     Config(ConfigArgs),
     /// A device session that stays open between commands, held by the daemon
     Session(SessionArgs),
@@ -267,38 +267,34 @@ pub struct InstallScriptArgs {
 
 #[derive(clap::Args, Debug)]
 pub struct ConfigArgs {
-    /// With no command, change the MCP policy interactively
+    /// With no command, a menu of every setting
     #[command(subcommand)]
     pub command: Option<ConfigCommand>,
 }
 
 #[derive(Subcommand, Debug)]
 pub enum ConfigCommand {
-    /// Print the settings that apply in this project
+    /// Print every setting: yours, and the MCP policy that applies in this
+    /// project
     Show,
-    /// What an LLM may run through `golem mcp`
-    Mcp {
-        #[command(subcommand)]
-        command: McpPolicyCommand,
+    /// Print one setting's value in ~/.golem/config.toml, or its default
+    Get {
+        /// mcp.headed, mcp.policy.<class>, mcp.policy.actions.<action>,
+        /// results.keep, results.max_age, viewer.bind or viewer.token_ttl
+        key: String,
     },
-    /// Show the device and the browser of each session_open in windows (on)
-    /// or run them hidden (off, the default)
-    Headed {
-        /// on or off
-        state: String,
-    },
-}
-
-#[derive(Subcommand, Debug)]
-pub enum McpPolicyCommand {
-    /// Set an action class or one action to allow, ask or deny. Making the
-    /// policy looser needs a terminal
+    /// Set one setting in ~/.golem/config.toml. Making the MCP policy
+    /// looser needs a terminal
     Set {
-        /// An action class (read, device, device-data, browser,
-        /// browser-secrets, http, email, script, shell) or an action
-        name: String,
-        /// allow, ask or deny
-        mode: String,
+        /// As for `get`
+        key: String,
+        /// The value, checked as golem checks it when it reads the file
+        value: String,
+    },
+    /// Remove one setting from ~/.golem/config.toml, so its default applies
+    Unset {
+        /// As for `get`
+        key: String,
     },
 }
 

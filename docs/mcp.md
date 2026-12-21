@@ -395,7 +395,7 @@ golem checks a step where it enters the session or the draft: `act` (also with `
 
 `bash` can do the work of each other class (`./scripts/x.sh`, `curl`, `adb shell pm clear`). So golem makes `shell` at least as strict as the strictest class or action, and says so in the `session_open` result and in `golem doctor`.
 
-Set the policy in `~/.golem/config.toml` with [`golem config`](cli-reference.md#golem-config):
+Set the policy in `~/.golem/config.toml` with [`golem config`](cli-reference.md#golem-config), as `golem config set mcp.policy.http allow`, or in the file:
 
 ```toml
 [mcp.policy]
@@ -412,7 +412,7 @@ A project `golem.toml` can have an `[mcp.policy]` too, and `golem mcp --deny she
 golem runs a session's devices and browser without windows. To watch one, for a demo or to see what the LLM does, turn on `headed` for your machine:
 
 ```bash
-golem config headed on
+golem config set mcp.headed on
 ```
 
 That writes `[mcp] headed = true` in `~/.golem/config.toml`. The setting belongs to the machine, not to the project or to the LLM: a project's `golem.toml` cannot set it, and the tools do not mention it. golem reads it on each `session_open`, so it applies from the next session, with no restart. Then:

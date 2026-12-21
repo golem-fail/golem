@@ -66,7 +66,8 @@ impl Config {
         Self::from_table(&doc).with_context(|| format!("reading [viewer] in {}", path.display()))
     }
 
-    fn from_table(doc: &toml::Table) -> Result<Self> {
+    /// The `[viewer]` of a parsed config file.
+    pub fn from_table(doc: &toml::Table) -> Result<Self> {
         let mut config = Self::default();
         let Some(viewer) = doc.get("viewer") else {
             return Ok(config);

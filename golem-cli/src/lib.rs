@@ -3,6 +3,7 @@ pub mod agent;
 pub mod cache;
 pub mod check_cmd;
 pub mod cli;
+mod config_cmd;
 pub mod dev_server;
 pub mod discovery;
 pub mod doctor;
@@ -584,7 +585,7 @@ pub async fn run_cli(cli: Cli) -> anyhow::Result<i32> {
         }
 
         Commands::Config(args) => {
-            return policy_cmd::run(&args);
+            return config_cmd::run(&args);
         }
 
         Commands::Probe(args) => {

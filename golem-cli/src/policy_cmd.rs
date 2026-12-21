@@ -1,5 +1,5 @@
-//! The policy for what an LLM may run through `golem mcp`: where it is
-//! read from, and `golem config`, which changes it.
+//! The policy for what an LLM may run through `golem mcp`, and `headed`:
+//! where they are read from. `golem config` changes them.
 
 use std::path::{Path, PathBuf};
 
@@ -80,40 +80,15 @@ fn read_headed(path: &Path) -> Result<bool> {
     let doc: toml::Table = text
         .parse()
         .with_context(|| format!("reading {}", path.display()))?;
+    headed_from(&doc).with_context(|| format!("reading {}", path.display()))
+}
+
+/// The `[mcp] headed` of a config file; off when it is not set.
+pub(crate) fn headed_from(doc: &toml::Table) -> Result<bool> {
     match doc.get("mcp").and_then(|m| m.get("headed")) {
         None => Ok(false),
         Some(toml::Value::Boolean(on)) => Ok(*on),
-        Some(other) => bail!(
-            "[mcp] headed in {} is true or false, not {other}",
-            path.display()
-        ),
-    }
-}
-
-/// Write `on` as the `[mcp] headed` of the file at `path`, and keep
-/// everything else in the file.
-fn write_headed(path: &Path, on: bool) -> Result<()> {
-    let text = std::fs::read_to_string(path).unwrap_or_default();
-    let mut doc: toml_edit::DocumentMut = text
-        .parse()
-        .with_context(|| format!("reading {}", path.display()))?;
-    let mcp = doc
-        .entry("mcp")
-        .or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()))
-        .as_table_mut()
-        .context("[mcp] is not a table")?;
-    mcp.insert("headed", toml_edit::value(on));
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    std::fs::write(path, doc.to_string()).with_context(|| format!("writing {}", path.display()))
-}
-
-fn on_off(on: bool) -> &'static str {
-    if on {
-        "on"
-    } else {
-        "off"
+        Some(other) => bail!("[mcp] headed is true or false, not {other}"),
     }
 }
 
@@ -130,166 +105,6 @@ fn set(config: &mut PolicyConfig, name: &str, mode: Mode) -> Result<()> {
         );
     }
     Ok(())
-}
-
-/// Write `config` as the `[mcp.policy]` of the file at `path`, and keep
-/// everything else in the file.
-fn write_config(path: &Path, config: &PolicyConfig) -> Result<()> {
-    let text = std::fs::read_to_string(path).unwrap_or_default();
-    let mut doc: toml_edit::DocumentMut = text
-        .parse()
-        .with_context(|| format!("reading {}", path.display()))?;
-    let mcp = doc
-        .entry("mcp")
-        .or_insert_with(|| toml_edit::Item::Table(toml_edit::Table::new()))
-        .as_table_mut()
-        .context("[mcp] is not a table")?;
-    mcp.set_implicit(true);
-    let mut policy = toml_edit::Table::new();
-    for (name, mode) in &config.classes {
-        policy.insert(name, toml_edit::value(mode.name()));
-    }
-    if !config.actions.is_empty() {
-        let mut actions = toml_edit::Table::new();
-        for (name, mode) in &config.actions {
-            actions.insert(name, toml_edit::value(mode.name()));
-        }
-        policy.insert("actions", toml_edit::Item::Table(actions));
-    }
-    mcp.insert("policy", toml_edit::Item::Table(policy));
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    std::fs::write(path, doc.to_string()).with_context(|| format!("writing {}", path.display()))
-}
-
-/// The policy as lines for a person: each class, each action setting, and
-/// what golem changed.
-pub fn describe(policy: &Policy) -> String {
-    let mut out = String::new();
-    for class in ActionClass::ALL {
-        out.push_str(&format!(
-            "{:<16} {}\n",
-            class.name(),
-            policy.class_mode(class).name()
-        ));
-    }
-    for (action, mode) in policy.actions() {
-        out.push_str(&format!("{action:<16} {} (action)\n", mode.name()));
-    }
-    for note in policy.notes() {
-        out.push_str(&format!("note: {note}\n"));
-    }
-    out
-}
-
-/// `golem config`: with no arguments, change the policy interactively;
-/// `show` prints the settings; `mcp set NAME MODE` sets one class or action. A change
-/// that makes the policy looser needs a terminal: an LLM cannot easily
-/// work a terminal prompt, so it cannot loosen its own policy.
-pub fn run(args: &crate::cli::ConfigArgs) -> Result<i32> {
-    let path = user_config_path()?;
-    let project_root = crate::project_root_for_policy();
-    let mut config = read_config(&path)?;
-    match &args.command {
-        Some(crate::cli::ConfigCommand::Show) => {
-            let source = PolicySource {
-                user_config: Some(path.clone()),
-                ..PolicySource::default()
-            };
-            eprint!("{}", describe(&source.policy(&project_root)?));
-            eprintln!("{:<16} {}", "headed", on_off(source.headed()?));
-            eprintln!("(user config: {})", path.display());
-            Ok(0)
-        }
-        Some(crate::cli::ConfigCommand::Headed { state }) => {
-            let on = match state.as_str() {
-                "on" => true,
-                "off" => false,
-                other => bail!("headed is on or off, not {other:?}"),
-            };
-            write_headed(&path, on)?;
-            eprintln!(
-                "headed {}: the next session_open {} its device and browser",
-                on_off(on),
-                if on { "shows" } else { "hides" }
-            );
-            Ok(0)
-        }
-        Some(crate::cli::ConfigCommand::Mcp {
-            command: crate::cli::McpPolicyCommand::Set { name, mode },
-        }) => {
-            let mode = Mode::parse(mode)?;
-            // Compare what the file says, not the effective policy: a shell
-            // that golem raises today would hide a looser value written now.
-            let looser = mode < Policy::configured(&config, name);
-            set(&mut config, name, mode)?;
-            if looser && !crate::terminal::is_interactive() {
-                bail!(
-                    "making the policy looser needs a terminal. Without one:\n  \
-                     golem config show    # read the policy\n  \
-                     or ask the user to run `golem config mcp set {name} {}` in a terminal",
-                    mode.name()
-                );
-            }
-            write_config(&path, &config)?;
-            eprint!("{}", describe(&Policy::from_user(&config)));
-            Ok(0)
-        }
-        None => interactive(&path, config),
-    }
-}
-
-fn interactive(path: &Path, mut config: PolicyConfig) -> Result<i32> {
-    use dialoguer::theme::ColorfulTheme;
-    use dialoguer::Select;
-    crate::terminal::require(
-        "golem config",
-        &[
-            ("golem config show", "read the policy"),
-            (
-                "golem config mcp set NAME MODE",
-                "make the policy stricter (looser needs a terminal)",
-            ),
-        ],
-    )?;
-    let theme = ColorfulTheme::default();
-    loop {
-        let policy = Policy::from_user(&config);
-        let mut items: Vec<String> = ActionClass::ALL
-            .iter()
-            .map(|c| format!("{:<16} {}", c.name(), policy.class_mode(*c).name()))
-            .collect();
-        items.push("save and exit".into());
-        items.push("exit without saving".into());
-        for note in policy.notes() {
-            eprintln!("note: {note}");
-        }
-        let pick = Select::with_theme(&theme)
-            .with_prompt("What an LLM may run through golem mcp")
-            .items(&items)
-            .default(0)
-            .interact()?;
-        match pick.checked_sub(ActionClass::ALL.len()) {
-            Some(0) => {
-                write_config(path, &config)?;
-                eprintln!("saved to {}", path.display());
-                return Ok(0);
-            }
-            Some(_) => return Ok(0),
-            None => {
-                let class = ActionClass::ALL[pick];
-                let modes = [Mode::Allow, Mode::Ask, Mode::Deny];
-                let current = policy.class_mode(class);
-                let mode = Select::with_theme(&theme)
-                    .with_prompt(class.name())
-                    .items(&modes.map(Mode::name))
-                    .default(modes.iter().position(|m| *m == current).unwrap_or(0))
-                    .interact()?;
-                config.classes.insert(class.name().to_string(), modes[mode]);
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -330,24 +145,6 @@ mod tests {
     }
 
     #[test]
-    fn writing_the_policy_keeps_the_rest_of_the_file() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("config.toml");
-        std::fs::write(&path, "# mine\n[other]\nkeep = true\n").expect("write");
-        let mut config = PolicyConfig::default();
-        set(&mut config, "shell", Mode::Deny).expect("class");
-        set(&mut config, "run", Mode::Ask).expect("action");
-        assert!(set(&mut config, "nope", Mode::Ask).is_err());
-        write_config(&path, &config).expect("write");
-        let text = std::fs::read_to_string(&path).expect("read");
-        assert!(
-            text.contains("# mine") && text.contains("keep = true"),
-            "{text}"
-        );
-        assert_eq!(read_config(&path).expect("read back"), config);
-    }
-
-    #[test]
     fn headed_is_off_until_the_user_config_turns_it_on() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("config.toml");
@@ -357,15 +154,9 @@ mod tests {
             ..PolicySource::default()
         };
         assert!(!source.headed().expect("no file"));
-        std::fs::write(&path, "[mcp.policy]\nshell = \"deny\"\n").expect("write");
-        write_headed(&path, true).expect("on");
+        std::fs::write(&path, "[mcp]\nheaded = true\n").expect("write");
         assert!(source.headed().expect("on"));
-        assert_eq!(
-            read_config(&path).expect("policy").classes.get("shell"),
-            Some(&Mode::Deny),
-            "turning headed on SHALL keep the policy"
-        );
-        write_headed(&path, false).expect("off");
+        std::fs::write(&path, "[mcp]\nheaded = false\n").expect("write");
         assert!(!source.headed().expect("off"));
     }
 
