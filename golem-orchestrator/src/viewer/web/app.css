@@ -584,6 +584,8 @@ button.link {
   gap: 0.6rem;
   /* the step rows' padding and border, so the bars line up */
   padding: 0 calc(0.7rem + 1px);
+  /* and the steps' disclosure gutter */
+  margin-left: 1.6rem;
   margin-top: 0.4rem;
   color: var(--muted);
   font-size: 0.86rem;
@@ -867,4 +869,85 @@ button.step-row:hover {
   display: flex;
   align-items: center;
   gap: 0.5rem;
+}
+.step {
+  display: grid;
+  grid-template-columns: 1.3rem minmax(0, 1fr);
+  column-gap: 0.3rem;
+}
+.disclose {
+  align-self: start;
+  margin-top: 0.6rem;
+  width: 1.3rem;
+  height: 1.3rem;
+  padding: 0;
+  border: 0;
+  border-radius: 0.3rem;
+  background: transparent;
+  color: var(--muted);
+}
+.disclose:hover {
+  background: var(--raised);
+  color: var(--fg);
+}
+.disclose svg {
+  width: 0.9rem;
+  height: 0.9rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 0.15s;
+}
+.disclose.open svg {
+  transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .disclose svg {
+    transition: none;
+  }
+}
+.tag {
+  margin-left: 0.5rem;
+  padding: 0 0.35rem;
+  border-radius: 0.3rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 14%, transparent);
+}
+.substeps {
+  grid-column: 2;
+  margin: 0.1rem 0 0.4rem;
+  /* the step row's padding and border, so the tracks line up */
+  padding: 0.4rem calc(0.7rem + 1px) 0.4rem 0.7rem;
+  list-style: none;
+  border-left: 2px solid var(--line-strong);
+  margin-left: calc(2ch + 1.3rem);
+  color: var(--soft);
+}
+.substeps li {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.1rem 0;
+}
+.substeps .text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.track .fill.sub {
+  background: var(--muted);
+}
+.track .fill.instant {
+  min-width: 2px;
+}
+.substeps .failed {
+  color: var(--fail);
+}
+.substeps .warning {
+  color: var(--warn);
 }

@@ -163,7 +163,22 @@ const HANDLERS = {
       screenshot: null,
       startedAt: at(event),
       endedAt: null,
+      retries: 0,
+      treeStats: null,
+      substeps: [],
     });
+    lane.lastStep = body.global_step_index;
+  },
+
+  // A substep names no step: it is the device's step started last, as the
+  // CLI groups them. A settle can follow the step's end, and stays with it.
+  Substep(model, device, body, event) {
+    const lane = laneOrSession(model, device);
+    const step = lane.steps.get(lane.lastStep);
+    if (!step || !body || typeof body !== "object") return;
+    const [kind, fields] = Object.entries(body)[0] ?? [];
+    if (!kind) return;
+    step.substeps.push({ kind, ...fields, at: at(event) });
   },
 
   StepFinished(model, device, body, event) {
@@ -176,6 +191,8 @@ const HANDLERS = {
     step.message = detail?.message ?? null;
     step.code = detail?.code ?? null;
     step.durationMs = body.duration_ms;
+    step.retries = body.retry_count ?? 0;
+    step.treeStats = body.tree_stats?.fetches ? body.tree_stats : null;
     if (body.screenshot_path) {
       step.screenshot = body.screenshot_path;
       lane.evidence = body.screenshot_path;
@@ -296,6 +313,7 @@ function newLane(model, key, device, runKey) {
     endedAt: null,
     blocks: [],
     steps: new Map(),
+    lastStep: null,
     frames: new Map(),
     evidence: null,
     a11yShot: null,
@@ -416,6 +434,118 @@ export function latestScreenshot(lane) {
 }
 
 /** A summary for tests and debugging: plain data, no Maps. */
+// A step slower than this, that passed, is tagged SLOW, as `golem run` does.
+const SLOW_MS = 5000;
+
+/** The tags `golem run` puts on a step's line: RETRY, SLOW and a
+ * companion's recovery. */
+export function stepTags(step) {
+  const tags = [];
+  if (step.retries > 0) tags.push({ text: `RETRY ${step.retries}`, tone: "warning" });
+  if (step.status === "passed" && step.durationMs > SLOW_MS) tags.push({ text: "SLOW", tone: "warning" });
+  let restartMs = 0;
+  let stalled = false;
+  for (const sub of step.substeps) {
+    if (sub.kind === "CompanionRestarted") restartMs += sub.reconnect_ms ?? 0;
+    if (sub.kind === "CompanionBusy") stalled = true;
+  }
+  if (restartMs > 0) tags.push({ text: `companion restart ${(restartMs / 1000).toFixed(1)}s`, tone: "warning" });
+  else if (stalled) tags.push({ text: "companion stalled", tone: "warning" });
+  return tags;
+}
+
+const ARROWS = { Down: "↓", Up: "↑", Left: "←", Right: "→" };
+const xy = (p) => (p ? `(${p.x},${p.y})` : "(?,?)");
+const nodes = (t) =>
+  t?.fetches ? `{${t.fetches} trees, ${t.min_nodes === t.max_nodes ? t.max_nodes : `${t.min_nodes}~${t.max_nodes}`} nodes}` : "";
+
+/** One substep as `golem run --verbose` words it, and its tone: `failed`,
+ * `warning`, or plain. */
+export function substepText(sub) {
+  const f = sub;
+  switch (sub.kind) {
+    case "ElementResolved": {
+      const b = f.bounds ?? {};
+      return { text: `element_resolved "${f.selector}" bounds=(${b.x},${b.y},${b.width},${b.height}) tap=${xy(f.tap_point)}` };
+    }
+    case "ElementNotFound":
+      return { text: `element_not_found "${f.selector}" after ${f.timeout_ms}ms`, tone: "failed" };
+    case "Tap":
+      return { text: `tap ${xy(f.point)}` };
+    case "DoubleTap":
+      return { text: `double_tap ${xy(f.point)}` };
+    case "LongPress":
+      return { text: `long_press ${xy(f.point)} ${f.duration_ms}ms` };
+    case "TextInput":
+      return { text: `text_input "${f.text}"` };
+    case "Backspace":
+      return { text: `backspace ×${f.count}` };
+    case "Swipe":
+      return { text: `swipe ${xy(f.from)}→${xy(f.to)}` };
+    case "ScrollStarted":
+      return { text: `scroll_started "${f.selector}" direction=${f.direction}` };
+    case "ScrollAttempt": {
+      const result = f.result;
+      const word =
+        typeof result === "string"
+          ? {
+              PageScrolled: "page scrolled",
+              InnerScrollableDetected: `inner scrollable consumed swipe → switching to preset ${f.strategy_index + 2}`,
+              ContainerAdvanced: "container advanced",
+              BoundaryReached: "boundary reached",
+            }[result] ?? result
+          : result?.Stall
+            ? `stall ${result.Stall.count}/${result.Stall.max}`
+            : "";
+      const label = f.container ? "container" : `preset ${f.strategy_index + 1}`;
+      return { text: `[scroll] ${ARROWS[f.direction] ?? "?"} ${label} ${xy(f.from)}→${xy(f.to)} → ${word} ${nodes(f.tree_stats)}`.trimEnd() };
+    }
+    case "ScrollFound":
+      return { text: `scroll_found "${f.selector}" at ${xy(f.position)} after ${f.total_attempts} attempts` };
+    case "ScrollDirectionReversed":
+      return { text: `scroll_reversed →${f.to_direction} ${f.reason}` };
+    case "ScrollStrategySwitch":
+      return { text: `scroll_preset_switch →${f.to_index + 1} ${f.reason}` };
+    case "AssertionMatch":
+      return { text: `assertion_match expected "${f.expected}" found "${f.actual}"` };
+    case "AssertionMismatch":
+      return {
+        text: `assertion_mismatch expected "${f.expected}"${f.actual === null || f.actual === undefined ? "" : ` found "${f.actual}"`}`,
+        tone: "failed",
+      };
+    case "AlertFound":
+      return { text: f.text ? `alert_found "${f.text}"` : "alert_found" };
+    case "RetryAttempt":
+      return { text: `retry ${f.attempt}/${f.max} delay=${f.delay_ms}ms: ${f.error}`, tone: "warning" };
+    case "HttpRequest":
+      return { text: `http ${f.method} ${f.url} → ${f.status ?? "?"} [${f.duration_ms}ms]` };
+    case "BashCommand":
+      return { text: `bash "${f.command}" exit=${f.exit_code ?? "?"} [${f.duration_ms}ms]` };
+    case "PostSettle":
+      return { text: `post_settle ${f.action} ${f.duration_ms}ms (${f.stable ? "stable" : "timeout, still animating"})` };
+    case "AppLaunch":
+      return { text: `app_launch bundle=${f.bundle} ${f.duration_ms}ms` };
+    case "AppStop":
+      return { text: `app_stop bundle=${f.bundle}` };
+    case "DriverWarning":
+      return { text: `[warning] ${f.message}`, tone: "warning" };
+    case "CompanionRestarted":
+      return { text: `[recovered] companion restart ${f.attempt}/${f.max} (reconnect ${f.reconnect_ms}ms)`, tone: "warning" };
+    case "CompanionBusy":
+      return { text: `[recovered] companion busy, took requests again after ${f.waited_ms}ms`, tone: "warning" };
+    case "AmbiguousMatch":
+      return { text: `ambiguous_match ${f.count} matches, picked "${f.picked}"${f.others?.length ? `, not ${f.others.map((o) => `"${o}"`).join(", ")}` : ""}`, tone: "warning" };
+    case "AlertButton":
+      return { text: `alert button "${f.label}" by ${f.rule}` };
+    case "Screenshot":
+      return { text: `screenshot ${f.path}` };
+    case "BarrierAborted":
+      return { text: `barrier aborted after ${f.step_count} steps`, tone: "failed" };
+    default:
+      return { text: sub.kind };
+  }
+}
+
 export function summary(model) {
   const runs = [...model.runs.values()].map((run) => ({
     key: run.key,
@@ -467,6 +597,10 @@ function laneSummary(lane, now) {
     flow: lane.flowName,
     status: lane.status,
     steps: [...lane.steps.values()].map((s) => [s.index, s.status]),
+    // A step's tags, then each substep as the viewer words it.
+    details: [...lane.steps.values()]
+      .filter((s) => s.substeps.length || stepTags(s).length)
+      .map((s) => [s.index, stepTags(s).map((t) => t.text), s.substeps.map((x) => substepText(x).text)]),
     frames: frames(lane).map((f) => f.afterStep),
     a11y: lane.blocks.flatMap((b) =>
       b.audits.map((a) => ({
