@@ -337,6 +337,8 @@ pub struct SuiteConfig {
     /// every boundary). Implies recording, but explicit `--no-record`
     /// still wins.
     pub trace: bool,
+    /// With `viewer.on`: a frame after each step while a tab shows the run.
+    pub live: Option<golem_runner::capture::LiveFrames>,
     /// `--browser-headed`: show the browser window. Wins over a flow's
     /// `[flow.options].browser_headless`.
     pub browser_headed: bool,
@@ -412,6 +414,7 @@ impl Default for SuiteConfig {
             no_record: false,
             project_record: None,
             trace: false,
+            live: None,
             browser_headed: false,
             repeat: 1,
             max_device_wait: None,
@@ -940,6 +943,7 @@ impl SuiteRunner {
             let no_record = self.config.no_record;
             let project_record = self.config.project_record;
             let trace = self.config.trace;
+            let live = self.config.live.clone();
             let max_device_wait = effective_device_wait(self.config.max_device_wait, &flow);
             let stub_fail_on_runs = self.config.stub_fail_on_runs.clone();
             // RepeatContext only attached when --repeat > 1 so default
@@ -1012,6 +1016,7 @@ impl SuiteRunner {
                         no_record,
                         project_record,
                         trace,
+                        live,
                         repeat_ctx,
                         max_device_wait,
                         stub_fail_on_runs,
@@ -1266,6 +1271,7 @@ struct FlowRunConfig {
     project_record: Option<bool>,
     /// CLI `--trace` — per-step forensic capture (implies record).
     trace: bool,
+    live: Option<golem_runner::capture::LiveFrames>,
     /// `--repeat` context for this FlowRun. `None` at N=1.
     repeat_ctx: Option<golem_events::RepeatContext>,
     /// `--max-wait` cap on queue-wait. `None` = unbounded.
@@ -1776,6 +1782,7 @@ async fn execute_flow_run(
         let no_record = cfg.no_record;
         let project_record = cfg.project_record;
         let trace = cfg.trace;
+        let live = cfg.live.clone();
         let repeat_ctx = cfg.repeat_ctx;
         let a11y_override = cfg.a11y_override;
         let a11y_min_confidence_override = cfg.a11y_min_confidence_override;
@@ -1819,6 +1826,7 @@ async fn execute_flow_run(
                     no_record,
                     project_record,
                     trace,
+                    live,
                     repeat_ctx,
                     a11y_override,
                     a11y_min_confidence_override,
@@ -3963,6 +3971,7 @@ struct FlowRunPolicy {
     no_record: bool,
     project_record: Option<bool>,
     trace: bool,
+    live: Option<golem_runner::capture::LiveFrames>,
     repeat_ctx: Option<golem_events::RepeatContext>,
     a11y_override: Option<golem_parser::A11yLevel>,
     a11y_min_confidence_override: Option<f32>,
@@ -4089,6 +4098,7 @@ async fn run_flow_on_device(
         no_record,
         project_record,
         trace,
+        live,
         repeat_ctx,
         a11y_override,
         a11y_min_confidence_override,
@@ -4241,6 +4251,9 @@ async fn run_flow_on_device(
             cli_force_record,
             project_record,
             trace,
+            live: live
+                .as_ref()
+                .map(golem_runner::capture::LiveFrames::for_device),
             ..CaptureConfig::default()
         };
         if let Some(ref opts) = flow.flow.options {

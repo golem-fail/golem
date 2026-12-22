@@ -33,6 +33,138 @@ pub struct CaptureConfig {
     pub flow_name: String,
     /// Device name (sanitized for filesystem).
     pub device_name: String,
+    /// A screenshot after a step while a viewer tab shows the run.
+    pub live: Option<LiveFrames>,
+}
+
+/// Whether a viewer tab shows the run now.
+pub type Watched = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// The least time between two live frames of one device.
+pub const LIVE_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// When to take a live frame: after a step while the run is watched, at
+/// most one each [`LIVE_INTERVAL`], and one after the last step of a block
+/// that the interval skipped.
+#[derive(Clone)]
+pub struct LiveFrames {
+    watched: Watched,
+    state: std::sync::Arc<std::sync::Mutex<LiveState>>,
+}
+
+#[derive(Default)]
+struct LiveState {
+    last: Option<std::time::Instant>,
+    /// A step the interval skipped, which a block's end still owes a frame.
+    owed: bool,
+    screen: Option<golem_events::Rect>,
+}
+
+impl std::fmt::Debug for LiveFrames {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LiveFrames").finish_non_exhaustive()
+    }
+}
+
+impl LiveFrames {
+    pub fn new(watched: Watched) -> Self {
+        Self {
+            watched,
+            state: Default::default(),
+        }
+    }
+
+    /// Whether a tab shows the run now.
+    pub fn watched(&self) -> bool {
+        (self.watched)()
+    }
+
+    /// The same watch, with its own interval: one per device.
+    pub fn for_device(&self) -> Self {
+        Self::new(self.watched.clone())
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, LiveState> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether to take a frame after a step now; a step the interval skips
+    /// is owed one.
+    pub fn due(&self, now: std::time::Instant) -> bool {
+        if !(self.watched)() {
+            return false;
+        }
+        let mut state = self.state();
+        if state.last.is_some_and(|last| now < last + LIVE_INTERVAL) {
+            state.owed = true;
+            return false;
+        }
+        state.last = Some(now);
+        state.owed = false;
+        true
+    }
+
+    /// Whether a block's end owes a frame to a step the interval skipped.
+    pub fn owed(&self, now: std::time::Instant) -> bool {
+        let mut state = self.state();
+        if !state.owed || !(self.watched)() {
+            return false;
+        }
+        state.owed = false;
+        state.last = Some(now);
+        true
+    }
+}
+
+/// Take a live frame after step `after_step`: the screenshot, and the
+/// screen's size from one tree fetch per device.
+pub async fn capture_live_frame(
+    driver: &dyn PlatformDriver,
+    config: &CaptureConfig,
+    live: &LiveFrames,
+    after_step: u64,
+) -> Result<golem_events::EventKind> {
+    if !config.write_to_disk {
+        anyhow::bail!("live frames need the run's folder");
+    }
+    let shot = crate::resolution::screenshot_bounded(driver).await?;
+    let dir = config
+        .output_dir
+        .join(sanitize_filename(&config.flow_name))
+        .join(sanitize_filename(&config.device_name))
+        .join("live");
+    std::fs::create_dir_all(&dir)?;
+    // A frame taken again for the same step, as a session's before its next
+    // step, gets a name of its own: a page that has the old one loaded
+    // would not load it again.
+    let path = (1..)
+        .map(|n| match n {
+            1 => dir.join(format!("{after_step:03}.png")),
+            n => dir.join(format!("{after_step:03}-{n}.png")),
+        })
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| dir.join(format!("{after_step:03}.png")));
+    std::fs::write(&path, &shot.data)?;
+    let known = live.state().screen;
+    let screen = match known {
+        Some(screen) => Some(screen),
+        None => {
+            let (root, _) = crate::resolution::get_hierarchy_bounded(driver).await?;
+            let screen = golem_events::Rect {
+                x: root.bounds.x,
+                y: root.bounds.y,
+                width: root.bounds.width,
+                height: root.bounds.height,
+            };
+            live.state().screen = Some(screen);
+            Some(screen)
+        }
+    };
+    Ok(golem_events::EventKind::LiveFrame {
+        after_step,
+        screenshot_path: path.to_string_lossy().into_owned(),
+        screen,
+    })
 }
 
 impl Default for CaptureConfig {
@@ -46,6 +178,7 @@ impl Default for CaptureConfig {
             output_dir: PathBuf::from(".golem/results"),
             flow_name: String::new(),
             device_name: String::new(),
+            live: None,
         }
     }
 }

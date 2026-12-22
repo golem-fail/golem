@@ -476,6 +476,14 @@ pub enum EventKind {
     /// step `after_step`, or before the flow's first step when `None`.
     /// Sent once the screenshot is written, which for a recorded block is
     /// after the block ends, when the frames are cut from its recording.
+    /// A screenshot taken after step `after_step` because a viewer tab
+    /// showed the run. Like `TraceCaptured`, without the tree.
+    LiveFrame {
+        after_step: u64,
+        screenshot_path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        screen: Option<Rect>,
+    },
     TraceCaptured {
         after_step: Option<u64>,
         screenshot_path: String,

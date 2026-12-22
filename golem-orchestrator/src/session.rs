@@ -1175,6 +1175,7 @@ impl Work {
             capture: capture_for(
                 &parts.project_root.join(".golem/results"),
                 &parts.device.name,
+                None,
             ),
             device: parts.device,
             driver: parts.driver,
@@ -1217,11 +1218,16 @@ fn new_draft(device: &DeviceInfo, apps: &[golem_parser::AppConfig]) -> crate::dr
 
 /// A failed step's screenshot and tree go to `session/<device>/` in
 /// `output_dir`, so the step's result can name them as a run's does.
-fn capture_for(output_dir: &Path, device_name: &str) -> golem_runner::capture::CaptureConfig {
+fn capture_for(
+    output_dir: &Path,
+    device_name: &str,
+    live: Option<golem_runner::capture::LiveFrames>,
+) -> golem_runner::capture::CaptureConfig {
     golem_runner::capture::CaptureConfig {
         output_dir: output_dir.to_path_buf(),
         flow_name: "session".into(),
         device_name: device_name.into(),
+        live,
         ..Default::default()
     }
 }
@@ -1355,7 +1361,12 @@ async fn open(
         Ok((mut work, flow_report, install)) => {
             work.policy = req.policy.clone();
             if let Some(dir) = &record.dir {
-                work.capture = capture_for(dir, &work.device.name);
+                let live = record.watched.as_ref().map(|(viewer, token)| {
+                    let holds = viewer.holds().clone();
+                    let token = token.clone();
+                    golem_runner::capture::LiveFrames::new(Arc::new(move || holds.watched(&token)))
+                });
+                work.capture = capture_for(dir, &work.device.name, live);
             }
             work.record = record;
             if req.flow.is_none() {

@@ -221,6 +221,12 @@ const HANDLERS = {
     if (body.screen) lane.screen = body.screen;
   },
 
+  // A frame taken because a tab showed the run, as a trace frame without
+  // its tree.
+  LiveFrame(model, device, body) {
+    HANDLERS.TraceCaptured(model, device, { ...body, tree_path: null });
+  },
+
   A11yAudit(model, device, body) {
     const lane = laneOf(model, device);
     if (!lane) return;
