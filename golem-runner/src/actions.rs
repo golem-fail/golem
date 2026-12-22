@@ -73,7 +73,7 @@ pub async fn execute_action(
         "hide_keyboard" => handle_hide_keyboard(driver).await,
         "assert_visible" => handle_assert_visible(step, driver, ctx).await,
         "assert_not_visible" => handle_assert_not_visible(step, driver).await,
-        "assert_alert" => handle_assert_alert(step, driver).await,
+        "assert_alert" => handle_assert_alert(step, driver, Some(ctx)).await,
         "assert_no_alert" => handle_assert_no_alert(step, driver).await,
         "accept_alert" => handle_accept_alert(step, driver, ctx).await,
         "dismiss_alert" => handle_dismiss_alert(step, driver, ctx).await,

@@ -66,10 +66,12 @@ fn all_substeps() -> Vec<SubstepEvent> {
             selector: "text=Submit".into(),
             bounds: rect(),
             tap_point: point(),
+            duration_ms: 420,
         },
         SubstepEvent::ElementNotFound {
             selector: "text=Ghost".into(),
             timeout_ms: 5_000,
+            duration_ms: 5_000,
         },
         SubstepEvent::Tap {
             point: point(),
@@ -87,6 +89,7 @@ fn all_substeps() -> Vec<SubstepEvent> {
         SubstepEvent::TextInput {
             text: "hello@example.com".into(),
             field_bounds: Some(rect()),
+            duration_ms: 1_200,
         },
         SubstepEvent::Backspace { count: 3 },
         SubstepEvent::Swipe {
@@ -137,11 +140,6 @@ fn all_substeps() -> Vec<SubstepEvent> {
         SubstepEvent::ScrollStrategySwitch {
             to_index: 1,
             reason: "page scroll stalled".into(),
-        },
-        SubstepEvent::AssertionMatch {
-            expected: "Counter".into(),
-            actual: "Counter".into(),
-            element_bounds: Some(rect()),
         },
         SubstepEvent::AssertionMismatch {
             expected: "Counter: 2".into(),
@@ -730,7 +728,6 @@ fn _substep_exhaustiveness_guard(s: &SubstepEvent) {
         | SubstepEvent::ScrollFound { .. }
         | SubstepEvent::ScrollDirectionReversed { .. }
         | SubstepEvent::ScrollStrategySwitch { .. }
-        | SubstepEvent::AssertionMatch { .. }
         | SubstepEvent::AssertionMismatch { .. }
         | SubstepEvent::AlertFound { .. }
         | SubstepEvent::RetryAttempt { .. }

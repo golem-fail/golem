@@ -374,6 +374,7 @@ async fn run_with_policy(
         if attempt > 0 {
             tokio::time::sleep(Duration::from_millis(retry_delay_ms)).await;
         }
+        let attempt_started = tokio::time::Instant::now();
         ctx.resolved
             .store(false, std::sync::atomic::Ordering::Relaxed);
         witness.reset();
@@ -460,6 +461,10 @@ async fn run_with_policy(
                 return Ok(StepOutcome::Success);
             }
             Ok(Err(e)) => {
+                if let Some(sub) = failure_substep(step, &e, timeout_ms, attempt_started.elapsed())
+                {
+                    ctx.substep(sub);
+                }
                 if landed && attempt < max_retries {
                     last_error = Some(e.context(format!(
                         "not retried: its {} may have landed, and a retry would repeat it",
@@ -503,6 +508,12 @@ async fn run_with_policy(
                     )
                     .await
                 };
+                if let Some(sub) = miss
+                    .as_ref()
+                    .and_then(|e| failure_substep(step, e, timeout_ms, attempt_started.elapsed()))
+                {
+                    ctx.substep(sub);
+                }
                 last_error = Some(miss.unwrap_or_else(|| {
                     coded(
                         FailureCode::FlowStepTimeout,
@@ -610,6 +621,45 @@ async fn run_with_policy(
 /// A companion death is left alone — commit-aware recovery reads those codes
 /// to decide whether to restart and retry, and a redbox can't be the reason
 /// the companion died.
+/// The substep a failed attempt leaves under its step, so a failure shows
+/// what the step looked for: the lookup that missed, or what an assertion
+/// found instead. `None` for any other failure.
+fn failure_substep(
+    step: &Step,
+    err: &anyhow::Error,
+    timeout_ms: u64,
+    lasted: Duration,
+) -> Option<golem_events::SubstepEvent> {
+    let selector = crate::resolution::build_selector(step);
+    match extract_code(err)? {
+        FailureCode::FlowElementNotFound
+        | FailureCode::FlowElementOffscreen
+        | FailureCode::FlowElementCovered => Some(golem_events::SubstepEvent::ElementNotFound {
+            selector: crate::resolution::selector_label(&selector),
+            timeout_ms,
+            duration_ms: lasted.as_millis() as u64,
+        }),
+        FailureCode::FlowAssertionMismatch | FailureCode::FlowUnexpectedlyPresent => {
+            let expected = if selector.text.is_none() && selector.accessibility_label.is_none() {
+                step.action.clone()
+            } else {
+                format!(
+                    "{} {}",
+                    step.action,
+                    crate::resolution::selector_desc(&selector)
+                )
+            };
+            // What it saw is in the failure message, which a coded error
+            // keeps only as text.
+            Some(golem_events::SubstepEvent::AssertionMismatch {
+                expected,
+                actual: None,
+            })
+        }
+        _ => None,
+    }
+}
+
 fn recode_dev_bundle_error(error: anyhow::Error, root: &golem_element::Element) -> anyhow::Error {
     if crate::recovery::is_companion_death(extract_code(&error)) {
         return error;
@@ -970,6 +1020,82 @@ mod tests {
 
     fn taps(driver: &golem_driver::MockPlatformDriver) -> usize {
         driver.get_calls().iter().filter(|c| c.0 == "tap").count()
+    }
+
+    fn substeps(harness: &mut crate::context::TestHarness) -> Vec<golem_events::SubstepEvent> {
+        std::iter::from_fn(|| harness.try_recv())
+            .filter_map(|e| match e.kind {
+                golem_events::EventKind::Substep(s) => Some(s),
+                _ => None,
+            })
+            .collect()
+    }
+
+    async fn run_failing(
+        toml_step: &str,
+        harness: &mut crate::context::TestHarness,
+    ) -> (anyhow::Error, Vec<golem_events::SubstepEvent>) {
+        let driver = save_button_driver();
+        let mut vars = VariableStore::new();
+        let step: Step = toml::from_str(toml_step).expect("step");
+        let err = {
+            let ctx = harness.ctx();
+            execute_step_with_policy(&step, &driver, &mut vars, 5000, &ctx, &[])
+                .await
+                .expect_err("SHALL fail")
+        };
+        (err, substeps(harness))
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_lookup_that_misses_records_what_it_looked_for_and_how_long() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut harness = crate::context::TestHarness::new(tmp.path(), &[]);
+        let (err, subs) = run_failing(
+            "action = \"tap\"\non_text = \"Ghost\"\ntimeout = 1500\n",
+            &mut harness,
+        )
+        .await;
+        assert_eq!(extract_code(&err), Some(FailureCode::FlowElementNotFound));
+        let missed: Vec<_> = subs
+            .into_iter()
+            .filter_map(|s| match s {
+                golem_events::SubstepEvent::ElementNotFound {
+                    selector,
+                    timeout_ms,
+                    duration_ms,
+                } => Some((selector, timeout_ms, duration_ms)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(missed.len(), 1, "{missed:?}");
+        let (selector, timeout_ms, duration_ms) = &missed[0];
+        assert_eq!(selector, "Ghost");
+        assert_eq!(*timeout_ms, 1500);
+        assert!(*duration_ms >= 1500, "looked for {duration_ms}ms");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_element_still_shown_records_what_assert_not_visible_found() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut harness = crate::context::TestHarness::new(tmp.path(), &[]);
+        let (err, subs) = run_failing(
+            "action = \"assert_not_visible\"\non_text = \"Save\"\ntimeout = 1500\n",
+            &mut harness,
+        )
+        .await;
+        assert_eq!(
+            extract_code(&err),
+            Some(FailureCode::FlowUnexpectedlyPresent)
+        );
+        let mismatch = subs.iter().find_map(|s| match s {
+            golem_events::SubstepEvent::AssertionMismatch { expected, actual } => {
+                Some((expected.clone(), actual.clone()))
+            }
+            _ => None,
+        });
+        let (expected, _) = mismatch.expect("SHALL record an assertion_mismatch");
+        assert_eq!(expected, "assert_not_visible on_text \"Save\"");
     }
 
     #[tokio::test(start_paused = true)]

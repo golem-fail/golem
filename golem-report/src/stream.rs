@@ -1777,6 +1777,7 @@ mod tests {
     #[test]
     fn print_failure_block_to_replays_pending_substep() {
         let sub = SubstepEvent::ElementNotFound {
+            duration_ms: 0,
             selector: "Submit".to_string(),
             timeout_ms: 5000,
         };
