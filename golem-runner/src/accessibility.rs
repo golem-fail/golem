@@ -414,7 +414,9 @@ fn check_touch_target(node: &Element, config: &A11yConfig, out: &mut Vec<A11yIss
         // threshold.
         return;
     }
-    let min_dp = config.px_to_dp(b.width.min(b.height));
+    // Judged at the whole dp it is reported in, so a target that reads as
+    // the threshold never fails it.
+    let min_dp = config.px_to_dp(b.width.min(b.height)).round();
     let label = label_of(node).unwrap_or_else(|| node.element_type.clone());
     if min_dp < config.touch_target_error_dp {
         out.push(issue(
@@ -1363,6 +1365,30 @@ mod tests {
         );
         assert_eq!(ids(&issues), ["touch_target_too_small"]);
         assert_eq!(issues[0].severity, Severity::Warning);
+    }
+
+    #[test]
+    fn a_touch_target_a_fraction_of_a_dp_below_a_threshold_passes_it() {
+        // 115px at density 2.625 is 43.8dp: it reads as 44dp, the recommended
+        // size. 62px is 23.6dp: it reads as 24dp, the minimum, so it warns
+        // and does not fail.
+        let config = A11yConfig::new(A11yLevel::Relaxed, 2.625);
+        let recommended = audit_hierarchy(
+            &root_with(vec![with_text(el("Button", 0, 0, 115, 115), "x")]),
+            &vp(),
+            &config,
+        );
+        assert!(recommended.is_empty(), "{recommended:?}");
+        let minimum = audit_hierarchy(
+            &root_with(vec![with_text(el("Button", 0, 0, 62, 62), "x")]),
+            &vp(),
+            &config,
+        );
+        assert_eq!(minimum[0].severity, Severity::Warning);
+        assert_eq!(
+            minimum[0].message,
+            "Button \"x\" 24dp below recommended 44dp"
+        );
     }
 
     #[test]
