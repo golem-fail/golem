@@ -196,6 +196,7 @@ fn all_substeps() -> Vec<SubstepEvent> {
             count: 2,
             picked: "\"Log in\" @120,640 (button)".into(),
             others: vec!["\"Log in\" @200,90 (text)".into()],
+            other_bounds: vec![rect()],
         },
         SubstepEvent::Screenshot {
             path: ".golem/results/tap/ios/screenshots/step-3.png".into(),

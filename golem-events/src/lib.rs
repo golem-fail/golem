@@ -474,6 +474,10 @@ pub enum EventKind {
         after_step: Option<u64>,
         screenshot_path: String,
         tree_path: String,
+        /// The screen in the coordinates substeps use, so a viewer can lay
+        /// them over the screenshot. `None` for a browser page.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        screen: Option<Rect>,
     },
 
     // Substep detail
@@ -880,6 +884,9 @@ pub enum SubstepEvent {
         count: usize,
         picked: String,
         others: Vec<String>,
+        /// Where each of `others` is on screen, in the same order.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        other_bounds: Vec<Rect>,
     },
     /// `accept_alert` / `dismiss_alert` answered an alert with the button
     /// `label`; `rule` names how it was picked (`buttons`, id, built-in

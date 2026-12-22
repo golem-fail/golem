@@ -516,8 +516,12 @@ button.link {
 }
 .caption {
   display: flex;
-  gap: 0.5rem;
+  flex-wrap: wrap;
+  gap: 0.25rem 0.5rem;
   align-items: center;
+}
+.caption > * {
+  white-space: nowrap;
 }
 .film {
   /* stays on screen below a long list of steps while its lane shows */
@@ -711,11 +715,65 @@ button.step-row:hover {
 }
 .screen-open {
   display: block;
+  position: relative;
   width: 100%;
   padding: 0;
   border: 0;
   background: none;
   cursor: zoom-in;
+}
+/* What the step did, over the screen it acted on: what its selector matched
+   in orange, where it touched and swiped in red, so the two never blur. */
+.marks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+.marks * {
+  vector-effect: non-scaling-stroke;
+}
+.marks .match {
+  fill: #ff8a0022;
+  stroke: #ff8a00;
+  stroke-width: 2.5;
+}
+.marks .other {
+  fill: none;
+  stroke: #ff8a00;
+  stroke-width: 1.5;
+  stroke-dasharray: 4 3;
+}
+.marks .touch {
+  fill: none;
+  stroke: #ff3b30;
+  stroke-width: 2;
+}
+.marks .arrow polyline {
+  fill: none;
+  stroke: #ff3b30;
+  stroke-width: 3;
+  stroke-linejoin: round;
+}
+.marks .arrow polygon {
+  fill: #ff3b30;
+}
+.marks .arrow.faded {
+  opacity: 0.35;
+}
+.marks .label {
+  font-weight: 600;
+  fill: #ff3b30;
+  paint-order: stroke;
+  stroke: #fff;
+  stroke-width: 3;
+}
+.marks-toggle {
+  display: inline-flex;
+  gap: 0.25rem;
+  align-items: center;
+  cursor: pointer;
 }
 .viewer {
   width: calc(100vw - 2rem);

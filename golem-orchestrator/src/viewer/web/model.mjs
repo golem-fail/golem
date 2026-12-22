@@ -216,7 +216,9 @@ const HANDLERS = {
       afterStep: body.after_step ?? 0,
       screenshot: body.screenshot_path,
       tree: body.tree_path,
+      screen: body.screen ?? null,
     });
+    if (body.screen) lane.screen = body.screen;
   },
 
   A11yAudit(model, device, body) {
@@ -326,6 +328,9 @@ function newLane(model, key, device, runKey) {
     steps: new Map(),
     lastStep: null,
     frames: new Map(),
+    // The device's screen as the latest frame gave it, for a screenshot
+    // that came without one.
+    screen: null,
     evidence: null,
     a11yShot: null,
     a11yIssues: 0,
@@ -433,6 +438,78 @@ export function span(start, end, from, to, now) {
 /** A lane's `--trace` frames, in step order. */
 export function frames(lane) {
   return [...lane.frames.values()].sort((a, b) => a.afterStep - b.afterStep);
+}
+
+/** The frame showing the screen step `n` acted on: the latest before it. */
+export function frameBefore(lane, n) {
+  return frames(lane).findLast((f) => f.afterStep < n) ?? null;
+}
+
+/** What step `step` did on the screen, in the device's coordinates, to draw
+ * over the screen it acted on: the element it matched (`match`), the other
+ * matches (`other`), where it touched (`touch`), the paths its fingers took
+ * (`path`, numbered when a scroll took several) and a pinch's centre and
+ * scale. An assertion matches without touching. A step that scrolled
+ * found and touched its element on a screen no frame shows, so it draws
+ * only its scrolls. */
+export function overlay(step) {
+  const shapes = [];
+  let match = null;
+  let others = [];
+  const scrolls = [];
+  for (const s of step?.substeps ?? []) {
+    if (scrolls.length && s.kind !== "ScrollAttempt") continue;
+    switch (s.kind) {
+      case "ElementResolved":
+        match = s.bounds;
+        others = [];
+        break;
+      case "AmbiguousMatch":
+        others = s.other_bounds ?? [];
+        break;
+      case "Tap":
+      case "DoubleTap":
+      case "LongPress":
+        match ??= s.element_bounds ?? null;
+        shapes.push({ shape: "touch", at: s.point });
+        break;
+      case "TextInput":
+        if (s.field_bounds) match = s.field_bounds;
+        break;
+      case "Swipe":
+        shapes.push({ shape: "path", points: s.path?.length ? s.path : [s.from, s.to] });
+        break;
+      case "ScrollAttempt":
+        // What was matched before the first scroll is off the screen.
+        if (!scrolls.length) {
+          match = null;
+          others = [];
+          shapes.length = 0;
+        }
+        scrolls.push([s.from, s.to]);
+        break;
+      case "Pinch":
+        match ??= s.element_bounds ?? null;
+        shapes.push({ shape: "pinch", center: s.center, scale: s.scale });
+        break;
+      case "Gesture":
+        match ??= s.element_bounds ?? null;
+        for (const points of s.fingers) shapes.push({ shape: "path", points });
+        break;
+    }
+  }
+  const several = scrolls.length > 1;
+  return [
+    ...(match ? [{ shape: "match", rect: match }] : []),
+    ...others.map((rect) => ({ shape: "other", rect })),
+    ...scrolls.map((points, i) => ({
+      shape: "path",
+      points,
+      label: several ? String(i + 1) : null,
+      faded: i < scrolls.length - 1,
+    })),
+    ...shapes,
+  ];
 }
 
 /** The screenshot that best shows where a lane is now: the failed step's,
@@ -689,6 +766,8 @@ function laneSummary(lane, now) {
       .filter((s) => s.substeps.length || stepTags(s).length)
       .map((s) => [s.index, stepTags(s).map((t) => t.text), s.substeps.map((x) => substepText(x).text)]),
     frames: frames(lane).map((f) => f.afterStep),
+    screen: lane.screen,
+    overlays: [...lane.steps.values()].map((s) => [s.index, overlay(s)]).filter(([, o]) => o.length),
     a11y: lane.blocks.flatMap((b) =>
       b.audits.map((a) => ({
         block: b.name,

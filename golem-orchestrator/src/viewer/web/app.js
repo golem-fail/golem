@@ -6,8 +6,10 @@ import {
   counts,
   createModel,
   failure,
+  frameBefore,
   frames,
   latestScreenshot,
+  overlay,
   overallStatus,
   runStatus,
   span,
@@ -26,6 +28,11 @@ const ui = {
   openLogs: new Set(),
   // By `laneId`, so a frame named in the URL can wait for its lane.
   scrub: new Map(),
+  // The lanes, by `laneId`, whose scrubbed step shows the screen before it
+  // with what the step did drawn over it, not the screen after it.
+  before: new Set(),
+  // Whether a step's matches, touches and swipes are drawn over its screen.
+  overlay: true,
   // The block to bring into view: `<laneId>|<block>`, the block by its
   // place in the device's flow from 1.
   focus: null,
@@ -64,6 +71,8 @@ function readHash() {
   ui.filter = params.get("filter") ?? "all";
   ui.tab = params.get("tab") ?? "steps";
   ui.scrub = new Map();
+  ui.before = new Set();
+  ui.overlay = params.get("overlay") !== "off";
   const block = /^(?:(\d+)\.)?(\d+)$/.exec(params.get("block") ?? "");
   ui.focus = block && ui.selected !== null ? `${ui.selected}|${block[1] ?? 1}|${block[2]}` : null;
   focusPending = block !== null;
@@ -71,10 +80,10 @@ function readHash() {
   // Without `run`, the run the page picks takes them, once it knows it.
   unplaced = [];
   for (const step of params.getAll("step")) {
-    const m = /^(?:(\d+)\.)?(\d+)$/.exec(step);
+    const m = /^(?:(\d+)\.)?(\d+)(b?)$/.exec(step);
     if (!m) continue;
-    if (ui.selected === null) unplaced.push([m[1] ?? "1", Number(m[2])]);
-    else ui.scrub.set(`${ui.selected}|${m[1] ?? 1}`, Number(m[2]));
+    if (ui.selected === null) unplaced.push([m[1] ?? "1", Number(m[2]), m[3] === "b"]);
+    else scrubTo(`${ui.selected}|${m[1] ?? 1}`, Number(m[2]), m[3] === "b");
     scrollPending = true;
   }
   if (block && ui.selected === null) unplacedBlock = `${block[1] ?? 1}|${block[2]}`;
@@ -82,6 +91,14 @@ function readHash() {
   ui.view = view ? { device: view[1] ?? "1", n: Number(view[2]) } : null;
   ui.flowView = params.get("file") === "toml" ? "toml" : "readable";
   ui.flowDevice = /^\d+$/.test(params.get("path") ?? "") ? params.get("path") : "1";
+}
+
+/** Show lane `id` at step `step`: the screen after it, or with `before` the
+ * screen it acted on. */
+function scrubTo(id, step, before = false) {
+  ui.scrub.set(id, step);
+  if (before) ui.before.add(id);
+  else ui.before.delete(id);
 }
 
 /** Put the view in the URL: a new history entry for another run, so Back
@@ -96,9 +113,11 @@ function writeHash(push = false) {
     const mine = [...ui.scrub].filter(([k]) => k.startsWith(prefix));
     for (const [key, step] of mine) {
       const device = key.slice(prefix.length);
-      params.append("step", mine.length > 1 || device !== "1" ? `${device}.${step}` : String(step));
+      const at = `${step}${ui.before.has(key) ? "b" : ""}`;
+      params.append("step", mine.length > 1 || device !== "1" ? `${device}.${at}` : at);
     }
   }
+  if (!ui.overlay) params.set("overlay", "off");
   if (ui.focus !== null && ui.focus.startsWith(`${ui.selected}|`)) {
     const [, device, block] = ui.focus.split("|");
     params.set("block", device === "1" ? block : `${device}.${block}`);
@@ -197,7 +216,7 @@ function placeUnplaced() {
   const entry = selected(entries());
   if (!entry) return;
   ui.selected = entry.key;
-  for (const [device, step] of unplaced) ui.scrub.set(`${entry.key}|${device}`, step);
+  for (const [device, step, before] of unplaced) scrubTo(`${entry.key}|${device}`, step, before);
   if (unplacedBlock !== null) ui.focus = `${entry.key}|${unplacedBlock}`;
   unplaced = [];
   unplacedBlock = null;
@@ -276,8 +295,10 @@ const ICONS = {
   close: ["M6 6l12 12", "M18 6L6 18"],
 };
 
+const SVG = "http://www.w3.org/2000/svg";
+
 function icon(name) {
-  const ns = "http://www.w3.org/2000/svg";
+  const ns = SVG;
   const svg = document.createElementNS(ns, "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("aria-hidden", "true");
@@ -287,6 +308,70 @@ function icon(name) {
     svg.append(path);
   }
   return svg;
+}
+
+function mark(tag, className, attrs) {
+  const node = document.createElementNS(SVG, tag);
+  if (className) node.setAttribute("class", className);
+  for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, typeof v === "number" ? v.toFixed(1) : v);
+  return node;
+}
+
+/** An arrow along `points`, its head on the last. */
+function arrow(points, u, className) {
+  const g = mark("g", className, {});
+  g.append(mark("polyline", null, { points: points.map((p) => `${p.x},${p.y}`).join(" ") }));
+  const [a, b] = points.slice(-2);
+  const angle = Math.atan2(b.y - a.y, b.x - a.x);
+  const head = [0, -0.45, 0.45].map((turn, i) => {
+    const r = i === 0 ? 0 : 3.2 * u;
+    return `${(b.x - r * Math.cos(angle + turn)).toFixed(1)},${(b.y - r * Math.sin(angle + turn)).toFixed(1)}`;
+  });
+  g.append(mark("polygon", null, { points: head.join(" ") }));
+  return g;
+}
+
+/** Draw `shapes` (from `overlay`) over a screenshot of `screen`, in the
+ * device's own coordinates, which the SVG scales as the image does. */
+function drawMarks(svg, shapes, screen) {
+  svg.replaceChildren();
+  svg.hidden = !shapes.length;
+  if (svg.hidden) return;
+  svg.setAttribute("viewBox", `${screen.x} ${screen.y} ${screen.width} ${screen.height}`);
+  // A hundredth of the screen's width: marks keep their size on any device.
+  const u = screen.width / 100;
+  for (const s of shapes) {
+    if (s.shape === "match" || s.shape === "other") {
+      const { x, y, width, height } = s.rect;
+      svg.append(mark("rect", s.shape, { x, y, width, height, rx: u }));
+    } else if (s.shape === "touch") {
+      const { x, y } = s.at;
+      svg.append(
+        mark("circle", "touch", { cx: x, cy: y, r: 2.2 * u }),
+        mark("line", "touch", { x1: x - 4 * u, y1: y, x2: x + 4 * u, y2: y }),
+        mark("line", "touch", { x1: x, y1: y - 4 * u, x2: x, y2: y + 4 * u }),
+      );
+    } else if (s.shape === "path" && s.points.length > 1) {
+      svg.append(arrow(s.points, u, `arrow${s.faded ? " faded" : ""}`));
+      if (s.label) {
+        const end = s.points.at(-1);
+        const label = mark("text", "label", { x: end.x + 2 * u, y: end.y, "font-size": 4 * u });
+        label.textContent = s.label;
+        svg.append(label);
+      }
+    } else if (s.shape === "pinch") {
+      // Two fingers on a diagonal through the centre: apart for a zoom in,
+      // together for a zoom out.
+      const c = s.center;
+      const near = 8 * u;
+      const far = near * Math.min(Math.max(s.scale, 0.25), 3);
+      for (const k of [-1, 1]) {
+        const at = (d) => ({ x: c.x + (k * d) / Math.SQRT2, y: c.y - (k * d) / Math.SQRT2 });
+        svg.append(arrow([at(near), at(far)], u, "arrow"));
+      }
+      svg.append(mark("circle", "touch", { cx: c.x, cy: c.y, r: 1.2 * u }));
+    }
+  }
 }
 
 /** Once, after a load that names a step: bring it into view as soon as its
@@ -1022,19 +1107,48 @@ function createLaneCard(lane) {
   const shot = el("img", "shot");
   shot.alt = "";
   const placeholder = el("div", "shot placeholder");
-  const opener = el("button", "screen-open", shot);
+  const marks = document.createElementNS(SVG, "svg");
+  marks.setAttribute("class", "marks");
+  marks.setAttribute("aria-hidden", "true");
+  const opener = el("button", "screen-open", shot, marks);
   opener.title = "Open in the viewer";
+  // The frame on screen, which the viewer opens at.
+  let shownFrame = null;
   opener.addEventListener("click", () => {
-    const list = frames(current);
-    const chosen = ui.scrub.get(laneId(current)) ?? list.at(-1)?.afterStep;
-    if (chosen === undefined) return;
-    openViewer(laneId(current), chosen);
+    const at = shownFrame ?? frames(current).at(-1)?.afterStep;
+    if (at === undefined) return;
+    openViewer(laneId(current), at);
   });
   const screen = el("div", "screen", opener, placeholder);
   const caption = el("span");
   const position = el("span", "mono");
+  const swap = el("button", "link");
+  swap.addEventListener("click", () => {
+    const id = laneId(current);
+    scrubTo(id, ui.scrub.get(id), !ui.before.has(id));
+    writeHash();
+    update(current);
+  });
+  const marksOn = el("input");
+  marksOn.type = "checkbox";
+  marksOn.addEventListener("change", () => {
+    ui.overlay = marksOn.checked;
+    writeHash();
+    render();
+  });
+  const marksToggle = el("label", "marks-toggle", marksOn, "Overlay");
+  marksToggle.title = "Draw what the step matched, where it touched and the way it swiped";
   const follow = el("button", "link", "Latest");
-  const captionRow = el("div", "caption muted small", caption, el("span", "spacer"), position, follow);
+  const captionRow = el(
+    "div",
+    "caption muted small",
+    caption,
+    el("span", "spacer"),
+    position,
+    swap,
+    marksToggle,
+    follow,
+  );
   const strip = el("div", "filmstrip");
   strip.setAttribute("aria-label", "Screens after each step; arrow keys step through them");
   strip.addEventListener("keydown", (event) => {
@@ -1077,6 +1191,7 @@ function createLaneCard(lane) {
   const thumbs = new Map();
   follow.addEventListener("click", () => {
     ui.scrub.delete(laneId(current));
+    ui.before.delete(laneId(current));
     writeHash();
     update(current);
   });
@@ -1084,7 +1199,18 @@ function createLaneCard(lane) {
   function select(afterStep) {
     if (!current.frames.has(afterStep)) return;
     if (ui.selected === null) ui.selected = entryKeyOf(current);
-    ui.scrub.set(laneId(current), afterStep);
+    scrubTo(laneId(current), afterStep);
+    writeHash();
+    update(current);
+  }
+
+  // A step picked from the list shows the screen it acted on, if there is
+  // one, else the screen after it.
+  function selectStep(n) {
+    const before = frameBefore(current, n) !== null;
+    if (!before && !current.frames.has(n)) return;
+    if (ui.selected === null) ui.selected = entryKeyOf(current);
+    scrubTo(laneId(current), n, before);
     writeHash();
     update(current);
   }
@@ -1094,9 +1220,11 @@ function createLaneCard(lane) {
     root.firstChild.replaceWith(laneHead(next));
 
     const list = frames(next);
-    const chosen = ui.scrub.get(laneId(next));
-    const index = chosen === undefined ? -1 : list.findIndex((f) => f.afterStep === chosen);
-    const frame = index >= 0 ? list[index] : null;
+    const id = laneId(next);
+    const chosen = ui.scrub.get(id);
+    const prior = chosen !== undefined && ui.before.has(id) ? frameBefore(next, chosen) : null;
+    const frame = prior ?? (chosen === undefined ? null : (next.frames.get(chosen) ?? null));
+    const index = frame ? list.indexOf(frame) : -1;
     const path = frame ? frame.screenshot : latestScreenshot(next);
     if (path) {
       const src = fileUrl(path);
@@ -1109,16 +1237,39 @@ function createLaneCard(lane) {
 
     const shownAt = frame ? index : path === list.at(-1)?.screenshot ? list.length - 1 : -1;
     const described = shownAt >= 0 ? list[shownAt] : null;
-    caption.textContent = !described
-      ? path === next.evidence && path
-        ? "At the failure"
-        : ""
-      : described.afterStep === 0
-        ? "At start"
-        : `After step ${described.afterStep} · ${STEP_WORDS[next.steps.get(described.afterStep)?.status] ?? ""}`;
+    shownFrame = described?.afterStep ?? null;
+    const atFailure = !described && Boolean(path) && path === next.evidence;
+    const status = (n) => STEP_WORDS[next.steps.get(n)?.status] ?? "";
+    caption.textContent = prior
+      ? `Before step ${chosen} · ${status(chosen)}`
+      : !described
+        ? atFailure
+          ? "At the failure"
+          : ""
+        : described.afterStep === 0
+          ? "At start"
+          : `After step ${described.afterStep} · ${status(described.afterStep)}`;
     position.textContent = shownAt >= 0 && list.length > 1 ? `${shownAt + 1} / ${list.length}` : "";
     shot.alt = `${deviceName(next.device)}: ${caption.textContent || "latest screen"}`;
     follow.hidden = index < 0;
+
+    // What a step did belongs on the screen it acted on: the frame before
+    // it, or the screenshot its failure took.
+    const acting = prior
+      ? next.steps.get(chosen)
+      : atFailure
+        ? [...next.steps.values()].find((s) => s.screenshot === path)
+        : null;
+    const shapes = acting ? overlay(acting) : [];
+    const screenSize = prior ? prior.screen : atFailure ? next.screen : null;
+    const drawable = shapes.length > 0 && Boolean(screenSize);
+    marksToggle.hidden = !drawable;
+    marksOn.checked = ui.overlay;
+    drawMarks(marks, drawable && ui.overlay ? shapes : [], screenSize);
+    const other = prior ? next.frames.has(chosen) : chosen !== undefined && frame !== null && frameBefore(next, chosen) !== null;
+    swap.hidden = !other || chosen === 0;
+    swap.textContent = prior ? "After" : "Before";
+    swap.title = prior ? `The screen after step ${chosen}` : `The screen step ${chosen} acted on`;
 
     film.hidden = list.length < 2;
     const seen = new Set();
@@ -1156,7 +1307,7 @@ function createLaneCard(lane) {
       }
     }
 
-    renderSteps(steps, next, described?.afterStep ?? null, select);
+    renderSteps(steps, next, prior ? chosen : (described?.afterStep ?? null), selectStep);
   }
 
   return { root, update };
@@ -1228,7 +1379,7 @@ function elapsed(start, end, now) {
 }
 
 function stepRow(step, lane, block, now, shown, select) {
-  const hasFrame = lane.frames.has(step.index);
+  const hasFrame = lane.frames.has(step.index) || frameBefore(lane, step.index) !== null;
   const row = el(hasFrame ? "button" : "div", `step-row${step.index === shown ? " on" : ""}`);
   const bar = timeline(
     block && span(step.startedAt, step.endedAt, block.startedAt, block.endedAt, now),

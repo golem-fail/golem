@@ -347,6 +347,7 @@ fn write_png_chunk(out: &mut Vec<u8>, chunk_type: &[u8; 4], data: &[u8]) {
 pub struct TraceCapture {
     pub png_path: PathBuf,
     pub json_path: PathBuf,
+    pub screen: golem_events::Rect,
 }
 
 /// Capture one boundary snapshot — PNG + tree JSON pair, also returned in
@@ -405,6 +406,12 @@ pub async fn capture_trace_boundary(
     Ok(TraceCapture {
         png_path,
         json_path,
+        screen: golem_events::Rect {
+            x: root.bounds.x,
+            y: root.bounds.y,
+            width: root.bounds.width,
+            height: root.bounds.height,
+        },
     })
 }
 
@@ -1443,6 +1450,11 @@ mod tests {
 
         assert!(cap.png_path.exists());
         assert!(cap.json_path.exists());
+        assert_eq!(
+            (cap.screen.width, cap.screen.height),
+            (375, 812),
+            "the capture SHALL report the screen as the tree root's bounds"
+        );
     }
 
     // ---------------------------------------------------------------

@@ -152,6 +152,110 @@ fn trace_frames_that_arrive_after_their_steps_line_up_by_step() {
 }
 
 #[test]
+fn each_step_overlays_what_it_matched_touched_and_swiped() {
+    let rect = |x: i32| json!({ "x": x, "y": 0, "width": 10, "height": 10 });
+    let pt = |x: i32, y: i32| json!({ "x": x, "y": y });
+    let sub = |s: Value| json!({ "Substep": s });
+    let Some(s) = summarize(&[
+        (PHONE, flow_started(Some(1))),
+        (
+            PHONE,
+            json!({ "TraceCaptured": { "after_step": null, "screenshot_path": "/r/t/000.png", "tree_path": "/r/t/000.json", "screen": { "x": 0, "y": 0, "width": 402, "height": 874 } } }),
+        ),
+        (PHONE, step_started(1)),
+        (
+            PHONE,
+            sub(
+                json!({ "ElementResolved": { "selector": "s", "bounds": rect(1), "tap_point": pt(6, 5) } }),
+            ),
+        ),
+        (
+            PHONE,
+            sub(
+                json!({ "AmbiguousMatch": { "count": 2, "picked": "a", "others": ["b"], "other_bounds": [rect(2)] } }),
+            ),
+        ),
+        (
+            PHONE,
+            sub(json!({ "Tap": { "point": pt(6, 5), "element_bounds": rect(1) } })),
+        ),
+        (PHONE, step_finished(1, json!("Success"), None)),
+        // An assertion matches but touches nothing.
+        (PHONE, step_started(2)),
+        (
+            PHONE,
+            sub(
+                json!({ "ElementResolved": { "selector": "s", "bounds": rect(3), "tap_point": pt(8, 5) } }),
+            ),
+        ),
+        (PHONE, step_finished(2, json!("Success"), None)),
+        (PHONE, step_started(3)),
+        (
+            PHONE,
+            sub(
+                json!({ "ScrollAttempt": { "attempt": 1, "direction": "down", "strategy_index": 0, "container": false, "from": pt(0, 9), "to": pt(0, 1), "result": "PageScrolled", "tree_stats": {} } }),
+            ),
+        ),
+        (
+            PHONE,
+            sub(
+                json!({ "ScrollAttempt": { "attempt": 2, "direction": "down", "strategy_index": 0, "container": false, "from": pt(1, 9), "to": pt(1, 1), "result": "PageScrolled", "tree_stats": {} } }),
+            ),
+        ),
+        // Found and tapped on the scrolled screen, which no frame shows.
+        (
+            PHONE,
+            sub(
+                json!({ "ElementResolved": { "selector": "s", "bounds": rect(5), "tap_point": pt(9, 5) } }),
+            ),
+        ),
+        (
+            PHONE,
+            sub(json!({ "Tap": { "point": pt(9, 5), "element_bounds": rect(5) } })),
+        ),
+        (PHONE, step_finished(3, json!("Success"), None)),
+        (PHONE, step_started(4)),
+        (
+            PHONE,
+            sub(
+                json!({ "Pinch": { "center": pt(5, 5), "scale": 1.5, "element_bounds": rect(4) } }),
+            ),
+        ),
+        (
+            PHONE,
+            sub(
+                json!({ "Swipe": { "from": pt(0, 0), "to": pt(2, 2), "duration_ms": null, "path": [pt(0, 0), pt(1, 1), pt(2, 2)] } }),
+            ),
+        ),
+        (PHONE, step_finished(4, json!("Success"), None)),
+    ]) else {
+        return;
+    };
+    let lane = &s["runs"][0]["lanes"][0];
+    assert_eq!(lane["screen"]["width"], 402);
+    assert_eq!(
+        lane["overlays"],
+        json!([
+            [1, [
+                { "shape": "match", "rect": rect(1) },
+                { "shape": "other", "rect": rect(2) },
+                { "shape": "touch", "at": pt(6, 5) },
+            ]],
+            [2, [{ "shape": "match", "rect": rect(3) }]],
+            [3, [
+                { "shape": "path", "points": [pt(0, 9), pt(0, 1)], "label": "1", "faded": true },
+                { "shape": "path", "points": [pt(1, 9), pt(1, 1)], "label": "2", "faded": false },
+            ]],
+            [4, [
+                { "shape": "match", "rect": rect(4) },
+                { "shape": "pinch", "center": pt(5, 5), "scale": 1.5 },
+                { "shape": "path", "points": [pt(0, 0), pt(1, 1), pt(2, 2)] },
+            ]],
+        ])
+    );
+}
+
+#[test]
 fn a_device_that_runs_one_flow_after_another_starts_a_lane_for_each() {
     let Some(s) = summarize(&[
         (PHONE, flow_started(Some(1))),

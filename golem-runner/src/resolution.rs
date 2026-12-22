@@ -237,14 +237,27 @@ async fn resolve(
                 if let Some(ctx) = ctx {
                     // The pick itself, or a match drawn around it, is no other.
                     let picked = first.element.effective_bounds();
+                    let count = distinct.len();
+                    let others: Vec<&Element> = distinct
+                        .into_iter()
+                        .filter(|e| !e.effective_bounds().encloses(picked))
+                        .take(3)
+                        .collect();
                     ctx.substep(golem_events::SubstepEvent::AmbiguousMatch {
-                        count: distinct.len(),
+                        count,
                         picked: describe_match(&first.element),
-                        others: distinct
-                            .into_iter()
-                            .filter(|e| !e.effective_bounds().encloses(picked))
-                            .take(3)
-                            .map(describe_match)
+                        others: others.iter().map(|e| describe_match(e)).collect(),
+                        other_bounds: others
+                            .iter()
+                            .map(|e| {
+                                let b = e.effective_bounds();
+                                golem_events::Rect {
+                                    x: b.x,
+                                    y: b.y,
+                                    width: b.width,
+                                    height: b.height,
+                                }
+                            })
                             .collect(),
                     });
                 }
@@ -1071,7 +1084,15 @@ mod tests {
                     count,
                     picked,
                     others,
-                } => Some((count, picked, others)),
+                    other_bounds,
+                } => {
+                    assert_eq!(
+                        other_bounds.len(),
+                        others.len(),
+                        "each other match SHALL carry its bounds"
+                    );
+                    Some((count, picked, others))
+                }
                 _ => None,
             })
             .collect()
