@@ -148,6 +148,23 @@ pub async fn execute_single_step(
         report.screenshot_path = evidence.screenshot;
         report.tree_path = evidence.tree;
     }
+    // A session waits on its caller between steps, so each step watched
+    // gets its frame: the interval would skip only the last of a burst.
+    if let Some(live) = ctx.capture_config.live.as_ref().filter(|l| l.watched()) {
+        if !step.action.starts_with(golem_browser::BROWSE_PREFIX) {
+            match crate::capture::capture_live_frame(
+                driver,
+                ctx.capture_config,
+                live,
+                ctx.global_step_index,
+            )
+            .await
+            {
+                Ok(kind) => ctx.emit(kind),
+                Err(e) => eprintln!("  [session] live frame failed: {e:#}"),
+            }
+        }
+    }
     ctx.emit(golem_events::EventKind::StepFinished {
         global_step_index: ctx.global_step_index,
         outcome: event_outcome,

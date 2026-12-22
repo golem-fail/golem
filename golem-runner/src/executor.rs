@@ -1236,6 +1236,15 @@ pub async fn execute_flow<'a>(
                 }
             }
 
+            // A browser step leaves the device's screen as it was.
+            if !ctx.capture_config.trace && !step.action.starts_with(golem_browser::BROWSE_PREFIX) {
+                if let Some(live) = &ctx.capture_config.live {
+                    if live.due(std::time::Instant::now()) {
+                        live_frame(driver, ctx, live, step_count, &mut warnings).await;
+                    }
+                }
+            }
+
             match step_action_result {
                 Ok(StepOutcome::Success) => {
                     ctx.emit(golem_events::EventKind::StepFinished {
@@ -1412,6 +1421,11 @@ pub async fn execute_flow<'a>(
         // The driver stamped the true video end (SIGINT instant) inside
         // stop_recording, before its flush+pull latency — anchor frame
         // extraction on that, not on a post-stop `Instant::now()`.
+        if let Some(live) = &ctx.capture_config.live {
+            if live.owed(std::time::Instant::now()) {
+                live_frame(driver, ctx, live, step_count, &mut warnings).await;
+            }
+        }
         let recording_stopped_at = record_block.then(|| driver.last_recording_end()).flatten();
         extract_deferred_trace_frames(
             recording_path.as_deref(),
@@ -2131,6 +2145,20 @@ async fn extract_deferred_trace_frames(
                 Some(frame.screen),
             ));
         }
+    }
+}
+
+/// Take a live frame after step `after_step`; a failure is a warning.
+async fn live_frame(
+    driver: &dyn PlatformDriver,
+    ctx: &ExecutionContext<'_>,
+    live: &crate::capture::LiveFrames,
+    after_step: u64,
+    warnings: &mut Vec<String>,
+) {
+    match crate::capture::capture_live_frame(driver, ctx.capture_config, live, after_step).await {
+        Ok(kind) => ctx.emit(kind),
+        Err(e) => warnings.push(format!("live frame after step {after_step} failed: {e:#}")),
     }
 }
 
@@ -7004,6 +7032,94 @@ action = "screenshot"
         .expect("flow");
         assert!(result.success, "{:?}", result.failed_reason);
         assert!(ctx.start_at.is_none(), "the start SHALL apply once");
+    }
+
+    /// The driver's screenshot calls and the live frames of a flow of two
+    /// blocks, two steps then one, with a tab showing it or not.
+    async fn live_run(live: Option<bool>) -> (usize, Vec<u64>) {
+        let step = || crate::actions::test_helpers::make_step("hide_keyboard");
+        let flow = make_flow(vec![
+            make_block(Some("one"), vec![step(), step()]),
+            make_block(Some("two"), vec![step()]),
+        ]);
+        let driver = MockPlatformDriver::new(golem_element::Element {
+            element_type: "View".into(),
+            text: None,
+            accessibility_label: None,
+            accessibility_id: None,
+            placeholder: None,
+            enabled: true,
+            checked: false,
+            clickable: false,
+            focused: false,
+            bounds: golem_element::Bounds::new(0, 0, 100, 200),
+            visible_bounds: None,
+            hit_points: vec![],
+            drawing_order: None,
+            children: vec![],
+        });
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let capture = crate::capture::CaptureConfig {
+            screenshot_on_failure: false,
+            output_dir: tmp.path().to_path_buf(),
+            flow_name: "f".into(),
+            device_name: "d".into(),
+            live: live.map(|watched| {
+                crate::capture::LiveFrames::new(std::sync::Arc::new(move || watched))
+            }),
+            ..Default::default()
+        };
+        let (sender, subs) = golem_events::channel::event_channel();
+        let mut rx = subs.subscribe();
+        let emitter =
+            golem_events::emitter::DeviceEmitter::new(sender, golem_events::DeviceId("d".into()));
+        let mut vars = VariableStore::new();
+        let mut ctx = ExecutionContext {
+            emitter: Some(&emitter),
+            ..ExecutionContext::new(tmp.path(), tmp.path(), &capture, "test")
+        };
+        let result = execute_flow(&flow, &driver, &mut vars, None, 10_000, &mut ctx, None)
+            .await
+            .expect("flow");
+        assert!(result.success, "{:?}", result.failed_reason);
+        let mut frames = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            if let golem_events::EventKind::LiveFrame {
+                after_step,
+                screenshot_path,
+                screen,
+            } = event.kind
+            {
+                assert!(std::path::Path::new(&screenshot_path).exists());
+                assert_eq!(screen.map(|s| s.height), Some(200));
+                frames.push(after_step);
+            }
+        }
+        let shots = driver
+            .get_calls()
+            .iter()
+            .filter(|c| c.0 == "screenshot")
+            .count();
+        (shots, frames)
+    }
+
+    #[tokio::test]
+    async fn an_unwatched_run_takes_no_more_screenshots_than_one_without_the_viewer() {
+        let (off, _) = live_run(None).await;
+        let (unwatched, frames) = live_run(Some(false)).await;
+        assert_eq!(unwatched, off);
+        assert_eq!(off, 0, "a passing flow SHALL take no screenshot of its own");
+        assert!(frames.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_watched_run_takes_a_frame_a_second_and_one_at_each_blocks_end() {
+        let (shots, frames) = live_run(Some(true)).await;
+        // Step 2 comes within the second of step 1: the block's end takes
+        // the frame it was owed. Step 3 comes within the second of that, and
+        // its block's end takes it.
+        assert_eq!(frames, [1, 2, 3]);
+        assert_eq!(shots, 3, "each frame SHALL be one screenshot");
     }
 
     #[tokio::test]

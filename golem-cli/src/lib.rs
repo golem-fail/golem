@@ -263,6 +263,7 @@ pub async fn run_cli(cli: Cli) -> anyhow::Result<i32> {
                 no_record: args.no_record,
                 project_record: project_config.options.record,
                 trace: args.trace,
+                live: None,
                 max_concurrency: args.max_concurrency,
                 repeat: args.repeat,
                 max_device_wait: args

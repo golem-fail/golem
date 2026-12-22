@@ -187,6 +187,25 @@ fn each_screen_is_numbered_by_the_step_that_acted_on_it() {
 }
 
 #[test]
+fn a_live_frame_shows_as_the_frame_after_its_step() {
+    let Some(s) = summarize(&[
+        (PHONE, flow_started(Some(1))),
+        (PHONE, step_started(1)),
+        (
+            PHONE,
+            json!({ "LiveFrame": { "after_step": 1, "screenshot_path": "/r/live/001.png", "screen": { "x": 0, "y": 0, "width": 402, "height": 874 } } }),
+        ),
+        (PHONE, step_finished(1, json!("Success"), None)),
+    ]) else {
+        return;
+    };
+    let lane = &s["runs"][0]["lanes"][0];
+    assert_eq!(lane["frames"], json!([1]));
+    assert_eq!(lane["latest"], "/r/live/001.png");
+    assert_eq!(lane["screen"]["height"], 874);
+}
+
+#[test]
 fn each_step_overlays_what_it_matched_touched_and_swiped() {
     let rect = |x: i32| json!({ "x": x, "y": 0, "width": 10, "height": 10 });
     let pt = |x: i32, y: i32| json!({ "x": x, "y": y });

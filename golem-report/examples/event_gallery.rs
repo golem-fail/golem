@@ -679,6 +679,7 @@ fn _eventkind_exhaustiveness_guard(k: &EventKind) {
         | EventKind::StepStarted { .. }
         | EventKind::StepFinished { .. }
         | EventKind::TraceCaptured { .. }
+        | EventKind::LiveFrame { .. }
         | EventKind::Substep(_)
         | EventKind::PerfSnapshot(_)
         | EventKind::InstallStarted { .. }

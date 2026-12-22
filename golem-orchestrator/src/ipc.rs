@@ -1384,6 +1384,13 @@ async fn handle_submit(
         no_record,
         project_record: project_config.options.record,
         trace,
+        live: watched.as_ref().map(|(_, token)| {
+            let holds = shared.viewer.holds().clone();
+            let token = token.clone();
+            golem_runner::capture::LiveFrames::new(std::sync::Arc::new(move || {
+                holds.watched(&token)
+            }))
+        }),
         repeat,
         max_concurrency,
         max_device_wait,

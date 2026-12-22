@@ -110,6 +110,13 @@ impl Holds {
         })
     }
 
+    /// Whether a tab shows run `token` now.
+    pub fn watched(&self, token: &str) -> bool {
+        self.state
+            .lock()
+            .is_ok_and(|state| state.get(token).is_some_and(|h| h.tabs > 0))
+    }
+
     fn change(&self, token: &str, f: impl FnOnce(&mut HoldState)) {
         if let Ok(mut state) = self.state.lock() {
             f(state.entry(token.to_string()).or_default());
@@ -1058,6 +1065,25 @@ mod tests {
         )
         .await
         .0
+    }
+
+    #[test]
+    fn a_run_is_watched_while_a_tab_streams_it() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let runs = Runs::open(tmp.path().join("golem.viewer.json"), run_index::DEFAULT_TTL);
+        let holds = Arc::new(Holds::new(runs));
+        let viewers = Arc::new(AtomicU32::new(0));
+        assert!(!holds.watched("t"));
+        let tab = Presence::new(&viewers, &holds, "t");
+        let other = Presence::new(&viewers, &holds, "u");
+        assert!(holds.watched("t"));
+        drop(tab);
+        assert!(
+            !holds.watched("t"),
+            "the run's last tab SHALL end the watch"
+        );
+        assert!(holds.watched("u"));
+        drop(other);
     }
 
     #[tokio::test]
