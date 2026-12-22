@@ -52,7 +52,10 @@ reason, so the pixel checks (and an annotated image) often come for free:
   de-rated; if the device's encoder recorded at a reduced resolution, findings
   are de-rated more steeply (see [Confidence](#confidence)). If a frame is too
   low-resolution for the thorough checks, `strict` falls back to a clean live
-  screenshot and `relaxed`/`critical` fall back to tree-only.
+  screenshot and `relaxed`/`critical` fall back to tree-only. If the recording
+  has no frame at all, as for a block too short for the encoder's first frame,
+  every level takes a live screenshot instead, since the run asked for
+  pictures.
 - **From a failure.** When a step **fails**, golem already captured a real
   `(screenshot, tree)` of the failing screen — the audit reuses it to report
   a11y findings on exactly the screen the run broke on. That's a live

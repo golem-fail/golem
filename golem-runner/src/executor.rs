@@ -1041,6 +1041,7 @@ pub async fn execute_flow<'a>(
                         &mut deferred_frames,
                         a11y_device_dims(ctx.device),
                         record_block.then(|| driver.last_recording_end()).flatten(),
+                        None,
                         &|kind| ctx.emit(kind),
                     )
                     .await;
@@ -1340,6 +1341,7 @@ pub async fn execute_flow<'a>(
                         &mut deferred_frames,
                         a11y_device_dims(ctx.device),
                         record_block.then(|| driver.last_recording_end()).flatten(),
+                        None,
                         &|kind| ctx.emit(kind),
                     )
                     .await;
@@ -1439,6 +1441,7 @@ pub async fn execute_flow<'a>(
             &mut deferred_frames,
             a11y_device_dims(ctx.device),
             recording_stopped_at,
+            Some(driver),
             &|kind| ctx.emit(kind),
         )
         .await;
@@ -1548,17 +1551,15 @@ pub async fn execute_flow<'a>(
                     match tree_opt {
                         None => (None, None, 1.0),
                         Some(tree) => match frame_opt {
-                            // No frame extracted: strict still wants a shot → live.
+                            // The recording has no frame for it (a short block's
+                            // encoder can stop before its first): the run asked
+                            // for pictures, so take the screen live.
                             None => {
-                                if ctx.a11y_level.forces_screenshot() {
-                                    let shot = crate::resolution::screenshot_bounded(driver)
-                                        .await
-                                        .ok()
-                                        .map(|s| s.data);
-                                    (Some(tree), shot, 1.0)
-                                } else {
-                                    (Some(tree), None, 1.0)
-                                }
+                                let shot = crate::resolution::screenshot_bounded(driver)
+                                    .await
+                                    .ok()
+                                    .map(|s| s.data);
+                                (Some(tree), shot, 1.0)
                             }
                             Some(frame) => {
                                 // Resolution ratio of the (cropped) frame vs the
@@ -2119,11 +2120,17 @@ fn iso8601_now() -> String {
 /// recording (which just stopped, so "now" ≈ its end — frames are end-anchored
 /// on that). Drains `deferred`. No-op (just clears) without a recording path.
 /// Failures are best-effort — a missing forensic frame must not fail a flow.
+///
+/// With `live`, a block that ended normally, the last frame falls back to a
+/// screenshot when the recording has none for it (an encoder can stop before
+/// its first frame in a short block): nothing has acted since that step, so
+/// the screen is still the one it left. Earlier frames have no such stand-in.
 async fn extract_deferred_trace_frames(
     recording_path: Option<&str>,
     deferred: &mut Vec<DeferredFrame>,
     device_dims: Option<(u32, u32)>,
     recording_end: Option<std::time::Instant>,
+    live: Option<&dyn PlatformDriver>,
     emit: &(dyn Fn(golem_events::EventKind) + Sync),
 ) {
     let Some(mp4) = recording_path else {
@@ -2135,15 +2142,22 @@ async fn extract_deferred_trace_frames(
     // our own ~800ms moov flush + adb pull and rewind every frame into the
     // prior motion. Fall back to now only if it wasn't supplied.
     let stop = recording_end.unwrap_or_else(std::time::Instant::now);
-    for frame in deferred.drain(..) {
+    let last = deferred.len().saturating_sub(1);
+    for (i, frame) in deferred.drain(..).enumerate() {
         let before = stop.saturating_duration_since(frame.captured).as_secs_f64();
-        let written = crate::capture::write_recording_frame_png(
+        let mut written = crate::capture::write_recording_frame_png(
             std::path::Path::new(mp4),
             &frame.png,
             before,
             device_dims,
         )
         .await;
+        if let (Err(_), Some(driver), true) = (&written, live, i == last) {
+            written = match crate::resolution::screenshot_bounded(driver).await {
+                Ok(shot) => std::fs::write(&frame.png, shot.data).map_err(Into::into),
+                Err(e) => Err(e),
+            };
+        }
         if written.is_ok() {
             emit(trace_captured(
                 Some(frame.after_step),
@@ -2455,6 +2469,66 @@ mod tests {
     use crate::context::test_ctx;
     use golem_driver::MockPlatformDriver;
     use golem_element::{Bounds, Element};
+
+    // ── trace frames from a recording with none ─────────────────────
+
+    fn deferred(dir: &std::path::Path, after_step: u64) -> DeferredFrame {
+        DeferredFrame {
+            after_step,
+            png: dir.join(format!("{after_step}.png")),
+            tree: dir.join(format!("{after_step}.json")),
+            screen: golem_events::Rect {
+                x: 0,
+                y: 0,
+                width: 1,
+                height: 1,
+            },
+            captured: std::time::Instant::now(),
+        }
+    }
+
+    async fn traced_steps(
+        dir: &std::path::Path,
+        live: Option<&dyn PlatformDriver>,
+    ) -> Vec<Option<u64>> {
+        // A recording a short block stopped before its first frame: no frame
+        // comes out of it, as none comes out of a file that isn't there.
+        let mp4 = dir.join("empty.mp4");
+        let mut frames = vec![deferred(dir, 1), deferred(dir, 2)];
+        let emitted = std::sync::Mutex::new(Vec::new());
+        extract_deferred_trace_frames(
+            Some(&mp4.to_string_lossy()),
+            &mut frames,
+            None,
+            None,
+            live,
+            &|kind| {
+                if let golem_events::EventKind::TraceCaptured { after_step, .. } = kind {
+                    emitted.lock().expect("lock").push(after_step);
+                }
+            },
+        )
+        .await;
+        emitted.into_inner().expect("lock")
+    }
+
+    #[tokio::test]
+    async fn a_short_blocks_last_trace_frame_falls_back_to_the_screen() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let driver = MockPlatformDriver::new(empty_hierarchy());
+        assert_eq!(traced_steps(tmp.path(), Some(&driver)).await, [Some(2)]);
+        assert!(tmp.path().join("2.png").exists());
+        assert!(
+            !tmp.path().join("1.png").exists(),
+            "an earlier step's screen is gone, so it SHALL get no stand-in"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_failed_blocks_trace_frames_get_no_live_stand_in() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        assert!(traced_steps(tmp.path(), None).await.is_empty());
+    }
 
     // ── app-lifecycle budget ────────────────────────────────────────
 
