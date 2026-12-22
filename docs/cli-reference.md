@@ -337,10 +337,11 @@ golem config unset <KEY>           # remove the key, so its default applies
 | `mcp.headed` | `on`, `off` | `off` | Show the device and the browser of each `session_open` in windows. See [Watching a session](mcp.md#watching-a-session) |
 | `results.keep` | a whole number, 1 or more | no limit | Keep at most this many runs in `.golem/results/`. See [`golem results`](#golem-results) |
 | `results.max_age` | `90d`, `12h`, `30m`, or `off` | `90d` | Delete runs that started longer ago than this |
+| `viewer.on` | `on`, `off` | `off` | Print a URL to watch each run and session in a browser, and serve it for 30 minutes after it ends. See [`golem serve`](#golem-serve) |
 | `viewer.bind` | an address and port | `127.0.0.1:7777` | Where the run viewer listens. See [`golem serve`](#golem-serve) |
 | `viewer.token_ttl` | `7d`, `12h`, `30m` | `7d` | How long after a run started its URL keeps working, once the run has ended |
 
-`set` checks a value as golem checks it when it reads the file, and refuses it with the same message. The `viewer` settings apply from the next daemon start.
+`set` checks a value as golem checks it when it reads the file, and refuses it with the same message. `viewer.on` applies from the next run or session; `viewer.bind` and `viewer.token_ttl` from the next daemon start.
 
 **The MCP policy has two levels.** Yours, in `~/.golem/config.toml`, can make a class looser or stricter than its default. A project's `golem.toml` can have an `[mcp.policy]` too, which can only make it stricter; golem takes the stricter of the two. `golem config` never writes `golem.toml`: edit it by hand, as a reviewed change in the project. `show` prints the policy in three columns, yours, the project's and what applies here, and `set` says so when the project overrides the value you set. A change that makes the policy looser needs a terminal, so an LLM cannot easily loosen its own policy.
 

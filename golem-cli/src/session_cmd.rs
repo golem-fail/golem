@@ -290,6 +290,9 @@ pub(crate) fn note_text(reply: &serde_json::Value) -> Option<String> {
         if let Some(install) = r["install"].as_str() {
             out.push_str(&format!("install: {install}\n"));
         }
+        if let Some(url) = r["watch"].as_str() {
+            out.push_str(&format!("watch: {url}\n"));
+        }
         if let Some(flow) = r["flow"].as_str() {
             out.push_str(flow);
         }
@@ -376,6 +379,24 @@ mod tests {
         let mut quiet = reply.clone();
         quiet["result"]["install"] = serde_json::Value::Null;
         assert!(!note_text(&quiet).expect("opened").contains("install:"));
+        assert!(!text.contains("watch:"), "{text}");
+    }
+
+    #[test]
+    fn an_open_with_the_viewer_on_says_where_to_watch() {
+        let reply = serde_json::json!({ "result": {
+            "opened": true,
+            "device": "ios/iPhone 17",
+            "udid": "U",
+            "bundle": "com.example.app",
+            "seed": 1,
+            "watch": "http://127.0.0.1:7777/01mab/",
+        }});
+        let text = note_text(&reply).expect("opened");
+        assert!(
+            text.contains("\nwatch: http://127.0.0.1:7777/01mab/\n"),
+            "{text}"
+        );
     }
 
     #[test]

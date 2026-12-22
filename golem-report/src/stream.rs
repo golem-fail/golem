@@ -229,6 +229,15 @@ fn fmt_step_path(global: u64, block: &(String, u32), local: usize, use_color: bo
 /// Render a subsystem tag like `[plan]` / `[devices]` / `[install …]` in a
 /// fixed colour. Lets the eye scan the left margin to tell apart setup-phase
 /// concerns. No-color path returns the tag verbatim.
+/// The header line that says where to watch the run.
+fn watch_line(url: &str, use_color: bool) -> String {
+    if use_color {
+        format!("{DIM}   watch:{RESET} \x1b]8;;{url}\x1b\\{url}\x1b]8;;\x1b\\")
+    } else {
+        format!("   watch: {url}")
+    }
+}
+
 fn tag(label: &str, color: &str, use_color: bool) -> String {
     if use_color {
         format!("{color}{label}{RESET}")
@@ -307,6 +316,9 @@ pub async fn stream_human(
     let mut current_slot: HashMap<String, usize> = HashMap::new();
     let mut next_slot: usize = 0;
     let mut prefix_width: usize = 1;
+    // The viewer's URL comes before the plan, and is shown under its header.
+    let mut watch_url: Option<String> = None;
+    let mut planned = false;
     // Track current block per device
     let mut current_blocks: HashMap<String, (String, u32)> = HashMap::new();
     // Track in-flight step (action + selector + local index) per device so
@@ -364,6 +376,10 @@ pub async fn stream_human(
                     eprintln!("{ts}{tag_str} {w}");
                 }
             }
+            EventKind::WatchUrl { url } if planned => {
+                eprintln!("{ts}{}", watch_line(url, use_color));
+            }
+            EventKind::WatchUrl { url } => watch_url = Some(url.clone()),
             EventKind::SuitePlanned {
                 flow_runs,
                 install_entries,
@@ -389,6 +405,10 @@ pub async fn stream_human(
                     "device slots"
                 };
                 eprintln!("{ts}{kw} {n_flows} {flow_word} across {n_devs} {dev_word}");
+                planned = true;
+                if let Some(url) = watch_url.take() {
+                    eprintln!("{ts}{}", watch_line(&url, use_color));
+                }
 
                 // Verbose adds the diagnostic plan + install matrix dump.
                 if verbose {
@@ -1465,6 +1485,16 @@ mod tests {
     }
 
     // 10. keyword: no-color path left-pads label to 4 chars.
+    #[test]
+    fn watch_line_names_the_url_and_links_it_in_colour() {
+        let url = "http://127.0.0.1:7777/01mab/";
+        assert_eq!(
+            watch_line(url, false),
+            "   watch: http://127.0.0.1:7777/01mab/"
+        );
+        assert!(watch_line(url, true).contains("\x1b]8;;http://127.0.0.1:7777/01mab/\x1b\\"));
+    }
+
     #[test]
     fn keyword_no_color_left_pads_to_four() {
         assert_eq!(
