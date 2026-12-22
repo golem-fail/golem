@@ -384,6 +384,7 @@ pub async fn stream_human(
                 flow_runs,
                 install_entries,
                 device_availability,
+                ..
             } => {
                 // Set the decimal width for flow-prefix lines based on
                 // the total FlowRun count for this suite. Stays fixed

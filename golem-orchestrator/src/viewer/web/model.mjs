@@ -85,6 +85,12 @@ const HANDLERS = {
       if (cut > 0) run.target = m[2].slice(cut + 2).replace(/\s+apps=\[.*\]$/, "");
     }
     model.suite.planned = body.flow_runs ?? [];
+    // Each flow's name and repeat as it will start, for its chart before then.
+    (body.flows ?? []).forEach((flow, i) => {
+      const run = runFor(model, i + 1);
+      run.flowName ??= flow.name;
+      run.repeat ??= flow.repeat ?? null;
+    });
   },
 
   SuiteFinished(model, _device, body) {
@@ -306,6 +312,8 @@ function runFor(model, key) {
       label: null,
       name: null,
       flowName: null,
+      // Its repeat, from the plan, until a lane says.
+      repeat: null,
       target: null,
       path: null,
       lanes: [],
@@ -444,6 +452,17 @@ export function span(start, end, from, to, now) {
 /** A lane's `--trace` frames, in step order. */
 export function frames(lane) {
   return [...lane.frames.values()].sort((a, b) => a.afterStep - b.afterStep);
+}
+
+/** The steps of the running block that have not run yet, from the flow's
+ * chart: what the flow file says comes after the running step. */
+export function pendingSteps(lane, chart) {
+  if (lane.status !== "running" || !chart) return [];
+  const last = lane.steps.get(lane.lastStep);
+  const block = last && lane.blocks[last.blockAt];
+  const steps = block && block.index !== null ? chart.blocks[block.index]?.steps : null;
+  if (!steps || last.inBlock === null) return [];
+  return steps.slice(last.inBlock + 1);
 }
 
 /** The frame showing the screen step `n` acted on: the latest before it. */
@@ -739,6 +758,8 @@ export function summary(model) {
     key: run.key,
     label: run.label,
     target: run.target,
+    flow: run.flowName,
+    repeat: run.repeat,
     status: runStatus(model, run),
     failure: failureSummary(failure(model, run)),
     reason: run.unrun?.reason ?? null,

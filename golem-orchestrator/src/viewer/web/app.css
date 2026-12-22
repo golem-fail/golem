@@ -1292,3 +1292,118 @@ button.step-row:hover {
 .toml-line.picked {
   background: var(--pick);
 }
+
+/* ---- while the run goes ---- */
+
+/* A step's length is not known while it runs: the bar travels, not fills. */
+.track .fill.indeterminate {
+  left: 0;
+  width: 35%;
+  background: var(--run);
+  animation: indeterminate 1.5s ease-in-out infinite;
+}
+@keyframes indeterminate {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(290%);
+  }
+}
+/* The line under the running step: what runs now, or what a session waits for. */
+.now-line {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  padding: 0.1rem 0 0.1rem 2.2rem;
+  font-size: 0.82rem;
+  color: var(--soft);
+}
+.now-line > span:first-child {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--run);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+.now-line.idle > span:first-child {
+  background: var(--soft);
+  animation: none;
+}
+.step.pending {
+  opacity: 0.5;
+}
+.live-dot {
+  display: inline-block;
+  width: 0.45rem;
+  height: 0.45rem;
+  margin-left: 0.4rem;
+  border-radius: 50%;
+  background: var(--run);
+  vertical-align: middle;
+  animation: pulse 1.4s ease-in-out infinite;
+}
+@keyframes pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+.thumb.waiting {
+  justify-content: center;
+  border: 2px dashed var(--line-strong);
+  background: none;
+}
+.thumb-wait {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  font-size: 1rem;
+  animation: pulse 1.4s ease-in-out infinite;
+}
+/* A short dash that travels round the running block's border. */
+.flowchart .block.running rect.sweep {
+  fill: none;
+  stroke: color-mix(in srgb, var(--run) 30%, white);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 14 86;
+  animation: sweep 2.4s linear infinite;
+}
+@keyframes sweep {
+  to {
+    stroke-dashoffset: -100;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .track .fill.indeterminate,
+  .now-line > span:first-child,
+  .live-dot,
+  .thumb-wait,
+  .flowchart .block.running rect.sweep {
+    animation: none;
+  }
+}
+.video-wait {
+  display: grid;
+  place-items: center;
+  align-content: center;
+  aspect-ratio: 9 / 16;
+  max-height: 22rem;
+  border: 2px dashed var(--line-strong);
+  border-radius: 0.5rem;
+  text-align: center;
+  font-size: 0.85rem;
+}
+.rec-dot {
+  width: 0.6rem;
+  height: 0.6rem;
+  margin-bottom: 0.4rem;
+  border-radius: 50%;
+  background: var(--fail);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .rec-dot {
+    animation: none;
+  }
+}
