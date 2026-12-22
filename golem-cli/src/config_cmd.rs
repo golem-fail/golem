@@ -18,15 +18,17 @@ enum Fixed {
     Headed,
     Keep,
     MaxAge,
+    On,
     Bind,
     TokenTtl,
 }
 
 impl Fixed {
-    const ALL: [Fixed; 5] = [
+    const ALL: [Fixed; 6] = [
         Fixed::Headed,
         Fixed::Keep,
         Fixed::MaxAge,
+        Fixed::On,
         Fixed::Bind,
         Fixed::TokenTtl,
     ];
@@ -36,6 +38,7 @@ impl Fixed {
             Fixed::Headed => "mcp.headed",
             Fixed::Keep => "results.keep",
             Fixed::MaxAge => "results.max_age",
+            Fixed::On => "viewer.on",
             Fixed::Bind => "viewer.bind",
             Fixed::TokenTtl => "viewer.token_ttl",
         }
@@ -44,7 +47,7 @@ impl Fixed {
     /// What the setting takes, for the menu's prompt.
     fn takes(self) -> &'static str {
         match self {
-            Fixed::Headed => "on or off",
+            Fixed::Headed | Fixed::On => "on or off",
             Fixed::Keep => "a whole number of runs, 1 or more",
             Fixed::MaxAge => "d, h or m (\"90d\"), or \"off\"",
             Fixed::Bind => "an address and port (\"127.0.0.1:7777\")",
@@ -161,6 +164,7 @@ impl Values {
     fn show(&self, key: &Key) -> String {
         match key {
             Key::Fixed(Fixed::Headed) => on_off(self.headed).to_string(),
+            Key::Fixed(Fixed::On) => on_off(self.viewer.on).to_string(),
             Key::Fixed(Fixed::Keep) => self
                 .limits
                 .keep
@@ -202,6 +206,10 @@ impl Values {
                 ),
                 None => "no run is deleted for its age".into(),
             },
+            Key::Fixed(Fixed::On) if self.viewer.on => {
+                "each run and session prints a URL to watch it in a browser".into()
+            }
+            Key::Fixed(Fixed::On) => "runs and sessions print no URL to watch them".into(),
             Key::Fixed(Fixed::Bind) => match self.viewer.bind {
                 Some(a) if !a.ip().is_loopback() => {
                     format!("other machines can open run URLs over plain HTTP, {restart}")
@@ -264,10 +272,10 @@ impl Settings {
     /// golem refuses leaves the settings as they were.
     fn set(&mut self, key: &Key, raw: &str) -> Result<()> {
         let value: toml_edit::Value = match key {
-            Key::Fixed(Fixed::Headed) => match raw {
+            Key::Fixed(f @ (Fixed::Headed | Fixed::On)) => match raw {
                 "on" => true.into(),
                 "off" => false.into(),
-                other => bail!("headed is on or off, not {other:?}"),
+                other => bail!("{} is on or off, not {other:?}", f.key()),
             },
             // Written as text when it is not a number, so the reader names
             // what is wrong with it.
@@ -466,7 +474,7 @@ fn render_show(settings: &Settings, project: Option<&Project>, applies: &Policy)
     for (title, keys) in [
         ("Sessions", &[Fixed::Headed][..]),
         ("Results", &[Fixed::Keep, Fixed::MaxAge][..]),
-        ("Viewer", &[Fixed::Bind, Fixed::TokenTtl][..]),
+        ("Viewer", &[Fixed::On, Fixed::Bind, Fixed::TokenTtl][..]),
     ] {
         out.push_str(&format!("{title}\n"));
         for f in keys {
@@ -680,7 +688,7 @@ fn edit(
     use dialoguer::{Input, Select};
     let key = Key::Fixed(f);
     let default = defaults.show(&key);
-    if f == Fixed::Headed {
+    if matches!(f, Fixed::Headed | Fixed::On) {
         let items = [
             "on".to_string(),
             "off".to_string(),
@@ -688,13 +696,18 @@ fn edit(
         ];
         let current = if !settings.is_set(&key) {
             2
-        } else if settings.values()?.headed {
+        } else if settings.values()?.show(&key) == "on" {
             0
         } else {
             1
         };
+        let prompt = if f == Fixed::Headed {
+            "mcp.headed — show session_open's device and browser in windows"
+        } else {
+            "viewer.on — print a URL to watch each run and session in a browser"
+        };
         let pick = Select::with_theme(theme)
-            .with_prompt("mcp.headed — show session_open's device and browser in windows")
+            .with_prompt(prompt)
             .items(&items)
             .default(current)
             .interact()?;
@@ -817,6 +830,7 @@ mod tests {
             ("results.keep", "50", "50", "no limit"),
             ("results.max_age", "12h", "12h", "90d"),
             ("results.max_age", "off", "off", "90d"),
+            ("viewer.on", "on", "on", "off"),
             (
                 "viewer.bind",
                 "0.0.0.0:7000",
@@ -903,7 +917,7 @@ mod tests {
     #[test]
     fn an_unknown_key_names_every_setting() {
         for (key, message) in [
-            ("results.kept", "no setting results.kept. Settings: mcp.headed, mcp.policy.<class>, mcp.policy.actions.<action>, results.keep, results.max_age, viewer.bind, viewer.token_ttl"),
+            ("results.kept", "no setting results.kept. Settings: mcp.headed, mcp.policy.<class>, mcp.policy.actions.<action>, results.keep, results.max_age, viewer.on, viewer.bind, viewer.token_ttl"),
             ("mcp.policy.nope", "\"nope\" is not an action class"),
             ("mcp.policy.actions.nope", "\"nope\" is not an action"),
         ] {

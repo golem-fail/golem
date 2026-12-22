@@ -359,6 +359,12 @@ pub enum EventKind {
         warnings: Vec<String>,
     },
 
+    /// The run viewer shows this run at `url`, as it goes and after.
+    /// Sent before `SuitePlanned` when `viewer.on` is set.
+    WatchUrl {
+        url: String,
+    },
+
     SuitePlanned {
         /// One line per FlowRun, e.g. `#1 tap.test: ios/v18 apps=[app]`.
         flow_runs: Vec<String>,

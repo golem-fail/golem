@@ -58,6 +58,9 @@ pub struct OpenRequest {
     /// Where the session's token is indexed for the run viewer; none in
     /// tests.
     pub runs: Option<Arc<crate::viewer::Runs>>,
+    /// The run viewer, which shows the session with `viewer.on`; none in
+    /// tests.
+    pub viewer: Option<Arc<crate::viewer::server::Viewer>>,
     /// Show the device and the browser in windows, for someone watching.
     pub headed: bool,
     /// The `[[apps]]` profile to use, as `golem run --profile`.
@@ -489,6 +492,8 @@ pub enum OpResult {
         /// What the open did about installing the app, or why the build
         /// on the device may be old.
         install: Option<String>,
+        /// The URL that shows the session in a browser, with `viewer.on`.
+        watch: Option<String>,
     },
     /// The operation could not run, or the driver failed under it.
     Failed(String),
@@ -602,6 +607,16 @@ struct Record {
     log: Arc<Mutex<Option<golem_report::event_log::EventLog>>>,
     _lock: Option<golem_report::history::RunLock>,
     _live: Option<crate::viewer::LiveRun>,
+    /// The viewer that shows the session, and its token, with `viewer.on`.
+    watched: Option<(Arc<crate::viewer::server::Viewer>, String)>,
+}
+
+impl Drop for Record {
+    fn drop(&mut self) {
+        if let Some((viewer, token)) = &self.watched {
+            viewer.detach(std::slice::from_ref(token), crate::viewer::AFTER_RUN);
+        }
+    }
 }
 
 impl Record {
@@ -645,6 +660,7 @@ impl Record {
             log: Arc::new(Mutex::new(log)),
             _lock: Some(lock),
             _live: live,
+            watched: None,
         }
     }
 
@@ -1314,7 +1330,18 @@ async fn open(
         .then(|| Work::from_parts(stub_parts(req.project_root.clone())));
     #[cfg(not(debug_assertions))]
     let stubbed: Option<Work> = None;
-    let record = Record::begin(&req.project_root, req.runs.as_ref());
+    let mut record = Record::begin(&req.project_root, req.runs.as_ref());
+    let watch = match &req.viewer {
+        Some(viewer) => {
+            crate::ipc::watch(viewer, record._live.as_ref())
+                .await
+                .map(|(url, token)| {
+                    record.watched = Some((viewer.clone(), token));
+                    url
+                })
+        }
+        None => None,
+    };
     let result = match stubbed {
         Some(work) => Ok((work, None, None)),
         None => match req.flow.clone() {
@@ -1359,6 +1386,7 @@ async fn open(
                 flow: flow_report,
                 seed: work.rng.seed(),
                 install,
+                watch,
             };
             held.hold(format!("{} ({})", work.device.name, work.device.udid));
             work.slot = Some(held);
@@ -4441,6 +4469,7 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
                 stub: false,
                 install: InstallMode::Auto,
                 runs: None,
+                viewer: None,
                 headed: false,
                 profile: None,
             },
@@ -4512,6 +4541,7 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
             stub: false,
             install,
             runs: None,
+            viewer: None,
             headed: false,
             profile: None,
         }
@@ -4847,6 +4877,7 @@ steps = [ {{ action = "bash", run = "touch {marker}" }} ]
             stub: true,
             install: InstallMode::Auto,
             runs: None,
+            viewer: None,
             headed: false,
             profile: None,
         }

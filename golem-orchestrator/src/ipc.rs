@@ -686,6 +686,7 @@ async fn handle_client(stream: UnixStream, shared: &ServerShared) {
                                 slots: shared.session_slots.clone(),
                                 sessions: shared.active_sessions.clone(),
                                 runs: shared.runs.clone(),
+                                viewer: shared.viewer.clone(),
                             },
                             shared.named.clone(),
                             writer.clone(),
@@ -939,6 +940,37 @@ fn begin_viewer_run(
                 "  [orchestrator] could not write the run's token in {}: {e}",
                 output_dir.display()
             );
+            None
+        }
+    }
+}
+
+/// With `viewer.on`, start the viewer and return the URL that shows `run`,
+/// and its token.
+pub(crate) async fn watch(
+    viewer: &crate::viewer::server::Viewer,
+    run: Option<&crate::viewer::LiveRun>,
+) -> Option<(String, String)> {
+    let run = run?;
+    let on = crate::viewer::user_config_path()
+        .and_then(|path| crate::viewer::Config::read(&path))
+        .map_or_else(
+            |e| {
+                eprintln!("  [viewer] {e:#}");
+                false
+            },
+            |config| config.on,
+        );
+    if !on {
+        return None;
+    }
+    match viewer.start().await {
+        Ok(started) => Some((
+            format!("{}/{}/", started.base_url, run.token()),
+            run.token().to_string(),
+        )),
+        Err(e) => {
+            eprintln!("  [viewer] could not start: {e:#}");
             None
         }
     }
@@ -1317,6 +1349,14 @@ async fn handle_submit(
         }
     });
 
+    let watched = watch(&shared.viewer, _live_run.as_ref()).await;
+    if let Some((url, _)) = &watched {
+        fwd_tx.emit(
+            golem_events::DeviceId("suite".into()),
+            golem_events::EventKind::WatchUrl { url: url.clone() },
+        );
+    }
+
     let config = SuiteConfig {
         platform: platform_override,
         seed,
@@ -1398,6 +1438,11 @@ async fn handle_submit(
     let include_junit = cfg["include_junit"].as_bool().unwrap_or(false);
 
     let result = golem_common::diag::scope(diag_scope, runner.run_suite(&paths)).await;
+    if let Some((_, token)) = &watched {
+        shared
+            .viewer
+            .detach(std::slice::from_ref(token), crate::viewer::AFTER_RUN);
+    }
     // Drop the runner (and its forwarder sender) to close the event stream.
     drop(runner);
     diag_tx.lock().unwrap_or_else(|e| e.into_inner()).take();

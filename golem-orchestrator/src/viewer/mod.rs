@@ -16,6 +16,10 @@ use anyhow::{bail, Context, Result};
 use golem_report::history;
 use golem_report::run_index::{self, Index};
 
+/// How long a run is served after it ends, with `viewer.on`, once no tab
+/// shows it: as long as `golem serve --detach` serves one by default.
+pub const AFTER_RUN: Duration = Duration::from_secs(1800);
+
 /// `~/.golem/config.toml`, or the file `GOLEM_CONFIG` names.
 pub fn user_config_path() -> Result<PathBuf> {
     if let Some(path) = std::env::var_os("GOLEM_CONFIG") {
@@ -36,6 +40,8 @@ pub fn index_path(socket: &Path) -> PathBuf {
 /// has no say: a cloned repo must not expose the machine's devices.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
+    /// Whether each run and session starts the server and prints its URL.
+    pub on: bool,
     /// The address the server listens on; loopback when unset.
     pub bind: Option<SocketAddr>,
     /// How long after its start a finished run's token stays valid.
@@ -45,6 +51,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            on: false,
             bind: None,
             token_ttl: run_index::DEFAULT_TTL,
         }
@@ -76,9 +83,14 @@ impl Config {
             bail!("[viewer] is a table");
         };
         for key in viewer.keys() {
-            if key != "bind" && key != "token_ttl" {
-                bail!("unknown key {key:?}; [viewer] takes bind and token_ttl");
+            if !["on", "bind", "token_ttl"].contains(&key.as_str()) {
+                bail!("unknown key {key:?}; [viewer] takes on, bind and token_ttl");
             }
+        }
+        match viewer.get("on") {
+            None => {}
+            Some(toml::Value::Boolean(on)) => config.on = *on,
+            Some(other) => bail!("on is true or false, not {other}"),
         }
         match viewer.get("bind") {
             None => {}
@@ -393,18 +405,21 @@ mod tests {
     }
 
     #[test]
-    fn viewer_config_reads_bind_and_token_ttl_and_rejects_the_rest() {
+    fn viewer_config_reads_on_bind_and_token_ttl_and_rejects_the_rest() {
         let parse = |text: &str| Config::from_table(&text.parse::<toml::Table>().expect("toml"));
         assert_eq!(parse("").expect("empty"), Config::default());
         assert_eq!(
-            parse("[viewer]\nbind = \"0.0.0.0:7777\"\ntoken_ttl = \"12h\"\n").expect("set"),
+            parse("[viewer]\non = true\nbind = \"0.0.0.0:7777\"\ntoken_ttl = \"12h\"\n")
+                .expect("set"),
             Config {
+                on: true,
                 bind: Some("0.0.0.0:7777".parse().expect("addr")),
                 token_ttl: Duration::from_secs(12 * 60 * 60),
             }
         );
         for bad in [
             "[viewer]\nport = 1\n",
+            "[viewer]\non = \"yes\"\n",
             "[viewer]\nbind = \"localhost\"\n",
             "[viewer]\ntoken_ttl = \"off\"\n",
             "[viewer]\ntoken_ttl = 7\n",

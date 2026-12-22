@@ -423,6 +423,14 @@ That writes `[mcp] headed = true` in `~/.golem/config.toml`. The setting belongs
 
 An emulator that is already running without a window stays hidden. Before the session opens, stop it so that golem boots it with a window, or start it yourself from Android Studio. `golem run`, CI and other clients of the daemon keep running hidden.
 
+To follow a session in a browser instead, with its steps, screens and recordings, turn on the run viewer:
+
+```bash
+golem config set viewer.on on
+```
+
+Each `session_open` then answers with a `watch:` line, the URL of the session in the run viewer, and `golem run` prints one under its header. golem serves the session or run for 30 minutes after it ends, longer while a tab shows it.
+
 ## The step notation
 
 A step is one TOML inline table on one line. It is the same text as a step in a flow file:

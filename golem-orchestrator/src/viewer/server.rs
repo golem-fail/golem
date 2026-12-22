@@ -223,6 +223,14 @@ impl Viewer {
     }
 }
 
+impl std::fmt::Debug for Viewer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Viewer")
+            .field("bind", &self.bind)
+            .finish_non_exhaustive()
+    }
+}
+
 impl Drop for Viewer {
     fn drop(&mut self) {
         if let Some(b) = self.bound.get_mut().take() {

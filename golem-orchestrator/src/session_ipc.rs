@@ -112,6 +112,7 @@ pub(crate) struct Resources {
     pub sessions: Arc<std::sync::atomic::AtomicU64>,
     /// Each run's token, for the run viewer.
     pub runs: Arc<crate::viewer::Runs>,
+    pub viewer: Arc<crate::viewer::server::Viewer>,
 }
 
 /// Answer one `session_*` message in its own task.
@@ -272,6 +273,7 @@ async fn open(msg: &serde_json::Value, home: &Home, resources: &Resources) -> se
         slots,
         sessions,
         runs,
+        viewer,
     } = resources;
     // Held until the new session is in place, so two opens cannot race.
     let mut conn_slot = None;
@@ -350,6 +352,7 @@ async fn open(msg: &serde_json::Value, home: &Home, resources: &Resources) -> se
             profile: msg["profile"].as_str().map(str::to_string),
             install,
             runs: Some(runs.clone()),
+            viewer: Some(viewer.clone()),
         },
         resource_mgr.clone(),
         install_cache.clone(),
@@ -637,8 +640,10 @@ pub(crate) fn outcome_json(o: &Outcome) -> serde_json::Value {
             flow,
             seed,
             install,
+            watch,
         } => serde_json::json!({
             "opened": true,
+            "watch": watch,
             "device": device,
             "udid": udid,
             "bundle": bundle,
