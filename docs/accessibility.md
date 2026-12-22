@@ -48,8 +48,7 @@ reason, so the pixel checks (and an annotated image) often come for free:
   live screenshot. So `relaxed`/`critical` gain the contrast and pixel-text
   checks for free, and `strict` reuses the frame instead of re-shooting. A
   recording frame is **resolution-adaptive**: at full resolution it's
-  indistinguishable from a live shot (and carries *no* tree↔screenshot timing
-  drift, since frame and tree are taken at the same instant), so it's barely
+  indistinguishable from a live shot, so it's barely
   de-rated; if the device's encoder recorded at a reduced resolution, findings
   are de-rated more steeply (see [Confidence](#confidence)). If a frame is too
   low-resolution for the thorough checks, `strict` falls back to a clean live
@@ -106,11 +105,11 @@ By default findings are **warnings only** and never fail a run; set
 |-------|----------|------------|------|
 | `missing_label` | Error | — | Actionable control with no text or accessibility label anywhere in its subtree. An identifier (iOS `accessibilityIdentifier`, Android `resource-id`) is not a label, because screen readers do not announce it. |
 | `touch_target_too_small` | Error / Warning | — | Min dimension below the dp threshold (see below). |
-| `text_too_small` | Warning | box: — · glyphs: `strict` | Two passes: the **box** height below the min dp (certain, all levels), plus a `strict` **pixel** pass estimating glyph size to catch small text in a tall/padded/multi-line box. See the note below. |
+| `text_too_small` | Warning | box: — · glyphs: needed | Two passes: the **box** height below the min dp (certain, all levels), plus a **pixel** pass, when there is a screenshot, estimating glyph size to catch small text in a tall/padded/multi-line box. See the note below. |
 | `duplicate_labels` | Warning | — | Sibling controls sharing identical visible text — a screen reader can't tell them apart. |
 | `overlapping_interactive` | Warning | — | Sibling controls with overlapping bounds (coincident / wrapper-enclosed pairs excluded). |
 | `occluded_element` | Warning | — | Actionable control whose tap target is majority-covered by an overlay (from the hit-test's reachable points). Fully-covered controls are already dropped from the visible tree; this catches the *partial* case. |
-| `low_contrast` | Error / Warning | `strict` | Text/background WCAG contrast below threshold. Heuristic — carries a confidence score. |
+| `low_contrast` | Error / Warning | needed | Text/background WCAG contrast below threshold. Heuristic — carries a confidence score. |
 
 ### Thresholds by level
 
@@ -142,7 +141,7 @@ is non-compliant.
   These come straight from bounds, structure, and the hit-test, so there's
   nothing to be unsure about.
 - **Heuristic checks score lower when the read is uncertain** — the two that
-  measure pixels from the screenshot: contrast, and the `strict` pixel pass for
+  measure pixels from the screenshot: contrast, and the pixel pass for
   `text_too_small` (estimating glyph size in a tall/padded box the box-height
   check can't see). Placeholder hint text, busy backgrounds, and borderline
   measurements pull the score down.
@@ -150,13 +149,13 @@ is non-compliant.
   pixels came from a recording frame rather than a live capture, its heuristic
   confidence is scaled down: negligibly at full resolution, more steeply the
   further the recording was downscaled below the device's native resolution
-  (compression plus fewer pixels per glyph make the read less certain). The
-  curve is convex — a drop near full resolution barely matters, a drop near the
-  cutoff bites hard. Deterministic findings are never affected.
+  (compression plus fewer pixels per glyph make the read less certain).
+  Deterministic findings are never affected.
 
 **Level defaults.** Each level sets a default `a11y_min_confidence`: `relaxed` and
-`critical` default to **`1.0`** (they run no heuristic checks, so out of the box
-there's zero heuristic noise), `strict` defaults to **`0.5`**. Precedence (highest
+`critical` default to **`1.0`**, so out of the box they show only certain
+findings: the contrast and pixel-text findings a recording frame gives them are
+heuristic and hidden until you lower it. `strict` defaults to **`0.5`**. Precedence (highest
 first): the CLI `--a11y-min-confidence` flag, then `[flow.options]`/`[options]
 .a11y_min_confidence`, then the level default — set `0.0` to see everything, a
 higher value to keep only confident findings.
@@ -252,16 +251,12 @@ tool (`exiftool`, `pngcheck`) sees the same chunks:
 
 - **`text_too_small` runs in two passes.** First a *certain* box-height check
   (all levels, no screenshot): if the box is too short the text definitely is —
-  no false positives. At **`strict`** a second *pixel* pass estimates the glyph
-  size from the screenshot (cap-line/x-height of the tallest line) to catch
-  small text inside a tall box — padding or multi-line — that the box-height
-  pass can't see. The pixel pass is heuristic (`confidence < 1`) and the em
-  estimate is biased *large*, so it favours the odd missed case over flagging
-  normal text: the true font size can't always be known from pixels, and a
-  false positive that drowns real findings in noise is worse than a false
-  negative.
-- **`low_contrast` is heuristic.** It isolates the glyph band and the ink colour
-  from the screenshot; complex backgrounds (gradients, photos) are skipped as
+  no false positives. When the audit has a screenshot (always at **`strict`**,
+  from a recording at the other levels), a second *pixel* pass estimates the
+  glyph size from it to catch small text inside a tall box — padding or
+  multi-line — that the box-height pass can't see. The pixel pass is heuristic (`confidence < 1`) and errs
+  toward missing a borderline case rather than flagging normal text.
+- **`low_contrast` is heuristic.** Complex backgrounds (gradients, photos) are skipped as
   undetermined. Trust the confidence score and `a11y_min_confidence`.
 - **Webview vs native occlusion.** In webviews Golem knows exactly what's painted
   on top (via the DOM hit-test), so occluded text is reliably skipped. Native

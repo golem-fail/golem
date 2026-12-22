@@ -1,13 +1,13 @@
 ### Coverage Strategies
 <!-- summary: How multi-valued device axes expand into runs: smart, min and more -->
 
-`coverage` in [Flow Options](#flow-options) controls how multi-valued `[[flow.apps.devices]]` axes expand into FlowRuns.
+`coverage` in [Flow Options](#flow-options) controls how multi-valued `[[flow.apps.devices]]` axes expand into runs.
 
 | Strategy | Behaviour |
 |---|---|
 | `smart` (default) | Ticks every axis value, and uses more devices when they are free. |
 | `min` | Fewest devices that tick every axis value. Every planned run runs. |
-| `full` | Cartesian product — one FlowRun per (os × type × …) combination. Use when every combo needs independent validation. |
+| `full` | Cartesian product — one run per (os × type × …) combination. Use when every combo needs independent validation. |
 | `one` | The first successful run ends the group. Local smoke testing. Tolerates underspec (`ios:latest:2` with only one version available). |
 
 **Two ways to write device constraints**, with different meanings:

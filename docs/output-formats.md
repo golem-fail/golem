@@ -75,7 +75,7 @@ flow, not of the step, and is already on the flow's own line.
 
 Steps in a block that never ran at all — excluded by a `where` clause, jumped
 over by `--start`, or in an unreached branch target — do not appear in the
-report as skipped steps. They emit no events, so there is nothing to annotate.
+report as skipped steps.
 
 ### Rerun failed flows
 

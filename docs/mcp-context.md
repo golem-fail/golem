@@ -1334,7 +1334,7 @@ Terminate the app's process. The next `launch` starts it fresh. Without `app`, t
 
 </details>
 
-<details><summary><code>help("act", "clear_data")</code> · clear_data — Clear app data · 1337 chars</summary>
+<details><summary><code>help("act", "clear_data")</code> · clear_data — Clear app data · 1295 chars</summary>
 
 Source: [src/actions-reference/40-app-lifecycle/40-clear_data.md](src/actions-reference/40-app-lifecycle/40-clear_data.md)
 
@@ -1351,10 +1351,10 @@ iOS: simulator only; gate on `_hardware`. Android works on emulators and physica
 
 What it resets:
 
-| | Android (`pm clear`) | iOS simulator |
+| | Android | iOS simulator |
 |---|---|---|
 | App files, cache, preferences | yes | yes: the data container, WebKit storage included |
-| Runtime permissions | yes, notifications included | camera, photos, location, tracking and the other privacy grants (`simctl privacy reset all`) |
+| Runtime permissions | yes, notifications included | camera, photos, location, tracking and the other privacy grants |
 | Notification permission | yes | **no**: iOS keeps it outside the app's privacy grants |
 | Keychain, app-group containers | n/a | no |
 
@@ -3288,7 +3288,7 @@ Source: [src/test-structure/30-step/20-options.md](src/test-structure/30-step/20
 
 </details>
 
-<details><summary><code>help("flow", "timeout-multipliers")</code> · Timeout Multipliers · 1471 chars</summary>
+<details><summary><code>help("flow", "timeout-multipliers")</code> · Timeout Multipliers · 1413 chars</summary>
 
 Source: [src/test-structure/30-step/30-timeout-multipliers.md](src/test-structure/30-step/30-timeout-multipliers.md)
 
@@ -3305,7 +3305,7 @@ Each action has a built-in multiplier applied to the base timeout (`step_timeout
 | 5x | 25s | `launch`, `stop` |
 | 6x | 30s | `get_http`, `post_http`, `put_http`, `patch_http`, `delete_http`, `open_link`, `create_inbox` |
 | 8x | 40s | `scroll` (12x with `within`) |
-| 11x | 55s | `launch` whose `permissions` set `notifications` (on iOS, golem restarts its companion after setting them) |
+| 11x | 55s | `launch` whose `permissions` set `notifications` |
 | 48x | 240s | `await_email` |
 
 The `auto_scroll = true` option sets 8x on any action (12x with `within`).
@@ -3383,7 +3383,7 @@ Three ways to share pieces across flows, by what they contain:
 
 </details>
 
-<details><summary><code>help("flow", "lifecycle")</code> · Lifecycle: Setup &amp; Teardown · 1055 chars</summary>
+<details><summary><code>help("flow", "lifecycle")</code> · Lifecycle: Setup &amp; Teardown · 1002 chars</summary>
 
 Source: [src/test-structure/60-lifecycle.md](src/test-structure/60-lifecycle.md)
 
@@ -3400,7 +3400,7 @@ Source: [src/test-structure/60-lifecycle.md](src/test-structure/60-lifecycle.md)
 
 Any additional setup you need (e.g. creating a user) is just normal steps, or a mixin (help("flow", "reuse")) if shared.
 
-**Subflows** never re-build or re-install (that layer isn't re-entered for a `run_flow` child), but the child **does** re-run `app_lifecycle` with *its own* setting — which is why reusable subflows set `app_lifecycle = "manual"` to inherit the parent's running app.
+**Subflows** never re-build or re-install, but the child **does** re-run `app_lifecycle` with *its own* setting — which is why reusable subflows set `app_lifecycle = "manual"` to inherit the parent's running app.
 
 Cleanup after the flow belongs in Teardown (help("flow", "teardown")).
 ```
@@ -3691,20 +3691,20 @@ Items (help("flow", item)):
 - auto-boot: golem boots a matching shut-down device; headless on Android
 ````
 
-<details><summary><code>help("flow", "coverage")</code> · Coverage Strategies · 2379 chars</summary>
+<details><summary><code>help("flow", "coverage")</code> · Coverage Strategies · 2371 chars</summary>
 
 Source: [src/test-structure/120-devices/10-coverage.md](src/test-structure/120-devices/10-coverage.md)
 
 ````text
 ### Coverage Strategies
 
-`coverage` in Flow Options (help("flow", "flow/options")) controls how multi-valued `[[flow.apps.devices]]` axes expand into FlowRuns.
+`coverage` in Flow Options (help("flow", "flow/options")) controls how multi-valued `[[flow.apps.devices]]` axes expand into runs.
 
 | Strategy | Behaviour |
 |---|---|
 | `smart` (default) | Ticks every axis value, and uses more devices when they are free. |
 | `min` | Fewest devices that tick every axis value. Every planned run runs. |
-| `full` | Cartesian product — one FlowRun per (os × type × …) combination. Use when every combo needs independent validation. |
+| `full` | Cartesian product — one run per (os × type × …) combination. Use when every combo needs independent validation. |
 | `one` | The first successful run ends the group. Local smoke testing. Tolerates underspec (`ios:latest:2` with only one version available). |
 
 **Two ways to write device constraints**, with different meanings:
@@ -4032,31 +4032,30 @@ Golem picks the right entry for the target platform at run time.
 
 </details>
 
-<details><summary><code>help("install", "script-contract")</code> · Script contract · 1410 chars</summary>
+<details><summary><code>help("install", "script-contract")</code> · Script contract · 1517 chars</summary>
 
 Source: [src/app-install/40-script-contract.md](src/app-install/40-script-contract.md)
 
 ````text
 ## Script contract
 
-Golem invokes the script from the project root with three positional args:
+Golem invokes the script from the project root with three or four positional args:
 
 ```text
-script.sh <platform> <device_udid> <bundle_id>
+script.sh <platform> <device_udid> <bundle_id> [install-only]
 ```
 
 - `platform`: `"ios"` or `"android"`
 - `device_udid`: simulator UDID / emulator serial / physical device identifier
 - `bundle_id`: from `[[apps]]` or `[[flow.apps]]`; with a `{ ios, android }` table, the id for `platform`
+- `install-only` (mode): the app is already built, so skip the build and install the last artifact. golem passes it to each later device in a run that shares the platform and bundle id, and when it retries an install after a transient device error. A script that ignores it builds again, which is slower but still correct.
 
 Exit 0 = success, golem launches the app. Nonzero = flow fails with the script's stderr captured; subsequent flows using the same `(device, bundle)` pair are skipped.
 
-Stdout is discarded. Stderr is streamed live via the event system and shows up in:
+Stdout is discarded. Stderr is streamed live and shows up in:
 
 - Human output: `[install <app>]` prefix
 - `results.json` / `results.toon` / `results.xml`: under the top-level `installs` list, with success/duration/exit_code/error
-
-Scripts also support a 4th `"install-only"` arg for manual dev-iteration (skip build, reuse previous artifact). Golem currently always passes empty; this is reserved for a future build-once-install-many optimisation.
 
 ### Environment
 
@@ -4119,7 +4118,7 @@ install_env = { EXPO_BUILD_MODE = "eas", EAS_PROFILE = "preview" }
 
 </details>
 
-<details><summary><code>help("install", "install-cache")</code> · Install cache · 1596 chars</summary>
+<details><summary><code>help("install", "install-cache")</code> · Install cache · 1429 chars</summary>
 
 Source: [src/app-install/60-install-cache.md](src/app-install/60-install-cache.md)
 
@@ -4130,9 +4129,9 @@ Source: [src/app-install/60-install-cache.md](src/app-install/60-install-cache.m
 
 **Across runs,** `.golem/install-cache.json` remembers each install. A later `golem run` skips the build and the install when all three checks pass:
 
-1. The app is on the device (`simctl get_app_container`, `adb shell pm path`).
+1. The app is on the device.
 2. The app's install time on the device is the cached one. A reinstall by another tool (Xcode Run, `simctl install`) fails this check.
-3. The source fingerprint is the cached one: `git rev-parse HEAD` plus a hash of the working tree's changes against it (the changed paths, the diff of tracked files, and the contents of untracked files that `.gitignore` does not exclude), or without git, a hash of the files that `.gitignore` does not exclude. golem's own `.golem/` folder and the `--output-dir` are left out, so a run's results never change the next run's fingerprint.
+3. The source fingerprint is the cached one. It changes with a new commit, or with a change to any file that `.gitignore` does not exclude, tracked or not. Without git, only file changes count. golem's own `.golem/` folder and the `--output-dir` are left out, so a run's results never change the next run's fingerprint.
 
 A hit prints `skipped (cache hit)`. A miss builds and installs, and prints why:
 
@@ -4184,7 +4183,7 @@ golem run flows/ --no-build
 
 </details>
 
-<details><summary><code>help("install", "no-install-script")</code> · When no install_script is configured · 870 chars</summary>
+<details><summary><code>help("install", "no-install-script")</code> · When no install_script is configured · 888 chars</summary>
 
 Source: [src/app-install/80-no-install-script.md](src/app-install/80-no-install-script.md)
 
@@ -4195,8 +4194,8 @@ If an app has no `install_script` field in `golem.toml` or its flow file, golem 
 
 | Scenario | App present | App absent |
 |---|---|---|
-| **No `install_script` in TOML** | launches, runs flow | `launch` errors at runtime, cache marks `FailedNoScript`, subsequent flows skip with that reason |
-| **`--no-build` flag** | mark `Succeeded` upfront, runs flow | flow fails immediately with an actionable hint to drop the flag |
+| **No `install_script` in TOML** | launches, runs flow | `launch` fails (`not installed on <device> and no install_script configured`), and later flows for that app and device skip with that reason |
+| **`--no-build` flag** | runs flow | flow fails immediately with an actionable hint to drop the flag |
 
 So if your project has no install scripts anywhere, `--no-build` is redundant — golem already assumes the apps are preinstalled. The flag earns its keep when scripts *are* configured and you want to bypass them temporarily.
 ```
@@ -4274,7 +4273,7 @@ The script installs only an artifact that the current build wrote. It fails if t
 
 </details>
 
-<details><summary><code>help("install", "expo")</code> · expo · 6947 chars</summary>
+<details><summary><code>help("install", "expo")</code> · expo · 6825 chars</summary>
 
 Source: [src/app-install/90-frameworks/40-expo.md](src/app-install/90-frameworks/40-expo.md)
 
@@ -4340,7 +4339,7 @@ dev_server_env = { EXPO_PUBLIC_TARGET_ENV = "staging" }
 
 `golem run --dev --profile dev` then installs the Debug build if it is missing, and runs `dev_server` (with `RCT_METRO_PORT` set to `--dev-port`) if no server answers there. A server already running is used and left running. One golem started is shared by every `--dev` run, and stopped after the last; its output goes to `.golem/dev-server-<port>.log`. If it exits, or does not answer within `--dev-wait`, the run fails with `H503` and the end of that log. A run without `--dev` replaces the dev build. golem does not rebuild it when native code changes: delete the app, and the next `--dev` run installs it.
 
-**A dev client works too** (`expo-dev-client`, EAS development builds). It opens its own launcher at launch, not the app. golem knows one by its `exp+<slug>` URL scheme and its dev launcher: a release build has the scheme but not the launcher. Under `--dev`, each time golem starts the app (before each flow, or a `launch` of a stopped app, as after `stop` or `clear_data`), it opens the dev client's link to `http://localhost:<dev-port>` and waits until the dev server reports the bundle loaded. The link turns off the developer menu's onboarding, Tools button and menu at launch, which would cover the app. A `launch` of a running app only brings it to the front. So a flow needs no `open_link` for dev mode. If the bundle does not load, the launch fails and names the link.
+**A dev client works too** (`expo-dev-client`, EAS development builds). It opens its own launcher at launch, not the app. Under `--dev`, each time golem starts the app (before each flow, or a `launch` of a stopped app, as after `stop` or `clear_data`), it opens the dev client's link to `http://localhost:<dev-port>` and waits until the dev server reports the bundle loaded. The link turns off the developer menu's onboarding, Tools button and menu at launch, which would cover the app. A `launch` of a running app only brings it to the front. So a flow needs no `open_link` for dev mode. If the bundle does not load, the launch fails and names the link.
 
 If the dev server does not answer, golem fails with `H503`. Use `--dev` for local work only: a CI run should test the artifact that ships. It works on simulators and emulators; a physical device also needs `adb reverse tcp:8081 tcp:8081` or a LAN host that the device can reach.
 
@@ -4478,14 +4477,14 @@ For element types, `testTag`, bounds and merged semantics, see Selectors → Can
 
 </details>
 
-<details><summary><code>help("install", "nativescript")</code> · nativescript · 1525 chars</summary>
+<details><summary><code>help("install", "nativescript")</code> · nativescript · 1290 chars</summary>
 
 Source: [src/app-install/90-frameworks/70-nativescript.md](src/app-install/90-frameworks/70-nativescript.md)
 
 ```text
 ### nativescript
 
-NativeScript 8+. One cross-platform script: it installs JS dependencies when they changed, runs `ns build <platform>`, then installs the artifact that build wrote with `simctl` / `devicectl` or `adb`. It does not use `ns build --copy-to`, which covers only the device `.ipa` and has been broken for simulator builds. The iOS `.app` is looked up under both `platforms/ios/build/` and `platforms/ios/Build/`, because CLI versions differ.
+NativeScript 8+. One cross-platform script: it installs JS dependencies when they changed, runs `ns build <platform>`, then installs the artifact that build wrote with `simctl` / `devicectl` or `adb`.
 
 **Host needs:** the NativeScript CLI, as a `nativescript` devDependency (run with `npx ns`) or a global `ns`, and CocoaPods + Ruby for iOS.
 
@@ -4707,7 +4706,7 @@ cannot contain `|`, `,` or `=`. Seeded like every other generator.
 
 </details>
 
-<details><summary><code>help("fake", "sentence")</code> · sentence · 820 chars</summary>
+<details><summary><code>help("fake", "sentence")</code> · sentence · 775 chars</summary>
 
 Source: [src/fake-data/30-simple-generators/60-sentence.md](src/fake-data/30-simple-generators/60-sentence.md)
 
@@ -4719,7 +4718,7 @@ comment / description fields. Default is **lorem ipsum**.
 
 | Param | Effect |
 |-------|--------|
-| `language` | ISO 639-1 code — generate in that language. **110+ languages** supported (every code in the bundled sentence corpus — en, es, zh, hi, ar, fr, pt, ru, ja, de, ko, sw, …). Omitted → lorem ipsum. An unsupported code is an error. |
+| `language` | ISO 639-1 code — generate in that language. **114 languages** supported (en, es, zh, hi, ar, fr, pt, ru, ja, de, ko, sw, …). Omitted → lorem ipsum. An unsupported code is an error. |
 
 `fake:sentence(language=ja)` → `古いゴーレムが石を砕く。`,
 `fake:sentence(language=fr)` → `Le gardien garde la pierre.` Sentences are
@@ -4861,7 +4860,7 @@ country (e.g. GB) reads identically in both: native `42 Baker Street` ==
 
 </details>
 
-<details><summary><code>help("fake", "credit_card")</code> · credit_card · 1719 chars</summary>
+<details><summary><code>help("fake", "credit_card")</code> · credit_card · 1688 chars</summary>
 
 Source: [src/fake-data/40-structured-generators/30-credit_card.md](src/fake-data/40-structured-generators/30-credit_card.md)
 
@@ -4875,8 +4874,8 @@ Source: [src/fake-data/40-structured-generators/30-credit_card.md](src/fake-data
 - `provider` — `stripe` / `adyen` / `square` / … selects that payment provider's
   published **test-card** set, so `number` and `status` match what the provider's
   sandbox expects. Without it, a generic Luhn-valid card is produced. An unknown
-  provider is an error, and the error message lists the valid providers (one per
-  file in `data/cards/`, e.g. `pay_jp`, `checkout_com`).
+  provider is an error, and the error message lists the valid providers (e.g. `pay_jp`,
+  `checkout_com`).
 - `status` — the simulated outcome (see below).
 
 #### Fields

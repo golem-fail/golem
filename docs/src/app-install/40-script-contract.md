@@ -1,24 +1,23 @@
 ## Script contract
 <!-- summary: The arguments: $1 platform, $2 device id, $3 bundle id, $4 mode -->
 
-Golem invokes the script from the project root with three positional args:
+Golem invokes the script from the project root with three or four positional args:
 
 ```text
-script.sh <platform> <device_udid> <bundle_id>
+script.sh <platform> <device_udid> <bundle_id> [install-only]
 ```
 
 - `platform`: `"ios"` or `"android"`
 - `device_udid`: simulator UDID / emulator serial / physical device identifier
 - `bundle_id`: from `[[apps]]` or `[[flow.apps]]`; with a `{ ios, android }` table, the id for `platform`
+- `install-only` (mode): the app is already built, so skip the build and install the last artifact. golem passes it to each later device in a run that shares the platform and bundle id, and when it retries an install after a transient device error. A script that ignores it builds again, which is slower but still correct.
 
 Exit 0 = success, golem launches the app. Nonzero = flow fails with the script's stderr captured; subsequent flows using the same `(device, bundle)` pair are skipped.
 
-Stdout is discarded. Stderr is streamed live via the event system and shows up in:
+Stdout is discarded. Stderr is streamed live and shows up in:
 
 - Human output: `[install <app>]` prefix
 - `results.json` / `results.toon` / `results.xml`: under the top-level `installs` list, with success/duration/exit_code/error
-
-Scripts also support a 4th `"install-only"` arg for manual dev-iteration (skip build, reuse previous artifact). Golem currently always passes empty; this is reserved for a future build-once-install-many optimisation.
 
 ### Environment
 

@@ -1,7 +1,6 @@
 ## Determinism and seeds
 
-Generators draw from the run's random stream. Pass `--seed <N>` and every value
-is **reproducible** — the same seed replays the same data, so assertions on
+Pass `--seed <N>` and every `${fake:…}` value is **reproducible** — the same seed replays the same data, so assertions on
 generated values stay stable. Without a seed, values are fresh each run, and the
 seed actually used is reported so any run can be replayed. An MCP session takes
 the same seed: `session_open(seed = <N>)`. A `[flow] seed` in the flow file has

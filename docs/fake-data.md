@@ -48,8 +48,7 @@ using the bare object where a string is expected is an error.
 
 ## Determinism and seeds
 
-Generators draw from the run's random stream. Pass `--seed <N>` and every value
-is **reproducible** — the same seed replays the same data, so assertions on
+Pass `--seed <N>` and every `${fake:…}` value is **reproducible** — the same seed replays the same data, so assertions on
 generated values stay stable. Without a seed, values are fresh each run, and the
 seed actually used is reported so any run can be replayed. An MCP session takes
 the same seed: `session_open(seed = <N>)`. A `[flow] seed` in the flow file has
@@ -140,7 +139,7 @@ comment / description fields. Default is **lorem ipsum**.
 
 | Param | Effect |
 |-------|--------|
-| `language` | ISO 639-1 code — generate in that language. **110+ languages** supported (every code in the bundled sentence corpus — en, es, zh, hi, ar, fr, pt, ru, ja, de, ko, sw, …). Omitted → lorem ipsum. An unsupported code is an error. |
+| `language` | ISO 639-1 code — generate in that language. **114 languages** supported (en, es, zh, hi, ar, fr, pt, ru, ja, de, ko, sw, …). Omitted → lorem ipsum. An unsupported code is an error. |
 
 `fake:sentence(language=ja)` → `古いゴーレムが石を砕く。`,
 `fake:sentence(language=fr)` → `Le gardien garde la pierre.` Sentences are
@@ -383,8 +382,8 @@ country (e.g. GB) reads identically in both: native `42 Baker Street` ==
 - `provider` — `stripe` / `adyen` / `square` / … selects that payment provider's
   published **test-card** set, so `number` and `status` match what the provider's
   sandbox expects. Without it, a generic Luhn-valid card is produced. An unknown
-  provider is an error, and the error message lists the valid providers (one per
-  file in `data/cards/`, e.g. `pay_jp`, `checkout_com`).
+  provider is an error, and the error message lists the valid providers (e.g. `pay_jp`,
+  `checkout_com`).
 - `status` — the simulated outcome (see below).
 
 #### Fields

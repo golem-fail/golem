@@ -8,8 +8,8 @@
 - `provider` — `stripe` / `adyen` / `square` / … selects that payment provider's
   published **test-card** set, so `number` and `status` match what the provider's
   sandbox expects. Without it, a generic Luhn-valid card is produced. An unknown
-  provider is an error, and the error message lists the valid providers (one per
-  file in `data/cards/`, e.g. `pay_jp`, `checkout_com`).
+  provider is an error, and the error message lists the valid providers (e.g. `pay_jp`,
+  `checkout_com`).
 - `status` — the simulated outcome (see below).
 
 #### Fields

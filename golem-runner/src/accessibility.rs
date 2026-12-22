@@ -97,11 +97,13 @@ pub struct A11yConfig {
     /// occluded (0) is already pruned from the visible tree.
     pub occluded_max_hittable: f32,
     /// Default confidence floor for *this level* — findings below it are
-    /// dropped. `relaxed`/`critical` only ever produce deterministic (1.0)
-    /// findings, so their default is `1.0` (no heuristic noise out of the box);
-    /// `strict` runs the heuristic pixel checks, so it defaults lower to keep
-    /// the credible ones while hiding borderline guesses. An explicit
-    /// `a11y_min_confidence` always overrides this.
+    /// dropped. `relaxed`/`critical` default to `1.0`: they never take a
+    /// screenshot for the audit, and the heuristic pixel findings a recording
+    /// frame gives them stay hidden unless asked for, so out of the box they
+    /// show only certain findings. `strict` takes the screenshot to run the
+    /// pixel checks, so it defaults lower to keep the credible ones while
+    /// hiding borderline guesses. An explicit `a11y_min_confidence` always
+    /// overrides this.
     pub min_confidence: f32,
 }
 
@@ -138,8 +140,6 @@ impl A11yConfig {
                 A11yLevel::Strict => 0.75,
                 _ => 0.5,
             },
-            // Heuristic findings only exist at strict (the screenshot pass);
-            // the others are all deterministic (1.0), so default 1.0 there.
             min_confidence: if level == A11yLevel::Strict { 0.5 } else { 1.0 },
         }
     }

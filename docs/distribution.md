@@ -40,7 +40,7 @@ clear message rather than a broken install.
 
 Homebrew and the npm dev-dependency are **recommended** — they manage `PATH` and
 updates for you. The npm route additionally pins the version in your lockfile,
-which dovetails with golem's host↔companion version lock for reproducible CI.
+for reproducible CI.
 
 ## Homebrew
 
@@ -149,7 +149,7 @@ the host arch — an environment prerequisite golem can't provide, only report:
 
 ## Building from source (contributors)
 
-Building from source is now the **contributor** path, not the install path. It
+Building from source is the **contributor** path, not the install path. It
 needs a Rust toolchain plus the platform toolchains to compile the companions
 (Xcode for iOS, Android SDK + Gradle for Android):
 

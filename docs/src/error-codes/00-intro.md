@@ -21,11 +21,11 @@ A code is five characters: `<severity><domain><number>`, e.g. `EF408`.
 
   ¹ An `F` failure can mean the test is wrong *or* the app is wrong — golem can't always tell which.
 
-  ² An `X` code is a coverage gap: an error reached output without a domain tag. It's deliberately *not* folded into `F`, so untagged failures stay visible rather than masquerading as test-logic faults.
+  ² An `X` code means golem did not classify the error. Report it to the golem maintainers.
 
 - **Number** (last 3 chars): the specific cause, stable across `E`/`W`.
 
-An uncoded failure renders `EX000` (or `WX000`) rather than no code, so coverage gaps stay visible.
+An unclassified failure shows `EX000` (or `WX000`).
 
 Codes appear in every output format:
 - **human**: prefixes the failure-detail line — `╰ EF408 Step timed out after 10000ms` — and the flow `FAIL` summary line, between the flow name and seed.

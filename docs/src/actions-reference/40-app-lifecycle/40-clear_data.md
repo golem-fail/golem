@@ -10,10 +10,10 @@ iOS: simulator only; gate on `_hardware`. Android works on emulators and physica
 
 What it resets:
 
-| | Android (`pm clear`) | iOS simulator |
+| | Android | iOS simulator |
 |---|---|---|
 | App files, cache, preferences | yes | yes: the data container, WebKit storage included |
-| Runtime permissions | yes, notifications included | camera, photos, location, tracking and the other privacy grants (`simctl privacy reset all`) |
+| Runtime permissions | yes, notifications included | camera, photos, location, tracking and the other privacy grants |
 | Notification permission | yes | **no**: iOS keeps it outside the app's privacy grants |
 | Keychain, app-group containers | n/a | no |
 

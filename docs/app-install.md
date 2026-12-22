@@ -149,24 +149,23 @@ Golem picks the right entry for the target platform at run time.
 ## Script contract
 <!-- summary: The arguments: $1 platform, $2 device id, $3 bundle id, $4 mode -->
 
-Golem invokes the script from the project root with three positional args:
+Golem invokes the script from the project root with three or four positional args:
 
 ```text
-script.sh <platform> <device_udid> <bundle_id>
+script.sh <platform> <device_udid> <bundle_id> [install-only]
 ```
 
 - `platform`: `"ios"` or `"android"`
 - `device_udid`: simulator UDID / emulator serial / physical device identifier
 - `bundle_id`: from `[[apps]]` or `[[flow.apps]]`; with a `{ ios, android }` table, the id for `platform`
+- `install-only` (mode): the app is already built, so skip the build and install the last artifact. golem passes it to each later device in a run that shares the platform and bundle id, and when it retries an install after a transient device error. A script that ignores it builds again, which is slower but still correct.
 
 Exit 0 = success, golem launches the app. Nonzero = flow fails with the script's stderr captured; subsequent flows using the same `(device, bundle)` pair are skipped.
 
-Stdout is discarded. Stderr is streamed live via the event system and shows up in:
+Stdout is discarded. Stderr is streamed live and shows up in:
 
 - Human output: `[install <app>]` prefix
 - `results.json` / `results.toon` / `results.xml`: under the top-level `installs` list, with success/duration/exit_code/error
-
-Scripts also support a 4th `"install-only"` arg for manual dev-iteration (skip build, reuse previous artifact). Golem currently always passes empty; this is reserved for a future build-once-install-many optimisation.
 
 ### Environment
 
@@ -226,9 +225,9 @@ install_env = { EXPO_BUILD_MODE = "eas", EAS_PROFILE = "preview" }
 
 **Across runs,** `.golem/install-cache.json` remembers each install. A later `golem run` skips the build and the install when all three checks pass:
 
-1. The app is on the device (`simctl get_app_container`, `adb shell pm path`).
+1. The app is on the device.
 2. The app's install time on the device is the cached one. A reinstall by another tool (Xcode Run, `simctl install`) fails this check.
-3. The source fingerprint is the cached one: `git rev-parse HEAD` plus a hash of the working tree's changes against it (the changed paths, the diff of tracked files, and the contents of untracked files that `.gitignore` does not exclude), or without git, a hash of the files that `.gitignore` does not exclude. golem's own `.golem/` folder and the `--output-dir` are left out, so a run's results never change the next run's fingerprint.
+3. The source fingerprint is the cached one. It changes with a new commit, or with a change to any file that `.gitignore` does not exclude, tracked or not. Without git, only file changes count. golem's own `.golem/` folder and the `--output-dir` are left out, so a run's results never change the next run's fingerprint.
 
 A hit prints `skipped (cache hit)`. A miss builds and installs, and prints why:
 
@@ -277,8 +276,8 @@ If an app has no `install_script` field in `golem.toml` or its flow file, golem 
 
 | Scenario | App present | App absent |
 |---|---|---|
-| **No `install_script` in TOML** | launches, runs flow | `launch` errors at runtime, cache marks `FailedNoScript`, subsequent flows skip with that reason |
-| **`--no-build` flag** | mark `Succeeded` upfront, runs flow | flow fails immediately with an actionable hint to drop the flag |
+| **No `install_script` in TOML** | launches, runs flow | `launch` fails (`not installed on <device> and no install_script configured`), and later flows for that app and device skip with that reason |
+| **`--no-build` flag** | runs flow | flow fails immediately with an actionable hint to drop the flag |
 
 So if your project has no install scripts anywhere, `--no-build` is redundant — golem already assumes the apps are preinstalled. The flag earns its keep when scripts *are* configured and you want to bypass them temporarily.
 
@@ -378,7 +377,7 @@ dev_server_env = { EXPO_PUBLIC_TARGET_ENV = "staging" }
 
 `golem run --dev --profile dev` then installs the Debug build if it is missing, and runs `dev_server` (with `RCT_METRO_PORT` set to `--dev-port`) if no server answers there. A server already running is used and left running. One golem started is shared by every `--dev` run, and stopped after the last; its output goes to `.golem/dev-server-<port>.log`. If it exits, or does not answer within `--dev-wait`, the run fails with `H503` and the end of that log. A run without `--dev` replaces the dev build. golem does not rebuild it when native code changes: delete the app, and the next `--dev` run installs it.
 
-**A dev client works too** (`expo-dev-client`, EAS development builds). It opens its own launcher at launch, not the app. golem knows one by its `exp+<slug>` URL scheme and its dev launcher: a release build has the scheme but not the launcher. Under `--dev`, each time golem starts the app (before each flow, or a `launch` of a stopped app, as after `stop` or `clear_data`), it opens the dev client's link to `http://localhost:<dev-port>` and waits until the dev server reports the bundle loaded. The link turns off the developer menu's onboarding, Tools button and menu at launch, which would cover the app. A `launch` of a running app only brings it to the front. So a flow needs no `open_link` for dev mode. If the bundle does not load, the launch fails and names the link.
+**A dev client works too** (`expo-dev-client`, EAS development builds). It opens its own launcher at launch, not the app. Under `--dev`, each time golem starts the app (before each flow, or a `launch` of a stopped app, as after `stop` or `clear_data`), it opens the dev client's link to `http://localhost:<dev-port>` and waits until the dev server reports the bundle loaded. The link turns off the developer menu's onboarding, Tools button and menu at launch, which would cover the app. A `launch` of a running app only brings it to the front. So a flow needs no `open_link` for dev mode. If the bundle does not load, the launch fails and names the link.
 
 If the dev server does not answer, golem fails with `H503`. Use `--dev` for local work only: a CI run should test the artifact that ships. It works on simulators and emulators; a physical device also needs `adb reverse tcp:8081 tcp:8081` or a LAN host that the device can reach.
 
@@ -495,7 +494,7 @@ For element types, `testTag`, bounds and merged semantics, see [Selectors → Ca
 ### nativescript
 <!-- summary: ns build, then install the artifact -->
 
-NativeScript 8+. One cross-platform script: it installs JS dependencies when they changed, runs `ns build <platform>`, then installs the artifact that build wrote with `simctl` / `devicectl` or `adb`. It does not use `ns build --copy-to`, which covers only the device `.ipa` and has been broken for simulator builds. The iOS `.app` is looked up under both `platforms/ios/build/` and `platforms/ios/Build/`, because CLI versions differ.
+NativeScript 8+. One cross-platform script: it installs JS dependencies when they changed, runs `ns build <platform>`, then installs the artifact that build wrote with `simctl` / `devicectl` or `adb`.
 
 **Host needs:** the NativeScript CLI, as a `nativescript` devDependency (run with `npx ns`) or a global `ns`, and CocoaPods + Ruby for iOS.
 
