@@ -64,6 +64,9 @@ pub async fn execute_single_step(
     };
     report.target = step_target(&step);
 
+    // The screen the step acts on, as the app may have moved on since the
+    // last step's frame while the session waited on its caller.
+    session_frame(driver, ctx, &step, ctx.global_step_index - 1).await;
     ctx.emit(golem_events::EventKind::StepStarted {
         global_step_index: ctx.global_step_index,
         block_name: report.block_name.clone(),
@@ -149,22 +152,8 @@ pub async fn execute_single_step(
         report.tree_path = evidence.tree;
     }
     // A session waits on its caller between steps, so each step watched
-    // gets its frame: the interval would skip only the last of a burst.
-    if let Some(live) = ctx.capture_config.live.as_ref().filter(|l| l.watched()) {
-        if !step.action.starts_with(golem_browser::BROWSE_PREFIX) {
-            match crate::capture::capture_live_frame(
-                driver,
-                ctx.capture_config,
-                live,
-                ctx.global_step_index,
-            )
-            .await
-            {
-                Ok(kind) => ctx.emit(kind),
-                Err(e) => eprintln!("  [session] live frame failed: {e:#}"),
-            }
-        }
-    }
+    // gets its frames: the interval would skip only the last of a burst.
+    session_frame(driver, ctx, &step, ctx.global_step_index).await;
     ctx.emit(golem_events::EventKind::StepFinished {
         global_step_index: ctx.global_step_index,
         outcome: event_outcome,
@@ -181,6 +170,25 @@ fn failed(e: &anyhow::Error) -> ReportOutcome {
     ReportOutcome::Failed {
         message: golem_events::clean_msg(e),
         code: golem_events::extract_code(e).unwrap_or(golem_events::FailureCode::Uncoded),
+    }
+}
+
+/// A live frame after step `after_step`, while a tab watches.
+async fn session_frame(
+    driver: &dyn PlatformDriver,
+    ctx: &ExecutionContext<'_>,
+    step: &Step,
+    after_step: u64,
+) {
+    let Some(live) = ctx.capture_config.live.as_ref().filter(|l| l.watched()) else {
+        return;
+    };
+    if step.action.starts_with(golem_browser::BROWSE_PREFIX) {
+        return;
+    }
+    match crate::capture::capture_live_frame(driver, ctx.capture_config, live, after_step).await {
+        Ok(kind) => ctx.emit(kind),
+        Err(e) => eprintln!("  [session] live frame failed: {e:#}"),
     }
 }
 
@@ -265,6 +273,62 @@ mod tests {
         let line = format_step_toon(&report);
         assert!(line.starts_with(" !fail d:"), "{line}");
         assert!(line.ends_with("cart is empty"), "{line}");
+    }
+
+    #[tokio::test]
+    async fn a_watched_session_takes_the_screen_before_each_step_and_after_it() {
+        let driver = screen();
+        let mut vars = make_vars();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let capture = crate::capture::CaptureConfig {
+            screenshot_on_failure: false,
+            output_dir: tmp.path().to_path_buf(),
+            flow_name: "session".into(),
+            device_name: "d".into(),
+            live: Some(crate::capture::LiveFrames::new(std::sync::Arc::new(|| {
+                true
+            }))),
+            ..Default::default()
+        };
+        let (sender, subs) = golem_events::channel::event_channel();
+        let mut rx = subs.subscribe();
+        let emitter =
+            golem_events::emitter::DeviceEmitter::new(sender, golem_events::DeviceId("d".into()));
+        let mut ctx = ExecutionContext {
+            emitter: Some(&emitter),
+            ..ExecutionContext::new(tmp.path(), tmp.path(), &capture, "test")
+        };
+        for _ in 0..2 {
+            let report =
+                execute_single_step(&tap("Sign in"), &driver, &mut vars, &mut ctx, &[], 2_000)
+                    .await;
+            assert!(matches!(report.outcome, ReportOutcome::Success));
+        }
+        let mut frames = Vec::new();
+        while let Ok(event) = rx.try_recv() {
+            if let golem_events::EventKind::LiveFrame {
+                after_step,
+                screenshot_path,
+                ..
+            } = event.kind
+            {
+                let name = std::path::Path::new(&screenshot_path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(str::to_owned);
+                frames.push((after_step, name.unwrap_or_default()));
+            }
+        }
+        let frame = |n, name: &str| (n, name.to_string());
+        assert_eq!(
+            frames,
+            [
+                frame(0, "000.png"),
+                frame(1, "001.png"),
+                frame(1, "001-2.png"),
+                frame(2, "002.png"),
+            ]
+        );
     }
 
     #[tokio::test]

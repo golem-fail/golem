@@ -696,6 +696,13 @@ pub async fn execute_flow<'a>(
             )),
             Err(e) => warnings.push(format!("trace boundary 0 capture failed: {e}")),
         }
+    } else if ctx.global_step_index == 0 {
+        // The screen the first step acts on.
+        if let Some(live) = &ctx.capture_config.live {
+            if live.due(std::time::Instant::now()) {
+                live_frame(driver, ctx, live, 0, &mut warnings).await;
+            }
+        }
     }
     let perf_enabled = flow
         .flow
@@ -7115,10 +7122,10 @@ action = "screenshot"
     #[tokio::test]
     async fn a_watched_run_takes_a_frame_a_second_and_one_at_each_blocks_end() {
         let (shots, frames) = live_run(Some(true)).await;
-        // Step 2 comes within the second of step 1: the block's end takes
-        // the frame it was owed. Step 3 comes within the second of that, and
-        // its block's end takes it.
-        assert_eq!(frames, [1, 2, 3]);
+        // The start's frame, then steps 1 and 2 within its second: the
+        // block's end takes the frame they were owed. Step 3 comes within the
+        // second of that, and its block's end takes it.
+        assert_eq!(frames, [0, 2, 3]);
         assert_eq!(shots, 3, "each frame SHALL be one screenshot");
     }
 

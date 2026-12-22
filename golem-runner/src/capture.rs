@@ -128,15 +128,22 @@ pub async fn capture_live_frame(
         anyhow::bail!("live frames need the run's folder");
     }
     let shot = crate::resolution::screenshot_bounded(driver).await?;
-    let path = config
+    let dir = config
         .output_dir
         .join(sanitize_filename(&config.flow_name))
         .join(sanitize_filename(&config.device_name))
-        .join("live")
-        .join(format!("{after_step:03}.png"));
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
+        .join("live");
+    std::fs::create_dir_all(&dir)?;
+    // A frame taken again for the same step, as a session's before its next
+    // step, gets a name of its own: a page that has the old one loaded
+    // would not load it again.
+    let path = (1..)
+        .map(|n| match n {
+            1 => dir.join(format!("{after_step:03}.png")),
+            n => dir.join(format!("{after_step:03}-{n}.png")),
+        })
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| dir.join(format!("{after_step:03}.png")));
     std::fs::write(&path, &shot.data)?;
     let known = live.state().screen;
     let screen = match known {
