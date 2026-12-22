@@ -945,7 +945,7 @@ function createFlowCard(file) {
       ["passed", "passed"],
       ["running", "running"],
       ["failed", "failed"],
-      ["skipped", "skipped: where misses"],
+      ["skipped", "skipped"],
       ["idle", "not run"],
     ].map(([cls, label]) => el("span", null, el("span", `swatch ${cls}`), label)),
   );
