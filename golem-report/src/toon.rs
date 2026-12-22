@@ -172,6 +172,10 @@ fn format_substeps_toon(substeps: &[crate::SubstepDetail]) -> String {
             SubstepDetail::Swipe { from, to } => {
                 parts.push(format!("({},{})→({},{})", from.x, from.y, to.x, to.y))
             }
+            SubstepDetail::Pinch { center, scale } => {
+                parts.push(format!("pinch:{scale} ({},{})", center.x, center.y))
+            }
+            SubstepDetail::Gesture { fingers } => parts.push(format!("gesture:{}f", fingers.len())),
             SubstepDetail::ElementNotFound { timeout_ms, .. } => {
                 parts.push(format!("!found {timeout_ms}ms"))
             }
@@ -1895,6 +1899,20 @@ mod tests {
             field_bounds: None,
         }]);
         assert_eq!(out, " t:\"hello\"", "TextInput SHALL render t:\"text\"");
+    }
+
+    #[test]
+    fn substeps_toon_pinch_and_gesture() {
+        let out = format_substeps_toon(&[
+            crate::SubstepDetail::Pinch {
+                center: golem_events::Point { x: 1, y: 2 },
+                scale: 2.0,
+            },
+            crate::SubstepDetail::Gesture {
+                fingers: vec![Vec::new(), Vec::new()],
+            },
+        ]);
+        assert_eq!(out, " pinch:2 (1,2) gesture:2f");
     }
 
     // 29. Swipe renders (from)→(to).

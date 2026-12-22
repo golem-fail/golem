@@ -492,7 +492,11 @@ export function substepText(sub) {
     case "Backspace":
       return { text: `backspace ×${f.count}` };
     case "Swipe":
-      return { text: `swipe ${xy(f.from)}→${xy(f.to)}` };
+      return { text: `swipe ${(f.path?.length ? f.path : [f.from, f.to]).map(xy).join("→")}` };
+    case "Pinch":
+      return { text: `pinch ×${f.scale} at ${xy(f.center)}` };
+    case "Gesture":
+      return { text: `gesture, ${f.fingers.length} finger${f.fingers.length === 1 ? "" : "s"}` };
     case "ScrollStarted":
       return { text: `scroll_started "${f.selector}" direction=${f.direction}` };
     case "ScrollAttempt": {

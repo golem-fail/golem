@@ -145,6 +145,20 @@ pub(crate) fn print_substep_to(
         SubstepEvent::Backspace { count } => {
             let _ = writeln!(w, "{ts}  {dp}    {d}{b} backspace ×{count}{r}");
         }
+        SubstepEvent::Pinch { center, scale, .. } => {
+            let _ = writeln!(
+                w,
+                "{ts}  {dp}    {d}{b} pinch ×{scale} at ({},{}){r}",
+                center.x, center.y
+            );
+        }
+        SubstepEvent::Gesture { fingers, .. } => {
+            let _ = writeln!(
+                w,
+                "{ts}  {dp}    {d}{b} gesture, {} finger(s){r}",
+                fingers.len()
+            );
+        }
         SubstepEvent::Swipe { from, to, .. } => {
             let _ = writeln!(
                 w,

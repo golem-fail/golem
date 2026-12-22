@@ -115,6 +115,12 @@ fn format_substeps_text(substeps: &[SubstepDetail]) -> String {
             SubstepDetail::Swipe { from, to } => {
                 lines.push(format!("swipe ({},{})→({},{})", from.x, from.y, to.x, to.y))
             }
+            SubstepDetail::Pinch { center, scale } => {
+                lines.push(format!("pinch ×{scale} at ({},{})", center.x, center.y))
+            }
+            SubstepDetail::Gesture { fingers } => {
+                lines.push(format!("gesture, {} finger(s)", fingers.len()))
+            }
             SubstepDetail::ScrollStarted {
                 selector,
                 direction,
