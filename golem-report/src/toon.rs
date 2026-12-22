@@ -1174,6 +1174,7 @@ mod tests {
     #[test]
     fn substeps_toon_element_resolved_produces_at_and_bounds() {
         let substeps = vec![crate::SubstepDetail::ElementResolved {
+            duration_ms: 0,
             selector: "text=OK".into(),
             bounds: golem_events::Rect {
                 x: 10,
@@ -1194,6 +1195,7 @@ mod tests {
     fn substeps_toon_multiple_substeps_joined_with_space() {
         let substeps = vec![
             crate::SubstepDetail::ElementResolved {
+                duration_ms: 0,
                 selector: "text=OK".into(),
                 bounds: golem_events::Rect {
                     x: 10,
@@ -1895,6 +1897,7 @@ mod tests {
     #[test]
     fn substeps_toon_text_input() {
         let out = format_substeps_toon(&[crate::SubstepDetail::TextInput {
+            duration_ms: 0,
             text: "hello".into(),
             field_bounds: None,
         }]);
@@ -1929,6 +1932,7 @@ mod tests {
     #[test]
     fn substeps_toon_element_not_found() {
         let out = format_substeps_toon(&[crate::SubstepDetail::ElementNotFound {
+            duration_ms: 0,
             selector: "text=X".into(),
             timeout_ms: 5000,
         }]);

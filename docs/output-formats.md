@@ -44,18 +44,18 @@ Real-time colored output streamed to stderr. Shows step-by-step progress with ti
 
 Step labels read as `[global_step][block_name][step_within_block]`. With `for_each` iterations, the block name includes the iteration: `[3][login:0][1]`, `[6][login:1][1]`.
 
-With `--verbose`, shows substeps and tree stats. The `{3 trees, 186~190 nodes}` suffix shows how many UI hierarchy fetches the step needed and the node count range across those fetches. Higher tree counts indicate retries or scroll iterations; changing node counts suggest the UI was updating.
+With `--verbose`, shows substeps and tree stats. The `{3 trees, 186~190 nodes}` suffix shows how many UI hierarchy fetches the step needed and the node count range across those fetches. Higher tree counts indicate retries or scroll iterations; changing node counts suggest the UI was updating. A substep that takes time ends with how long it took: `element_resolved` how long golem looked before the element showed, `text_input` how long typing took. A step that fails shows what it looked for (`element_not_found`) or what an assertion found instead (`assertion_mismatch`).
 
 Scroll substeps show the strategy number (1-5 per direction), swipe coordinates, and outcome. Strategies vary the swipe distance and position to handle different scroll contexts — strategy 1 is a full-page swipe, higher numbers try shorter or offset swipes to handle inner scrollable containers.
 ```text
   [3][tap_interactions][2] tap on_text="+"
-      ∙ element_resolved "+" bounds=(48,161,43,36) tap=(69,179)
+      ∙ element_resolved "+" bounds=(48,161,43,36) tap=(69,179) 312ms
       ∙ tap (69,179)
       ✓  [2126ms] {3 trees, 186~190 nodes}
   [5][scroll_test][1] read on_right_of="Orientation:" auto_scroll
       ∙ [scroll] ↓ strategy 1 (540,1560)→(540,256) → page scrolled
       ∙ [scroll] ↓ strategy 2 (540,2160)→(540,840) → found at (550,459)
-      ∙ element_resolved "Portrait" bounds=(200,459,80,18) tap=(240,468)
+      ∙ element_resolved "Portrait" bounds=(200,459,80,18) tap=(240,468) 6870ms
       ✓  [8234ms] {3 trees, 187~188 nodes}
 ```
 

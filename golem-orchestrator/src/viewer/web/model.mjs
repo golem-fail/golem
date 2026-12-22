@@ -590,6 +590,9 @@ const xy = (p) => (p ? `(${p.x},${p.y})` : "(?,?)");
 const nodes = (t) =>
   t?.fetches ? `{${t.fetches} trees, ${t.min_nodes === t.max_nodes ? t.max_nodes : `${t.min_nodes}~${t.max_nodes}`} nodes}` : "";
 
+/** ` 120ms`, or nothing for a run recorded before the substep had one. */
+const ms = (d) => (d === undefined ? "" : ` ${d}ms`);
+
 /** One substep as `golem run --verbose` words it, and its tone: `failed`,
  * `warning`, or plain. */
 export function substepText(sub) {
@@ -597,10 +600,10 @@ export function substepText(sub) {
   switch (sub.kind) {
     case "ElementResolved": {
       const b = f.bounds ?? {};
-      return { text: `element_resolved "${f.selector}" bounds=(${b.x},${b.y},${b.width},${b.height}) tap=${xy(f.tap_point)}` };
+      return { text: `element_resolved "${f.selector}" bounds=(${b.x},${b.y},${b.width},${b.height}) tap=${xy(f.tap_point)}${ms(f.duration_ms)}` };
     }
     case "ElementNotFound":
-      return { text: `element_not_found "${f.selector}" after ${f.timeout_ms}ms`, tone: "failed" };
+      return { text: `element_not_found "${f.selector}" after ${f.duration_ms || f.timeout_ms}ms`, tone: "failed" };
     case "Tap":
       return { text: `tap ${xy(f.point)}` };
     case "DoubleTap":
@@ -608,7 +611,7 @@ export function substepText(sub) {
     case "LongPress":
       return { text: `long_press ${xy(f.point)} ${f.duration_ms}ms` };
     case "TextInput":
-      return { text: `text_input "${f.text}"` };
+      return { text: `text_input "${f.text}"${ms(f.duration_ms)}` };
     case "Backspace":
       return { text: `backspace ×${f.count}` };
     case "Swipe":
@@ -641,11 +644,9 @@ export function substepText(sub) {
       return { text: `scroll_reversed →${f.to_direction} ${f.reason}` };
     case "ScrollStrategySwitch":
       return { text: `scroll_preset_switch →${f.to_index + 1} ${f.reason}` };
-    case "AssertionMatch":
-      return { text: `assertion_match expected "${f.expected}" found "${f.actual}"` };
     case "AssertionMismatch":
       return {
-        text: `assertion_mismatch expected "${f.expected}"${f.actual === null || f.actual === undefined ? "" : ` found "${f.actual}"`}`,
+        text: `assertion_mismatch ${f.expected}${f.actual === null || f.actual === undefined ? "" : `, found "${f.actual}"`}`,
         tone: "failed",
       };
     case "AlertFound":

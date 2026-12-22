@@ -973,6 +973,7 @@ mod tests {
             2,
             dev,
             EventKind::Substep(SubstepEvent::ElementResolved {
+                duration_ms: 0,
                 selector: "text=OK".into(),
                 bounds: Rect {
                     x: 10,

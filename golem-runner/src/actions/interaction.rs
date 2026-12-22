@@ -327,14 +327,17 @@ pub(crate) async fn handle_type(
         }
     }
 
+    let typing = tokio::time::Instant::now();
+    let unconfirmed = driver.type_text(value).await?;
     ctx.substep(golem_events::SubstepEvent::TextInput {
         text: value.to_string(),
         field_bounds: None,
+        duration_ms: typing.elapsed().as_millis() as u64,
     });
     // Some(true) = the companion's post-type check saw no change yet
     // (slow IME). Stretch the next settle so the follow-up assert doesn't
     // race the not-yet-updated field.
-    if driver.type_text(value).await? == Some(true) {
+    if unconfirmed == Some(true) {
         ctx.extend_next_settle
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }

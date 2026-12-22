@@ -80,7 +80,11 @@ pub(crate) async fn handle_assert_no_alert(step: &Step, driver: &dyn PlatformDri
     }
 }
 
-pub(crate) async fn handle_assert_alert(step: &Step, driver: &dyn PlatformDriver) -> Result<()> {
+pub(crate) async fn handle_assert_alert(
+    step: &Step,
+    driver: &dyn PlatformDriver,
+    ctx: Option<&ExecutionContext<'_>>,
+) -> Result<()> {
     // Poll for the alert until the surrounding step timeout fires.
     // A one-shot `get_hierarchy()` raced the dialog open animation
     // on busy emulators — `tap "Show Alert"` returned but the
@@ -99,6 +103,12 @@ pub(crate) async fn handle_assert_alert(step: &Step, driver: &dyn PlatformDriver
                         golem_driver::common::alert_texts(&alert),
                     );
                 }
+            }
+            if let Some(ctx) = ctx {
+                let texts = golem_driver::common::alert_texts(&alert);
+                ctx.substep(golem_events::SubstepEvent::AlertFound {
+                    text: (!texts.is_empty()).then(|| texts.join(" / ")),
+                });
             }
             return Ok(());
         }
@@ -337,9 +347,37 @@ mod tests {
 
         let step = make_step("assert_alert");
 
-        handle_assert_alert(&step, &driver)
+        handle_assert_alert(&step, &driver, None)
             .await
             .expect("assert_alert SHALL succeed when any alert is displayed");
+    }
+
+    #[tokio::test]
+    async fn assert_alert_records_the_alert_it_found() {
+        let mut root = make_element("View", Bounds::new(0, 0, 375, 812));
+        root.children.push(make_element_with_text(
+            "Alert",
+            "Delete this item?",
+            Bounds::new(50, 200, 275, 150),
+        ));
+        let driver = MockPlatformDriver::new(root);
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut harness = crate::context::TestHarness::new(tmp.path(), &[]);
+        {
+            let ctx = harness.ctx();
+            handle_assert_alert(&make_step("assert_alert"), &driver, Some(&ctx))
+                .await
+                .expect("assert_alert SHALL succeed");
+        }
+        let found: Vec<_> = std::iter::from_fn(|| harness.try_recv())
+            .filter_map(|e| match e.kind {
+                golem_events::EventKind::Substep(golem_events::SubstepEvent::AlertFound {
+                    text,
+                }) => Some(text),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(found, [Some("Delete this item?".to_string())]);
     }
 
     #[tokio::test]
@@ -353,7 +391,7 @@ mod tests {
         let mut step = make_step("assert_alert");
         step.on_text = Some("Delete*".to_string());
 
-        handle_assert_alert(&step, &driver)
+        handle_assert_alert(&step, &driver, None)
             .await
             .expect("assert_alert SHALL succeed when alert text matches glob pattern");
     }
@@ -381,23 +419,23 @@ mod tests {
         for pattern in ["Allow tracking*", "*data for ads"] {
             let mut step = make_step("assert_alert");
             step.on_text = Some(pattern.to_string());
-            handle_assert_alert(&step, &driver)
+            handle_assert_alert(&step, &driver, None)
                 .await
                 .unwrap_or_else(|e| panic!("{pattern}: {e}"));
         }
         let mut step = make_step("assert_alert");
         step.on_text = Some("*TRACKING*".to_string());
-        handle_assert_alert(&step, &driver)
+        handle_assert_alert(&step, &driver, None)
             .await
             .expect("case SHALL NOT matter");
         let mut step = make_step("assert_alert");
         step.on_text = Some("*don't sell*".to_string());
-        handle_assert_alert(&step, &driver)
+        handle_assert_alert(&step, &driver, None)
             .await
             .expect("a straight apostrophe SHALL match iOS's curly one");
         let mut step = make_step("assert_alert");
         step.on_text = Some("Allow".to_string());
-        let err = handle_assert_alert(&step, &driver)
+        let err = handle_assert_alert(&step, &driver, None)
             .await
             .expect_err("a button label SHALL NOT match");
         assert!(
@@ -418,7 +456,7 @@ mod tests {
         let mut step = make_step("assert_alert");
         step.on_text = Some("Save*".to_string());
 
-        let result = handle_assert_alert(&step, &driver).await;
+        let result = handle_assert_alert(&step, &driver, None).await;
         assert!(
             result.is_err(),
             "assert_alert SHALL fail when text does not match"
@@ -445,7 +483,7 @@ mod tests {
         let mut step = make_step("assert_alert");
         step.on_text = Some("*".to_string());
 
-        handle_assert_alert(&step, &driver)
+        handle_assert_alert(&step, &driver, None)
             .await
             .expect("assert_alert SHALL succeed when wildcard matches empty alert text");
     }
@@ -464,7 +502,7 @@ mod tests {
         let mut step = make_step("assert_alert");
         step.on_text = Some("Delete*".to_string());
 
-        let result = handle_assert_alert(&step, &driver).await;
+        let result = handle_assert_alert(&step, &driver, None).await;
         assert!(
             result.is_err(),
             "assert_alert SHALL fail when empty text does not match literal"
@@ -555,7 +593,7 @@ mod tests {
 
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(3),
-            handle_assert_alert(&step, &driver),
+            handle_assert_alert(&step, &driver, None),
         )
         .await;
         assert!(

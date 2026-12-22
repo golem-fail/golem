@@ -94,16 +94,30 @@ fn format_substeps_text(substeps: &[SubstepDetail]) -> String {
                 selector,
                 bounds,
                 tap_point,
+                duration_ms,
             } => lines.push(format!(
-                "element_resolved \"{}\" bounds=({},{},{},{}) tap=({},{})",
-                selector, bounds.x, bounds.y, bounds.width, bounds.height, tap_point.x, tap_point.y
+                "element_resolved \"{}\" bounds=({},{},{},{}) tap=({},{}) {}ms",
+                selector,
+                bounds.x,
+                bounds.y,
+                bounds.width,
+                bounds.height,
+                tap_point.x,
+                tap_point.y,
+                duration_ms
             )),
             SubstepDetail::ElementNotFound {
                 selector,
                 timeout_ms,
+                duration_ms,
             } => lines.push(format!(
                 "element_not_found \"{}\" after {}ms",
-                selector, timeout_ms
+                selector,
+                if *duration_ms > 0 {
+                    duration_ms
+                } else {
+                    timeout_ms
+                }
             )),
             SubstepDetail::Tap { point, .. } => {
                 lines.push(format!("tap ({},{})", point.x, point.y))
@@ -111,7 +125,9 @@ fn format_substeps_text(substeps: &[SubstepDetail]) -> String {
             SubstepDetail::DoubleTap { point, .. } => {
                 lines.push(format!("double_tap ({},{})", point.x, point.y))
             }
-            SubstepDetail::TextInput { text, .. } => lines.push(format!("text_input \"{}\"", text)),
+            SubstepDetail::TextInput {
+                text, duration_ms, ..
+            } => lines.push(format!("text_input \"{}\" {}ms", text, duration_ms)),
             SubstepDetail::Swipe { from, to } => {
                 lines.push(format!("swipe ({},{})→({},{})", from.x, from.y, to.x, to.y))
             }
@@ -1406,6 +1422,7 @@ mod tests {
     #[test]
     fn substeps_text_element_resolved_formats_bounds_and_tap_point() {
         let substeps = vec![SubstepDetail::ElementResolved {
+            duration_ms: 420,
             selector: "text=Submit".into(),
             bounds: golem_events::Rect {
                 x: 20,
@@ -1417,7 +1434,7 @@ mod tests {
         }];
         let out = format_substeps_text(&substeps);
         assert_eq!(
-            out, "element_resolved \"text=Submit\" bounds=(20,400,200,50) tap=(120,425)",
+            out, "element_resolved \"text=Submit\" bounds=(20,400,200,50) tap=(120,425) 420ms",
             "SHALL format ElementResolved with bounds and tap_point"
         );
     }
@@ -1470,13 +1487,14 @@ mod tests {
                 element_bounds: None,
             },
             SubstepDetail::TextInput {
+                duration_ms: 950,
                 text: "hello".into(),
                 field_bounds: None,
             },
         ];
         let out = format_substeps_text(&substeps);
         assert_eq!(
-            out, "tap (100,200)\ntext_input \"hello\"",
+            out, "tap (100,200)\ntext_input \"hello\" 950ms",
             "SHALL join multiple substep lines with newlines"
         );
     }
@@ -1497,6 +1515,7 @@ mod tests {
     #[test]
     fn substeps_text_element_not_found_formats_selector_and_timeout() {
         let substeps = vec![SubstepDetail::ElementNotFound {
+            duration_ms: 0,
             selector: "text=Ghost".into(),
             timeout_ms: 10000,
         }];
@@ -1646,6 +1665,7 @@ mod tests {
     fn failed_step_with_substeps_prepends_detail() {
         let mut step = failed_step("assert_visible", "Welcome", 100, "timed out");
         step.substeps = vec![SubstepDetail::ElementNotFound {
+            duration_ms: 0,
             selector: "text=Welcome".into(),
             timeout_ms: 5000,
         }];

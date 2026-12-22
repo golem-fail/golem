@@ -38,10 +38,12 @@ pub enum SubstepDetail {
         selector: String,
         bounds: golem_events::Rect,
         tap_point: golem_events::Point,
+        duration_ms: u64,
     },
     ElementNotFound {
         selector: String,
         timeout_ms: u64,
+        duration_ms: u64,
     },
     Tap {
         point: golem_events::Point,
@@ -61,6 +63,7 @@ pub enum SubstepDetail {
         text: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         field_bounds: Option<golem_events::Rect>,
+        duration_ms: u64,
     },
     Backspace {
         count: u32,
@@ -181,17 +184,21 @@ impl From<&golem_events::SubstepEvent> for SubstepDetail {
                 selector,
                 bounds,
                 tap_point,
+                duration_ms,
             } => SubstepDetail::ElementResolved {
                 selector: selector.clone(),
                 bounds: *bounds,
                 tap_point: *tap_point,
+                duration_ms: *duration_ms,
             },
             golem_events::SubstepEvent::ElementNotFound {
                 selector,
                 timeout_ms,
+                duration_ms,
             } => SubstepDetail::ElementNotFound {
                 selector: selector.clone(),
                 timeout_ms: *timeout_ms,
+                duration_ms: *duration_ms,
             },
             golem_events::SubstepEvent::Tap {
                 point,
@@ -215,12 +222,15 @@ impl From<&golem_events::SubstepEvent> for SubstepDetail {
                 point: *point,
                 duration_ms: *duration_ms,
             },
-            golem_events::SubstepEvent::TextInput { text, field_bounds } => {
-                SubstepDetail::TextInput {
-                    text: text.clone(),
-                    field_bounds: *field_bounds,
-                }
-            }
+            golem_events::SubstepEvent::TextInput {
+                text,
+                field_bounds,
+                duration_ms,
+            } => SubstepDetail::TextInput {
+                text: text.clone(),
+                field_bounds: *field_bounds,
+                duration_ms: *duration_ms,
+            },
             golem_events::SubstepEvent::Backspace { count } => {
                 SubstepDetail::Backspace { count: *count }
             }
@@ -283,15 +293,6 @@ impl From<&golem_events::SubstepEvent> for SubstepDetail {
                     reason: reason.clone(),
                 }
             }
-            golem_events::SubstepEvent::AssertionMatch {
-                expected,
-                actual,
-                element_bounds,
-            } => SubstepDetail::AssertionMatch {
-                expected: expected.clone(),
-                actual: actual.clone(),
-                element_bounds: *element_bounds,
-            },
             golem_events::SubstepEvent::AssertionMismatch { expected, actual } => {
                 SubstepDetail::AssertionMismatch {
                     expected: expected.clone(),
@@ -931,6 +932,7 @@ mod tests {
     #[test]
     fn element_resolved_preserves_bounds_and_tap_point() {
         let event = SubstepEvent::ElementResolved {
+            duration_ms: 0,
             selector: "text=Submit".into(),
             bounds: Rect {
                 x: 20,
@@ -946,6 +948,7 @@ mod tests {
                 selector,
                 bounds,
                 tap_point,
+                ..
             } => {
                 assert_eq!(selector, "text=Submit", "SHALL preserve selector");
                 assert_eq!(bounds.x, 20, "SHALL preserve bounds.x");
@@ -983,6 +986,7 @@ mod tests {
     #[test]
     fn text_input_preserves_text() {
         let event = SubstepEvent::TextInput {
+            duration_ms: 0,
             text: "hello@example.com".into(),
             field_bounds: Some(Rect {
                 x: 10,
@@ -993,7 +997,9 @@ mod tests {
         };
         let detail = SubstepDetail::from(&event);
         match detail {
-            SubstepDetail::TextInput { text, field_bounds } => {
+            SubstepDetail::TextInput {
+                text, field_bounds, ..
+            } => {
                 assert_eq!(text, "hello@example.com", "SHALL preserve text");
                 assert!(field_bounds.is_some(), "SHALL preserve field_bounds");
             }
@@ -1023,6 +1029,7 @@ mod tests {
     #[test]
     fn element_not_found_preserves_timeout() {
         let event = SubstepEvent::ElementNotFound {
+            duration_ms: 0,
             selector: "text=Ghost".into(),
             timeout_ms: 10000,
         };
@@ -1031,6 +1038,7 @@ mod tests {
             SubstepDetail::ElementNotFound {
                 selector,
                 timeout_ms,
+                ..
             } => {
                 assert_eq!(selector, "text=Ghost", "SHALL preserve selector");
                 assert_eq!(timeout_ms, 10000, "SHALL preserve timeout_ms");
@@ -1424,27 +1432,6 @@ mod tests {
             }
             other => panic!("SHALL produce ScrollStrategySwitch, got {other:?}"),
         }
-        match SubstepDetail::from(&SubstepEvent::AssertionMatch {
-            expected: "A".into(),
-            actual: "A".into(),
-            element_bounds: Some(Rect {
-                x: 1,
-                y: 1,
-                width: 1,
-                height: 1,
-            }),
-        }) {
-            SubstepDetail::AssertionMatch {
-                expected,
-                actual,
-                element_bounds,
-            } => {
-                assert_eq!(expected, "A");
-                assert_eq!(actual, "A");
-                assert!(element_bounds.is_some());
-            }
-            other => panic!("SHALL produce AssertionMatch, got {other:?}"),
-        }
         match SubstepDetail::from(&SubstepEvent::PostSettle {
             action: "tap".into(),
             duration_ms: 12,
@@ -1524,6 +1511,7 @@ mod tests {
         let d = SubstepDetail::ElementNotFound {
             selector: "text=Ghost".into(),
             timeout_ms: 5000,
+            duration_ms: 0,
         };
         let v = serde_json::to_value(&d).expect("SHALL serialize ElementNotFound");
         assert_eq!(

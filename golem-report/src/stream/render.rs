@@ -107,17 +107,24 @@ pub(crate) fn print_substep_to(
             selector,
             bounds,
             tap_point,
+            duration_ms,
         } => {
-            let _ = writeln!(w, "{ts}  {dp}    {d}{b} element_resolved \"{selector}\" bounds=({},{},{},{}) tap=({},{}){r}",
+            let _ = writeln!(w, "{ts}  {dp}    {d}{b} element_resolved \"{selector}\" bounds=({},{},{},{}) tap=({},{}) {duration_ms}ms{r}",
                 bounds.x, bounds.y, bounds.width, bounds.height, tap_point.x, tap_point.y);
         }
         SubstepEvent::ElementNotFound {
             selector,
             timeout_ms,
+            duration_ms,
         } => {
             let _ = writeln!(
                 w,
-                "{ts}  {dp}    {d}{b} element_not_found \"{selector}\" after {timeout_ms}ms{r}"
+                "{ts}  {dp}    {d}{b} element_not_found \"{selector}\" after {}ms{r}",
+                if *duration_ms > 0 {
+                    duration_ms
+                } else {
+                    timeout_ms
+                }
             );
         }
         SubstepEvent::Tap { point, .. } => {
@@ -139,8 +146,28 @@ pub(crate) fn print_substep_to(
                 point.x, point.y, duration_ms
             );
         }
-        SubstepEvent::TextInput { text, .. } => {
-            let _ = writeln!(w, "{ts}  {dp}    {d}{b} text_input \"{text}\"{r}");
+        SubstepEvent::TextInput {
+            text, duration_ms, ..
+        } => {
+            let _ = writeln!(
+                w,
+                "{ts}  {dp}    {d}{b} text_input \"{text}\" {duration_ms}ms{r}"
+            );
+        }
+        SubstepEvent::AssertionMismatch { expected, actual } => {
+            let found = actual
+                .as_deref()
+                .map_or(String::new(), |a| format!(", found \"{a}\""));
+            let _ = writeln!(
+                w,
+                "{ts}  {dp}    {d}{b} assertion_mismatch {expected}{found}{r}"
+            );
+        }
+        SubstepEvent::AlertFound { text } => {
+            let text = text
+                .as_deref()
+                .map_or(String::new(), |t| format!(" \"{t}\""));
+            let _ = writeln!(w, "{ts}  {dp}    {d}{b} alert_found{text}{r}");
         }
         SubstepEvent::Backspace { count } => {
             let _ = writeln!(w, "{ts}  {dp}    {d}{b} backspace ×{count}{r}");

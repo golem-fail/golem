@@ -88,7 +88,8 @@ async fn resolve(
     let emitter = ctx.and_then(|c| c.emitter);
     let selector = build_selector(step);
     let timeout_ms = step.timeout.unwrap_or(DEFAULT_POLL_TIMEOUT_MS);
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    let started = Instant::now();
+    let deadline = started + Duration::from_millis(timeout_ms);
 
     let auto_scroll = step.auto_scroll == Some(true);
     // Auto-recovery: when resolution fails because the soft keyboard is
@@ -229,6 +230,7 @@ async fn resolve(
                         x: coords.0,
                         y: coords.1,
                     },
+                    duration_ms: started.elapsed().as_millis() as u64,
                 });
             }
             let matched: Vec<&Element> = results.iter().map(|r| &r.element).collect();
@@ -471,13 +473,6 @@ async fn resolve(
 
     let elapsed_secs = timeout_ms as f64 / 1000.0;
 
-    if let Some(e) = emitter {
-        e.substep(golem_events::SubstepEvent::ElementNotFound {
-            selector: selector_label(&selector),
-            timeout_ms,
-        });
-    }
-
     Err(miss_error(
         &selector,
         &last_root,
@@ -546,7 +541,7 @@ fn miss_error(
 }
 
 /// The selector as a step writes it: `on_text "Sign in"`.
-fn selector_desc(selector: &golem_element::selector::Selector) -> String {
+pub(crate) fn selector_desc(selector: &golem_element::selector::Selector) -> String {
     let parts: Vec<String> = [
         ("on_text", &selector.text),
         ("on_accessibility_label", &selector.accessibility_label),
@@ -598,9 +593,10 @@ fn describe_match(e: &golem_element::Element) -> String {
 
 /// The miss a step's resolver would have reported, for a step whose own
 /// timeout cut it off first (the resolver waits as long as the step): one
-/// more tree fetch, only on a failure. `None` when the step has no text or
-/// label selector, or its element is visible (the timeout had another
-/// cause), or `auto_scroll` was still scrolling to it.
+/// more tree fetch, only on a failure. For `assert_not_visible`, the element
+/// it still sees. `None` when the step has no text or label selector, or its
+/// element is visible (the timeout had another cause), or `auto_scroll` was
+/// still scrolling to it.
 pub(crate) async fn timeout_miss(
     step: &Step,
     driver: &dyn PlatformDriver,
@@ -632,6 +628,9 @@ pub(crate) async fn timeout_miss(
     }
     let (root, meta) = get_hierarchy_bounded(driver).await.ok()?;
     let (viewport, _, matches) = visible_matches(&root, meta.keyboard_height, &selector);
+    if step.action == "assert_not_visible" {
+        return (!matches.is_empty()).then(|| still_present(&selector, matches.len(), timeout_ms));
+    }
     if !matches.is_empty()
         || (step.auto_scroll == Some(true) && !find_elements(&root, &selector).is_empty())
     {
@@ -780,6 +779,25 @@ pub async fn resolve_element_full_tree(
     Ok((first.element.clone(), (first.tap_x, first.tap_y)))
 }
 
+/// An `assert_not_visible` failure: `count` elements still match after
+/// `timeout_ms`.
+fn still_present(
+    selector: &golem_element::selector::Selector,
+    count: usize,
+    timeout_ms: u64,
+) -> anyhow::Error {
+    golem_events::coded(
+        golem_events::FailureCode::FlowUnexpectedlyPresent,
+        anyhow::anyhow!(
+            "Expected no element matching selector on screen after {:.1}s, \
+             but found {count}: text={:?}, id={:?}",
+            timeout_ms as f64 / 1000.0,
+            selector.text,
+            selector.accessibility_label,
+        ),
+    )
+}
+
 /// Poll until NO element matches the step's selectors in the **visible**
 /// tree, or timeout.
 ///
@@ -818,15 +836,7 @@ pub async fn poll_for_absence(step: &Step, driver: &dyn PlatformDriver) -> Resul
         }
 
         if Instant::now() >= deadline {
-            let elapsed_secs = timeout_ms as f64 / 1000.0;
-            crate::fail_code!(
-                golem_events::FailureCode::FlowUnexpectedlyPresent,
-                "Expected no element matching selector on screen after {elapsed_secs:.1}s, \
-                 but found {}: text={:?}, id={:?}",
-                results.len(),
-                selector.text,
-                selector.accessibility_label,
-            );
+            return Err(still_present(&selector, results.len(), timeout_ms));
         }
 
         tokio::time::sleep(POLL_INTERVAL).await;
@@ -998,6 +1008,31 @@ mod tests {
         assert!(
             err.contains("hint: it is on screen but disabled, and did not become enabled in time"),
             "{err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_timed_out_assert_not_visible_names_what_it_still_sees() {
+        let mut root = make_element("View", Bounds::new(0, 0, 375, 812));
+        root.children.push(make_element_with_text(
+            "Button",
+            "Choose",
+            Bounds::new(10, 700, 100, 40),
+        ));
+        let driver = MockPlatformDriver::new(root);
+        let mut step = make_step("assert_not_visible");
+        step.on_text = Some("Choose".to_string());
+        let err = timeout_miss(&step, &driver, 2000, None)
+            .await
+            .expect("SHALL say the element still shows");
+        assert_eq!(
+            golem_events::extract_code(&err),
+            Some(golem_events::FailureCode::FlowUnexpectedlyPresent)
+        );
+        step.on_text = Some("Gone".to_string());
+        assert!(
+            timeout_miss(&step, &driver, 2000, None).await.is_none(),
+            "an element gone by then SHALL leave the timeout as it is"
         );
     }
 
@@ -2393,6 +2428,44 @@ mod tests {
         assert!(
             fetches >= 3,
             "resolver SHALL poll the hierarchy repeatedly, got {fetches} fetches"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_resolved_element_records_how_long_the_lookup_polled() {
+        let empty = make_element("View", Bounds::new(0, 0, 375, 812));
+        let mut populated = make_element("View", Bounds::new(0, 0, 375, 812));
+        populated.children.push(make_element_with_text(
+            "Button",
+            "Submit",
+            Bounds::new(100, 200, 100, 44),
+        ));
+        let driver = MockPlatformDriver::new(populated.clone());
+        driver.push_hierarchy(empty.clone());
+        driver.push_hierarchy(empty);
+        driver.push_hierarchy(populated);
+        let mut step = make_step("tap");
+        step.on_text = Some("Submit".to_string());
+        step.timeout = Some(2000);
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut harness = crate::context::TestHarness::new(tmp.path(), &[]);
+        {
+            let ctx = harness.ctx();
+            resolve_element(&step, &driver, Some(&ctx))
+                .await
+                .expect("SHALL resolve");
+        }
+        let polled = std::iter::from_fn(|| harness.try_recv()).find_map(|e| match e.kind {
+            golem_events::EventKind::Substep(golem_events::SubstepEvent::ElementResolved {
+                duration_ms,
+                ..
+            }) => Some(duration_ms),
+            _ => None,
+        });
+        let polled = polled.expect("SHALL record element_resolved");
+        assert!(
+            polled >= 2 * POLL_INTERVAL.as_millis() as u64,
+            "two misses SHALL count toward the lookup: {polled}ms"
         );
     }
 

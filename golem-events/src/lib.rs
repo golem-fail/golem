@@ -748,10 +748,18 @@ pub enum SubstepEvent {
         selector: String,
         bounds: Rect,
         tap_point: Point,
+        /// How long the lookup polled before the element matched.
+        #[serde(default)]
+        duration_ms: u64,
     },
+    /// A lookup that missed: the element never showed, showed off-screen, or
+    /// an alert covered it, until the step gave up.
     ElementNotFound {
         selector: String,
         timeout_ms: u64,
+        /// How long the step looked before it gave up.
+        #[serde(default)]
+        duration_ms: u64,
     },
 
     // Interactions
@@ -771,6 +779,9 @@ pub enum SubstepEvent {
     TextInput {
         text: String,
         field_bounds: Option<Rect>,
+        /// How long typing the text took.
+        #[serde(default)]
+        duration_ms: u64,
     },
     Backspace {
         count: u32,
@@ -830,16 +841,15 @@ pub enum SubstepEvent {
         reason: String,
     },
 
-    // Assertions
-    AssertionMatch {
-        expected: String,
-        actual: String,
-        element_bounds: Option<Rect>,
-    },
+    // Assertions. A passing `assert_visible` is an `ElementResolved`; a
+    // failing one an `ElementNotFound`.
+    /// An assertion that failed on what it found: the step as written, and
+    /// what golem saw instead.
     AssertionMismatch {
         expected: String,
         actual: Option<String>,
     },
+    /// The alert `assert_alert` found, by its texts.
     AlertFound {
         text: Option<String>,
     },
