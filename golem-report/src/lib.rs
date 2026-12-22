@@ -369,6 +369,7 @@ impl From<&golem_events::SubstepEvent> for SubstepDetail {
                 count,
                 picked,
                 others,
+                ..
             } => SubstepDetail::AmbiguousMatch {
                 count: *count,
                 picked: picked.clone(),

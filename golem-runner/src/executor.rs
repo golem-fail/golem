@@ -688,7 +688,12 @@ pub async fn execute_flow<'a>(
         )
         .await
         {
-            Ok(cap) => ctx.emit(trace_captured(None, &cap.png_path, &cap.json_path)),
+            Ok(cap) => ctx.emit(trace_captured(
+                None,
+                &cap.png_path,
+                &cap.json_path,
+                Some(cap.screen),
+            )),
             Err(e) => warnings.push(format!("trace boundary 0 capture failed: {e}")),
         }
     }
@@ -1170,7 +1175,7 @@ pub async fn execute_flow<'a>(
                             warnings
                                 .push(format!("trace boundary {step_count} capture failed: {e}"));
                         } else {
-                            ctx.emit(trace_captured(Some(step_count), &png, &page));
+                            ctx.emit(trace_captured(Some(step_count), &png, &page, None));
                             if let Some(ref mut bt) = block_trace {
                                 bt.boundaries.push(crate::capture::TraceBoundary {
                                     boundary: step_count,
@@ -1206,6 +1211,7 @@ pub async fn execute_flow<'a>(
                                     after_step: step_count,
                                     png: cap.png_path,
                                     tree: cap.json_path,
+                                    screen: cap.screen,
                                     captured: std::time::Instant::now(),
                                 });
                             } else {
@@ -1213,6 +1219,7 @@ pub async fn execute_flow<'a>(
                                     Some(step_count),
                                     &cap.png_path,
                                     &cap.json_path,
+                                    Some(cap.screen),
                                 ));
                             }
                             if let Some(ref mut bt) = block_trace {
@@ -2121,6 +2128,7 @@ async fn extract_deferred_trace_frames(
                 Some(frame.after_step),
                 &frame.png,
                 &frame.tree,
+                Some(frame.screen),
             ));
         }
     }
@@ -2132,6 +2140,7 @@ struct DeferredFrame {
     after_step: u64,
     png: std::path::PathBuf,
     tree: std::path::PathBuf,
+    screen: golem_events::Rect,
     captured: std::time::Instant,
 }
 
@@ -2139,11 +2148,13 @@ fn trace_captured(
     after_step: Option<u64>,
     png: &std::path::Path,
     tree: &std::path::Path,
+    screen: Option<golem_events::Rect>,
 ) -> golem_events::EventKind {
     golem_events::EventKind::TraceCaptured {
         after_step,
         screenshot_path: png.to_string_lossy().into_owned(),
         tree_path: tree.to_string_lossy().into_owned(),
+        screen,
     }
 }
 

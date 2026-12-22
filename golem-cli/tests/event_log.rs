@@ -143,6 +143,7 @@ fn a_trace_run_logs_each_snapshot_once_it_is_on_disk() {
                 after_step,
                 screenshot_path,
                 tree_path,
+                ..
             } => Some((after_step, screenshot_path, tree_path)),
             _ => None,
         })
