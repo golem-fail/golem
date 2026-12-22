@@ -445,6 +445,24 @@ export function frameBefore(lane, n) {
   return frames(lane).findLast((f) => f.afterStep < n) ?? null;
 }
 
+/** A lane's screens, each numbered by the step that acted on it: the frame
+ * after step `k` is the screen step `k + 1` found. The last, once the lane
+ * ended, is `end`: no step acted on it. */
+export function screens(lane) {
+  return frames(lane).map((frame) => ({
+    at: frame.afterStep + 1,
+    frame,
+    end: !lane.steps.has(frame.afterStep + 1) && lane.status !== "running",
+  }));
+}
+
+/** The screen step `n` acted on, and whether it is that screen exactly:
+ * with no frame right before the step, it is an older one. */
+export function screenFor(lane, n) {
+  const frame = frameBefore(lane, n);
+  return frame && { frame, exact: frame.afterStep === n - 1 };
+}
+
 /** What step `step` did on the screen, in the device's coordinates, to draw
  * over the screen it acted on: the element it matched (`match`), the other
  * matches (`other`), where it touched (`touch`), the paths its fingers took
@@ -766,6 +784,13 @@ function laneSummary(lane, now) {
       .filter((s) => s.substeps.length || stepTags(s).length)
       .map((s) => [s.index, stepTags(s).map((t) => t.text), s.substeps.map((x) => substepText(x).text)]),
     frames: frames(lane).map((f) => f.afterStep),
+    screens: screens(lane).map((s) => (s.end ? "end" : s.at)),
+    // The screen each step acted on: the step its frame came after, and
+    // whether that was the step right before.
+    actedOn: [...lane.steps.keys()].map((n) => {
+      const s = screenFor(lane, n);
+      return [n, s && s.frame.afterStep, s?.exact ?? null];
+    }),
     screen: lane.screen,
     overlays: [...lane.steps.values()].map((s) => [s.index, overlay(s)]).filter(([, o]) => o.length),
     a11y: lane.blocks.flatMap((b) =>

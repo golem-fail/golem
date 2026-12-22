@@ -152,6 +152,41 @@ fn trace_frames_that_arrive_after_their_steps_line_up_by_step() {
 }
 
 #[test]
+fn each_screen_is_numbered_by_the_step_that_acted_on_it() {
+    let steps = [
+        (PHONE, flow_started(Some(1))),
+        (PHONE, trace(None)),
+        (PHONE, step_started(1)),
+        (PHONE, step_finished(1, json!("Success"), None)),
+        (PHONE, step_started(2)),
+        (PHONE, step_finished(2, json!("Success"), None)),
+        (PHONE, step_started(3)),
+        (PHONE, step_finished(3, json!("Success"), None)),
+        (PHONE, trace(Some(3))),
+    ];
+    let Some(running) = summarize(&steps) else {
+        return;
+    };
+    let lane = &running["runs"][0]["lanes"][0];
+    assert_eq!(
+        lane["screens"],
+        json!([1, 4]),
+        "the newest screen is the next step's while it runs"
+    );
+    assert_eq!(
+        lane["actedOn"],
+        json!([[1, 0, true], [2, 0, false], [3, 0, false]]),
+        "with no frame right before it, a step acted on an older screen"
+    );
+    let ended: Vec<_> = steps
+        .into_iter()
+        .chain([(PHONE, flow_finished(true))])
+        .collect();
+    let ended = summarize(&ended).expect("node");
+    assert_eq!(ended["runs"][0]["lanes"][0]["screens"], json!([1, "end"]));
+}
+
+#[test]
 fn each_step_overlays_what_it_matched_touched_and_swiped() {
     let rect = |x: i32| json!({ "x": x, "y": 0, "width": 10, "height": 10 });
     let pt = |x: i32, y: i32| json!({ "x": x, "y": y });

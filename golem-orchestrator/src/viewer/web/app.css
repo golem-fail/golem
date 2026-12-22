@@ -514,14 +514,29 @@ button.link {
   color: #98a1b0;
   background: var(--raised);
 }
+/* Two fixed lines: what the screen is, then its controls in fixed places. */
 .caption {
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 0.5rem;
-  align-items: center;
+  flex-direction: column;
+  gap: 0.25rem;
 }
-.caption > * {
+.caption-text {
+  min-height: 1.2em;
+  overflow: hidden;
   white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.caption-text .tag {
+  margin-left: 0.4rem;
+}
+.caption-controls {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  white-space: nowrap;
+}
+.caption .gone {
+  visibility: hidden;
 }
 .film {
   /* stays on screen below a long list of steps while its lane shows */
@@ -734,6 +749,10 @@ button.step-row:hover {
 .marks * {
   vector-effect: non-scaling-stroke;
 }
+/* drawn over an older screen than the step acted on: it may have moved */
+.marks.older {
+  opacity: 0.5;
+}
 .marks .match {
   fill: #ff8a0022;
   stroke: #ff8a00;
@@ -830,6 +849,15 @@ button.step-row:hover {
   overflow: hidden;
   outline: none;
 }
+.viewer-frame {
+  position: absolute;
+  inset: 0;
+}
+.viewer-stage.actual .viewer-frame {
+  position: relative;
+  width: max-content;
+  margin: 0 auto;
+}
 .viewer-stage img {
   position: absolute;
   inset: 0;
@@ -848,7 +876,6 @@ button.step-row:hover {
 .viewer-stage.actual img {
   position: static;
   display: block;
-  margin: 0 auto;
   width: auto;
   height: auto;
   max-width: none;
