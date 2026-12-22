@@ -1113,9 +1113,8 @@ function createLaneCard(lane) {
   const opener = el("button", "screen-open", shot, marks);
   opener.title = "Open in the viewer";
   // The screen shown, numbered as the strip numbers it, for the viewer to
-  // open at; and the step it is shown for.
+  // open at.
   let shownKey = null;
-  let shownStep = null;
   opener.addEventListener("click", () => {
     const at = shownKey ?? screens(current).at(-1)?.at;
     if (at === undefined) return;
@@ -1124,14 +1123,6 @@ function createLaneCard(lane) {
   const screen = el("div", "screen", opener, placeholder);
   const caption = el("span", "caption-text");
   const position = el("span", "mono");
-  const swap = el("button", "link");
-  swap.addEventListener("click", () => {
-    const id = laneId(current);
-    if (ui.selected === null) ui.selected = entryKeyOf(current);
-    scrubTo(id, shownStep, !ui.after.has(id));
-    writeHash();
-    update(current);
-  });
   const marksOn = el("input");
   marksOn.type = "checkbox";
   marksOn.addEventListener("change", () => {
@@ -1141,14 +1132,15 @@ function createLaneCard(lane) {
   });
   const marksToggle = el("label", "marks-toggle", marksOn, "Overlay");
   marksToggle.title = "Draw what the step matched, where it touched and the way it swiped";
-  const follow = el("button", "link", "Latest");
+  const follow = el("button", "link small", "Follow live");
+  follow.title = "Show each new screen as the run goes";
   // Every control keeps its place, shown or not, so none moves as the
   // screen changes.
   const captionRow = el(
     "div",
     "caption muted small",
     caption,
-    el("span", "caption-controls", position, el("span", "spacer"), swap, marksToggle, follow),
+    el("span", "caption-controls", position, el("span", "spacer"), marksToggle),
   );
   const strip = el("div", "filmstrip");
   strip.setAttribute("aria-label", "The screen each step acted on; arrow keys step through them");
@@ -1210,7 +1202,8 @@ function createLaneCard(lane) {
 
   function update(next) {
     current = next;
-    root.firstChild.replaceWith(laneHead(next));
+    const head = laneHead(next);
+    root.firstChild.replaceWith(head);
 
     const list = screens(next);
     const id = laneId(next);
@@ -1235,7 +1228,6 @@ function createLaneCard(lane) {
 
     const index = frame ? list.findIndex((s) => s.frame === frame) : -1;
     shownKey = index >= 0 ? list[index].at : null;
-    shownStep = frame ? n : null;
     const atFailure = !frame && Boolean(path) && path === next.evidence;
     const status = (k) => STEP_WORDS[next.steps.get(k)?.status] ?? "";
     const older = before && !before.exact;
@@ -1252,7 +1244,8 @@ function createLaneCard(lane) {
     replace(caption, text, tag);
     position.textContent = index >= 0 && list.length > 1 ? `${index + 1} / ${list.length}` : "";
     shot.alt = `${deviceName(next.device)}: ${text || "latest screen"}`;
-    follow.classList.toggle("gone", following);
+    // Picking a screen stops following the run; this goes back to it.
+    if (!following && next.status === "running") head.append(follow);
 
     // What a step did belongs on the screen it acted on, or the screenshot
     // its failure took. On an older screen it may have moved: drawn faint.
@@ -1267,10 +1260,6 @@ function createLaneCard(lane) {
     marksOn.checked = ui.overlay;
     marks.classList.toggle("older", Boolean(older));
     drawMarks(marks, drawable && ui.overlay ? shapes : [], screenSize);
-    const other = after ? screenFor(next, n) !== null : before !== null && next.frames.has(n);
-    swap.classList.toggle("gone", !other);
-    swap.textContent = after ? "Before" : "After";
-    swap.title = after ? `The screen step ${n} acted on` : `The screen after step ${n}`;
 
     film.hidden = list.length < 2;
     const seen = new Set();

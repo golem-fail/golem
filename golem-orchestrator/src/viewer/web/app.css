@@ -514,7 +514,7 @@ button.link {
   color: #98a1b0;
   background: var(--raised);
 }
-/* Two fixed lines: what the screen is, then its controls in fixed places. */
+/* Two fixed lines: what the screen is, then where it is and the overlay. */
 .caption {
   display: flex;
   flex-direction: column;
@@ -534,9 +534,6 @@ button.link {
   gap: 0.5rem;
   align-items: center;
   white-space: nowrap;
-}
-.caption .gone {
-  visibility: hidden;
 }
 .film {
   /* stays on screen below a long list of steps while its lane shows */
