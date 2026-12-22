@@ -8,6 +8,7 @@ import {
   failure,
   latestScreenshot,
   overlay,
+  pendingSteps,
   screenFor,
   screens,
   overallStatus,
@@ -180,6 +181,17 @@ function schedule() {
     render();
   });
 }
+
+/** The time now on the run's clock: while the run goes, the wall clock, so
+ * a step's time counts up between events. */
+function clock() {
+  const live = connected && !model.suite.finished;
+  return live ? Math.max(model.latestAt ?? 0, Date.now()) : model.latestAt;
+}
+
+setInterval(() => {
+  if (connected && [...model.lanes.values()].some((l) => l.status === "running")) schedule();
+}, 1000);
 
 let connected = false;
 // Nothing serves the run any more: `golem serve` ended or timed out.
@@ -560,7 +572,7 @@ const FILTERS = [
   ["failed", "Failed", (s) => s === "failed"],
   ["passed", "Passed", (s) => s === "passed"],
   ["skipped", "Skipped", (s) => s === "skipped" || s === "not run"],
-  ["running", "Running", (s) => s === "running" || s === "planned"],
+  ["running", "Running", (s) => s === "running"],
 ];
 
 /** The flow runs the page lists, and a session's lanes as one more. */
@@ -743,7 +755,19 @@ function renderDetail() {
   const f = entry.run ? failure(model, entry.run) : null;
   if (f) parts.push(failureBox(f));
 
-  if (lanes.length) {
+  if (!lanes.length && entry.status === "planned" && entry.run?.flowName) {
+    // A flow that waits for a device: its chart, with nothing run yet.
+    const repeat = entry.run.repeat === null ? null : { index: entry.run.repeat };
+    const waiting = { key: "waiting", run: entry.run.key, device: "", status: "planned", steps: new Map(), blocks: [], frames: new Map(), repeat };
+    const tabs = tabList([], entry.run);
+    parts.push(tabs.node);
+    shown = { lanes: [], tab: tabs.current };
+    parts.push(
+      tabs.current === "flow"
+        ? flowCard(entry.run, [waiting])
+        : el("p", "muted", "Waiting for a device. The Flow tab shows what will run."),
+    );
+  } else if (lanes.length) {
     const tabs = tabList(lanes);
     parts.push(tabs.node);
     shown = { lanes, tab: tabs.current };
@@ -777,11 +801,11 @@ function spaced(parts) {
   return out;
 }
 
-function tabList(lanes) {
+function tabList(lanes, run = model.runs.get(lanes[0]?.run)) {
   const recordings = lanes.reduce((n, l) => n + l.blocks.filter((b) => b.recording).length, 0);
   const issues = lanes.reduce((n, l) => n + l.a11yIssues, 0);
+  const going = lanes.some((l) => l.status === "running");
   const tabs = [["steps", "Steps", 0]];
-  const run = model.runs.get(lanes[0]?.run);
   if (run?.flowName) tabs.push(["flow", "Flow", 0]);
   if (recordings) tabs.push(["recording", "Recording", 0]);
   if (issues) tabs.push(["a11y", "Accessibility", issues]);
@@ -789,7 +813,16 @@ function tabList(lanes) {
   const node = el("div", "tabs");
   node.setAttribute("role", "tablist");
   for (const [key, label, n] of tabs) {
-    const tab = el("button", `tab${key === current ? " on" : ""}`, label, n ? el("span", "chip warning count", String(n)) : "");
+    // A tab whose content grows as the run goes.
+    const dot = going && (key === "recording" || key === "a11y") ? el("span", "live-dot") : "";
+    if (dot) dot.title = "More comes as each block ends";
+    const tab = el(
+      "button",
+      `tab${key === current ? " on" : ""}`,
+      label,
+      n ? el("span", "chip warning count", String(n)) : "",
+      dot,
+    );
     tab.setAttribute("role", "tab");
     tab.setAttribute("aria-selected", String(key === current));
     tab.addEventListener("click", () => {
@@ -990,7 +1023,12 @@ function createFlowCard(file) {
       label.htmlFor = "flow-device";
       replace(picker, label, select, el("span", null, "Each device can take its own path through the flow."));
     } else {
-      replace(picker, `Path taken on ${deviceName(lane.device)}`);
+      replace(
+        picker,
+        lane.status === "planned"
+          ? "Waiting for a device. The chart shows the flow; nothing has run yet."
+          : `Path taken on ${deviceName(lane.device)}`,
+      );
     }
 
     const path = chart ? flowPath(lane, chart) : { blocks: new Map(), edges: new Set() };
@@ -1002,7 +1040,21 @@ function createFlowCard(file) {
     const picked = ui.flowBlock ?? chosenBlock ?? here;
     for (const node of chartBody.querySelectorAll("[data-block]")) {
       const i = Number(node.dataset.block);
-      node.setAttribute("class", `node block ${path.blocks.get(i) ?? "idle"}${i === picked ? " picked" : ""}${i === chart.entry ? " entry" : ""}`);
+      const state = path.blocks.get(i) ?? "idle";
+      node.setAttribute("class", `node block ${state}${i === picked ? " picked" : ""}${i === chart.entry ? " entry" : ""}`);
+      // A dash that travels round the running block's border.
+      let sweep = node.querySelector("rect.sweep");
+      if (state === "running" && !sweep) {
+        const box = node.querySelector("rect");
+        if (box) {
+          sweep = box.cloneNode(false);
+          sweep.setAttribute("class", "sweep");
+          sweep.setAttribute("pathLength", "100");
+          box.after(sweep);
+        }
+      } else if (state !== "running" && sweep) {
+        sweep.remove();
+      }
     }
     for (const node of chartBody.querySelectorAll("[data-edge]")) {
       node.classList.toggle("taken", path.edges.has(Number(node.dataset.edge)));
@@ -1177,6 +1229,9 @@ function createLaneCard(lane) {
     centre(false);
     edges();
   }).observe(strip);
+  // The place of the frame the running step will leave.
+  const waiting = el("span", "thumb waiting", el("span", "thumb-wait", "…"), el("span", "mono"));
+  waiting.setAttribute("aria-hidden", "true");
   const film = el("div", "film", strip);
   root.append(head, el("div", "lane-body", el("div", "screen-col", screen, captionRow), steps), film);
 
@@ -1212,7 +1267,13 @@ function createLaneCard(lane) {
     const latest = latestScreenshot(next);
     const following = chosen === undefined;
     const newest = list.at(-1) ?? null;
-    const n = following ? (latest === newest?.frame.screenshot ? newest.at : null) : chosen;
+    // As the run goes, the running step, on the newest screen.
+    const running = next.status === "running" ? [...next.steps.values()].findLast((s) => s.status === "running") : null;
+    const n = following
+      ? latest === newest?.frame.screenshot
+        ? Math.max(newest.at, running?.index ?? 0)
+        : null
+      : chosen;
     const after = !following && ui.after.has(id) ? (next.frames.get(n) ?? null) : null;
     const before = n === null || after ? null : screenFor(next, n);
     const frame = after ?? before?.frame ?? null;
@@ -1261,7 +1322,8 @@ function createLaneCard(lane) {
     marks.classList.toggle("older", Boolean(older));
     drawMarks(marks, drawable && ui.overlay ? shapes : [], screenSize);
 
-    film.hidden = list.length < 2;
+    const going = next.status === "running";
+    film.hidden = list.length < (going ? 1 : 2);
     const seen = new Set();
     list.forEach((sc, i) => {
       seen.add(sc.at);
@@ -1284,6 +1346,13 @@ function createLaneCard(lane) {
       thumb.setAttribute("aria-current", String(i === index));
       if (strip.children[i] !== thumb) strip.insertBefore(thumb, strip.children[i] ?? null);
     });
+    // A session between steps waits on its caller, not on a screen.
+    if (going && (next.run !== null || running)) {
+      waiting.lastChild.textContent = String((newest?.at ?? 0) + 1);
+      if (strip.lastChild !== waiting) strip.append(waiting);
+    } else {
+      waiting.remove();
+    }
     if (index !== stripAt) {
       const first = stripAt < 0;
       stripAt = index;
@@ -1311,7 +1380,7 @@ function renderSteps(box, lane, shown, select) {
     if (last && last.at === step.blockAt) last.steps.push(step);
     else groups.push({ at: step.blockAt, steps: [step] });
   }
-  const now = model.latestAt;
+  const now = clock();
   const nodes = [];
   if (groups.length) {
     nodes.push(el("div", "timeline-key muted", "Bars: each block within the flow, each step within its block"));
@@ -1338,8 +1407,52 @@ function renderSteps(box, lane, shown, select) {
     nodes.push(head);
     for (const step of group.steps) nodes.push(stepRow(step, lane, block, now, shown, select));
   }
+  if (lane.status === "running") nodes.push(...liveRows(lane, now));
   if (lane.reason) nodes.push(el("div", "message failed", lane.reason));
   replace(box, ...nodes);
+}
+
+/** While a lane goes: a line for what it does now, then the steps of the
+ * running block still to run, from the flow file. */
+function liveRows(lane, now) {
+  const rows = [];
+  const all = [...lane.steps.values()];
+  const running = all.findLast((s) => s.status === "running");
+  const line = (text, idle) =>
+    el("div", "step", el("span"), el("div", "step-row", el("span", `now-line${idle ? " idle" : ""}`, el("span"), text)));
+  if (running) {
+    const what = [running.action, running.selector].filter(Boolean).join(" ");
+    rows.push(line(`running step ${running.index} · ${what} · ${ticking(elapsed(running.startedAt, null, now))}`));
+  } else if (lane.run === null) {
+    const since = all.at(-1)?.endedAt ?? lane.startedAt;
+    rows.push(line(`waiting for the next step · ${ticking(elapsed(since, null, now))}`, true));
+  }
+  const run = lane.run === null ? null : model.runs.get(lane.run);
+  const file = run?.flowName ? flowFile(run, lane) : null;
+  const last = lane.steps.get(lane.lastStep);
+  pendingSteps(lane, file?.chart).forEach((s, i) => {
+    rows.push(
+      el(
+        "div",
+        "step pending",
+        el("span"),
+        el(
+          "div",
+          "step-row",
+          el(
+            "span",
+            "step-line",
+            el("span", "n mono", String(last.index + i + 1)),
+            el("span", "chip step"),
+            el("span", "what", el("strong", null, s.action), s.target ? el("span", "mono muted small", ` ${s.target}`) : ""),
+            el("span", "track"),
+            el("span", "time mono muted small", "not run"),
+          ),
+        ),
+      ),
+    );
+  });
+  return rows;
 }
 
 /** A bar placed where `where` (from `span`) says, or an empty track. */
@@ -1390,9 +1503,20 @@ function stepRow(step, lane, block, now, shown, select) {
         ...stepTags(step).map((t) => el("span", `tag ${t.tone}`, t.text)),
       ),
       bar,
-      el("span", "time mono muted small", seconds(step.durationMs)),
+      el(
+        "span",
+        "time mono muted small",
+        step.status === "running" ? `${ticking(elapsed(step.startedAt, null, now))}…` : seconds(step.durationMs),
+      ),
     ),
   );
+  if (step.status === "running") {
+    // How long a step will take is not known: the bar moves, not fills.
+    const fill = bar.firstChild;
+    fill.hidden = false;
+    fill.removeAttribute("style");
+    fill.classList.add("indeterminate");
+  }
   if (step.message) {
     const code = step.code ? el("span", "mono", `${codeText(step.code, step.status === "warning")} `) : "";
     row.append(el("span", `message ${step.status}`, code, step.message));
@@ -1480,12 +1604,31 @@ function recordingCard(lane) {
       figure.dataset.block = blockKey(lane, at);
       return figure;
     });
+  const block = runningBlock(lane);
+  if (block && items.length) {
+    items.push(
+      el(
+        "figure",
+        "recording",
+        el("div", "video-wait", el("span", "rec-dot"), `recording ${block.name}…`, el("br"), el("span", "small muted", "the video appears when the block ends")),
+        el("figcaption", "small", el("span", "mono", block.name)),
+      ),
+    );
+  }
   return el(
     "article",
     "lane",
     laneHead(lane),
-    items.length ? el("div", "recordings", ...items) : el("p", "muted pad", "No recordings for this device"),
+    items.length
+      ? el("div", "recordings", ...items)
+      : el("p", "muted pad", block ? "No recordings yet: a block's video appears when it ends" : "No recordings for this device"),
   );
+}
+
+/** The block a running lane is in, if any. */
+function runningBlock(lane) {
+  const block = lane.status === "running" ? lane.blocks.at(-1) : null;
+  return block && block.endedAt === null ? block : null;
 }
 
 // Marked screenshots keep their element, so a render doesn't fetch them again.
@@ -1551,6 +1694,9 @@ function a11yCard(lane) {
     "lane",
     laneHead(lane),
     groups.length ? el("div", "pad", ...groups) : el("p", "muted pad", "No accessibility issues on this device"),
+    runningBlock(lane)
+      ? el("p", "muted small pad", `Block ${runningBlock(lane).name} is running. Its audit appears when it ends.`)
+      : "",
   );
 }
 
@@ -1795,6 +1941,11 @@ function iteration(lane, block) {
 }
 
 /** Seconds to the millisecond, as `golem run` lists steps: `146.022s`. */
+/** A time that counts up while it runs: whole seconds, so it ticks. */
+function ticking(ms) {
+  return ms === null ? "" : `${Math.floor(ms / 1000)}s`;
+}
+
 function seconds(ms) {
   return ms === null || ms === undefined ? "" : `${(ms / 1000).toFixed(3)}s`;
 }

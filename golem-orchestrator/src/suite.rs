@@ -638,7 +638,11 @@ impl SuiteRunner {
         // Build the SuitePlanned event always — the human stream renderer
         // uses it for the non-verbose `Starting N flows…` header. Verbose
         // additionally renders the per-line plan + install matrix dump.
-        self.plan_event = Some(build_suite_planned_event(&parsed));
+        self.plan_event = Some(build_suite_planned_event(&parsed, self.config.repeat));
+        // A page shows a flow that waits for a device from its copy.
+        if !self.config.no_results {
+            keep_planned_flow_copies(&self.config.output_dir, &parsed, self.config.repeat);
+        }
 
         // Under `--trace`, also persist the plan to disk so non-human
         // output modes (toon/json/junit) can audit what got planned vs
@@ -3305,12 +3309,16 @@ fn keep_flow_copy(capture: &CaptureConfig, flow_path: &std::path::Path, device: 
     let dir = capture
         .output_dir
         .join(golem_runner::capture::sanitize_filename(&capture.flow_name));
+    keep_flow_copy_in(&dir, flow_path, device);
+}
+
+fn keep_flow_copy_in(dir: &std::path::Path, flow_path: &std::path::Path, writer: &str) {
     let copy = || -> std::io::Result<()> {
         let text = std::fs::read(flow_path)?;
-        std::fs::create_dir_all(&dir)?;
+        std::fs::create_dir_all(dir)?;
         let part = dir.join(format!(
             ".flow.toml.{}",
-            golem_runner::capture::sanitize_filename(device)
+            golem_runner::capture::sanitize_filename(writer)
         ));
         std::fs::write(&part, text)?;
         std::fs::rename(&part, dir.join("flow.toml"))
@@ -3387,7 +3395,7 @@ fn write_plan_artifact(output_dir: &std::path::Path, parsed: &crate::ParsedSuite
 /// the per-run lines, install entries, and device availability as
 /// human-readable strings so the stream renderer can print them verbatim
 /// and the orchestrator forwarder can relay the same payload to clients.
-fn build_suite_planned_event(parsed: &crate::ParsedSuite) -> golem_events::EventKind {
+fn build_suite_planned_event(parsed: &crate::ParsedSuite, repeat: u32) -> golem_events::EventKind {
     let flow_runs: Vec<String> = parsed
         .flow_runs
         .iter()
@@ -3409,10 +3417,52 @@ fn build_suite_planned_event(parsed: &crate::ParsedSuite) -> golem_events::Event
         .map(|e| format!("{} {} → {}", e.platform, e.app_name, e.bundle_id))
         .collect();
 
+    let flows = parsed
+        .flow_runs
+        .iter()
+        .filter_map(|run| {
+            let flow = parsed.flows.get(run.flow_idx)?;
+            Some(golem_events::PlannedFlow {
+                name: flow_stem(&flow.path),
+                repeat: (repeat > 1).then_some(run.repeat_index),
+            })
+        })
+        .collect();
     golem_events::EventKind::SuitePlanned {
         flow_runs,
         install_entries,
         device_availability: parsed.device_availability.clone(),
+        flows,
+    }
+}
+
+/// A flow's name as `FlowStarted` gives it: its file's stem.
+fn flow_stem(path: &std::path::Path) -> String {
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("unknown")
+        .to_string()
+}
+
+/// Copy each planned flow's file where its run will keep it, before any
+/// starts.
+fn keep_planned_flow_copies(
+    output_dir: &std::path::Path,
+    parsed: &crate::ParsedSuite,
+    repeat: u32,
+) {
+    for run in &parsed.flow_runs {
+        let Some(flow) = parsed.flows.get(run.flow_idx) else {
+            continue;
+        };
+        let mut dir = output_dir.to_path_buf();
+        if repeat > 1 {
+            dir = dir.join(format!("run_{}", run.repeat_index + 1));
+        }
+        let dir = dir.join(golem_runner::capture::sanitize_filename(&flow_stem(
+            &flow.path,
+        )));
+        keep_flow_copy_in(&dir, &flow.path, "plan");
     }
 }
 
@@ -6844,17 +6894,69 @@ mod tests {
             parse_failures: Vec::new(),
             lint_warnings: Vec::new(),
         };
-        match build_suite_planned_event(&parsed) {
+        match build_suite_planned_event(&parsed, 1) {
             golem_events::EventKind::SuitePlanned {
                 flow_runs,
                 install_entries,
                 device_availability,
+                ..
             } => {
                 assert!(flow_runs.is_empty());
                 assert!(install_entries.is_empty());
                 assert!(device_availability.is_empty());
             }
             other => panic!("SHALL build a SuitePlanned event, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_plan_names_each_flow_and_repeat_as_its_flow_will_start_and_keeps_its_file() {
+        let flow = golem_parser::parse_flow("[flow]\nname = \"Tap\"\n[[block]]\nname = \"b\"\n")
+            .expect("flow");
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("tap.test.toml");
+        std::fs::write(&path, "[flow]\nname = \"Tap\"\n").expect("write");
+        let run = |repeat_index| FlowRun {
+            flow_idx: 0,
+            slots: vec![empty_slot()],
+            coverage_group: None,
+            covers_boxes: Vec::new(),
+            repeat_index,
+        };
+        let parsed = crate::ParsedSuite {
+            flows: vec![crate::plan::ParsedFlow {
+                path: path.clone(),
+                flow,
+            }],
+            flow_runs: vec![run(0), run(1)],
+            coverage_groups: Vec::new(),
+            install_matrix: Vec::new(),
+            device_availability: Vec::new(),
+            parse_failures: Vec::new(),
+            lint_warnings: Vec::new(),
+        };
+        let golem_events::EventKind::SuitePlanned { flows, .. } =
+            build_suite_planned_event(&parsed, 2)
+        else {
+            panic!("SHALL build a SuitePlanned event");
+        };
+        let planned = |repeat| golem_events::PlannedFlow {
+            name: "tap.test".into(),
+            repeat,
+        };
+        assert_eq!(flows, vec![planned(Some(0)), planned(Some(1))]);
+
+        let out = dir.path().join("out");
+        keep_planned_flow_copies(&out, &parsed, 2);
+        for n in [1, 2] {
+            let copy = out
+                .join(format!("run_{n}"))
+                .join("tap_test")
+                .join("flow.toml");
+            assert_eq!(
+                std::fs::read_to_string(&copy).expect("copy"),
+                "[flow]\nname = \"Tap\"\n"
+            );
         }
     }
 
@@ -6877,7 +6979,7 @@ mod tests {
             parse_failures: Vec::new(),
             lint_warnings: Vec::new(),
         };
-        match build_suite_planned_event(&parsed) {
+        match build_suite_planned_event(&parsed, 1) {
             golem_events::EventKind::SuitePlanned {
                 install_entries,
                 device_availability,

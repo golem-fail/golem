@@ -532,6 +532,24 @@ fn a_run_is_titled_by_its_flows_names() {
 }
 
 #[test]
+fn a_planned_run_knows_its_flow_before_it_starts() {
+    let Some(s) = summarize(&[(
+        "suite",
+        json!({ "SuitePlanned": {
+            "flow_runs": ["#1 Login: android/v36/phone apps=[app]", "#2 Login: android/v36/phone apps=[app]"],
+            "install_entries": [],
+            "device_availability": [],
+            "flows": [{ "name": "login.test", "repeat": 0 }, { "name": "login.test", "repeat": 1 }],
+        } }),
+    )]) else {
+        return;
+    };
+    assert_eq!(s["runs"][1]["status"], "planned");
+    assert_eq!(s["runs"][1]["flow"], "login.test");
+    assert_eq!(s["runs"][1]["repeat"], 1);
+}
+
+#[test]
 fn a_run_is_running_until_its_suite_ends_and_failed_if_any_flow_failed() {
     let done = |failed: u64| {
         (
@@ -834,6 +852,45 @@ fn each_device_follows_its_own_path_through_the_flows_chart() {
         }),
         "the arm that matched, and the block it is in now"
     );
+}
+
+#[test]
+fn a_running_block_lists_the_steps_it_has_still_to_run() {
+    let chart = golem_orchestrator::viewer::flow::chart(
+        r#"
+[flow]
+name = "Three"
+[[block]]
+name = "b"
+steps = [
+  { action = "tap", on_text = "A" },
+  { action = "swipe", direction = "up" },
+  { action = "assert_visible", on_text = "C" },
+]
+"#,
+    )
+    .expect("chart");
+    let started = |i: u64, n: u64| json!({ "StepStarted": { "global_step_index": i, "block_name": "b", "step_index_in_block": n, "action": "tap", "selector_label": null } });
+    let log: String = [
+        flow_started(Some(1)),
+        block_at("b", 0, 0),
+        started(1, 0),
+        step_finished(1, json!("Success"), None),
+        started(2, 1),
+    ]
+    .iter()
+    .enumerate()
+    .map(|(i, kind)| {
+        json!({ "seq": i + 1, "device_id": PHONE, "wall_time_unix_nanos": 0, "kind": kind })
+            .to_string()
+            + "\n"
+    })
+    .collect();
+    let input = json!({ "log": log, "chart": chart }).to_string();
+    let Some(paths) = node("flow_path.mjs", &input) else {
+        return;
+    };
+    assert_eq!(paths[0]["pending"], json!(["assert_visible"]));
 }
 
 #[test]

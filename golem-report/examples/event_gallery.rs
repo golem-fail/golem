@@ -293,6 +293,7 @@ fn gallery() -> Vec<(DeviceId, EventKind)> {
             flow_runs: vec!["#1 tap.test: ios/v26 apps=[app]".into()],
             install_entries: vec!["ios app → fail.golem.test".into()],
             device_availability: vec!["ios/v26/phone — 1 device (1 booted)".into()],
+            flows: vec![],
         },
     ));
 

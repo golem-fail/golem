@@ -147,6 +147,15 @@ impl A11yAudit {
     }
 }
 
+/// A flow run as `SuitePlanned` lists it: its `FlowStarted.flow_name`, and
+/// its 0-based repeat when the suite repeats.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PlannedFlow {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repeat: Option<u32>,
+}
+
 // ── Identity ──
 
 /// Unique identifier for a device execution.
@@ -378,6 +387,11 @@ pub enum EventKind {
         /// are single-user. See `compute_device_availability` in
         /// `golem-orchestrator` for the semantics note.
         device_availability: Vec<String>,
+        /// Per FlowRun, in `flow_runs` order: the flow and repeat its
+        /// `FlowStarted` will carry, so a viewer can find the flow file the
+        /// run kept before the flow starts.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        flows: Vec<PlannedFlow>,
     },
 
     // Flow level
