@@ -82,6 +82,7 @@ pub struct MockPlatformDriver {
     /// How long `get_hierarchy` sleeps before it answers, to model a busy
     /// device. Zero by default.
     hierarchy_delay: Mutex<std::time::Duration>,
+    request_timeout: Mutex<Option<std::time::Duration>>,
     tap_delay: Mutex<std::time::Duration>,
     /// What `app_running` and `foreground_app` return. `None` (cannot
     /// tell) by default.
@@ -129,6 +130,7 @@ impl MockPlatformDriver {
             type_verify: Mutex::new(None),
             system_alert: Mutex::new(crate::SystemAlertAnswer::NoAlert),
             hierarchy_delay: Mutex::new(std::time::Duration::ZERO),
+            request_timeout: Mutex::new(None),
             tap_delay: Mutex::new(std::time::Duration::ZERO),
             companion_killing_permissions: Mutex::new(Vec::new()),
             anr_packages: Mutex::new(Vec::new()),
@@ -341,6 +343,10 @@ impl MockPlatformDriver {
 
 #[async_trait]
 impl PlatformDriver for MockPlatformDriver {
+    fn set_request_timeout(&self, timeout: std::time::Duration) {
+        *self.request_timeout.lock().expect("lock poisoned") = Some(timeout);
+    }
+
     async fn anr_packages_since(
         &self,
         _since: std::time::SystemTime,
@@ -351,6 +357,13 @@ impl PlatformDriver for MockPlatformDriver {
     async fn get_hierarchy(&self) -> anyhow::Result<(Element, common::HierarchyMeta)> {
         self.record_call("get_hierarchy", vec![]);
         let delay = *self.hierarchy_delay.lock().expect("lock poisoned");
+        // A tree read slower than the request timeout fails, as the
+        // companion client's does.
+        let limit = *self.request_timeout.lock().expect("lock poisoned");
+        if let Some(limit) = limit.filter(|l| delay > *l) {
+            tokio::time::sleep(limit).await;
+            anyhow::bail!("get_hierarchy: request timed out after {limit:?}");
+        }
         if !delay.is_zero() {
             tokio::time::sleep(delay).await;
         }

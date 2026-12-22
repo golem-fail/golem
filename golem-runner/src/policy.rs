@@ -335,6 +335,10 @@ pub async fn execute_step_with_policy(
     }
 }
 
+/// The companion request budget for the look a timed-out step takes to say
+/// why it missed.
+const LAST_LOOK_REQUEST_TIMEOUT: Duration = Duration::from_secs(4);
+
 async fn run_with_policy(
     step: &Step,
     driver: &dyn PlatformDriver,
@@ -500,13 +504,23 @@ async fn run_with_policy(
                 let miss = if found {
                     None
                 } else {
-                    crate::resolution::timeout_miss(
+                    // The step's request timeout is sized to fail a wedged
+                    // companion fast within the step; this look comes after
+                    // the step's budget, and a slow but healthy tree read
+                    // (an iOS one, queued behind the request the timeout cut
+                    // off) can outlast it.
+                    driver.set_request_timeout(
+                        LAST_LOOK_REQUEST_TIMEOUT.max(Duration::from_millis(request_timeout_ms)),
+                    );
+                    let miss = crate::resolution::timeout_miss(
                         step,
                         driver,
                         timeout_ms,
                         ctx.alert_at_start().as_deref(),
                     )
-                    .await
+                    .await;
+                    driver.set_request_timeout(Duration::from_millis(request_timeout_ms));
+                    miss
                 };
                 if let Some(sub) = miss
                     .as_ref()
@@ -1073,6 +1087,28 @@ mod tests {
         assert_eq!(selector, "Ghost");
         assert_eq!(*timeout_ms, 1500);
         assert!(*duration_ms >= 1500, "looked for {duration_ms}ms");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_miss_is_named_even_when_the_tree_reads_slower_than_the_steps_requests() {
+        // A 1.5s step gives each request 1s; this tree takes 2s, as an iOS
+        // one can. The step times out, and its last look still reads it.
+        let driver = save_button_driver();
+        driver.set_hierarchy_delay(Duration::from_secs(2));
+        let mut vars = VariableStore::new();
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let ctx = crate::context::test_ctx(tmp.path());
+        let step: Step =
+            toml::from_str("action = \"assert_visible\"\non_text = \"Ghost\"\ntimeout = 1500\n")
+                .expect("step");
+        let err = execute_step_with_policy(&step, &driver, &mut vars, 5000, &ctx, &[])
+            .await
+            .expect_err("SHALL miss");
+        assert_eq!(
+            extract_code(&err),
+            Some(FailureCode::FlowElementNotFound),
+            "{err:#}"
+        );
     }
 
     #[tokio::test(start_paused = true)]
