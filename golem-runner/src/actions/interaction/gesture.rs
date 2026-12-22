@@ -2,6 +2,7 @@ use anyhow::Result;
 use golem_driver::PlatformDriver;
 use golem_parser::Step;
 
+use crate::context::ExecutionContext;
 use crate::resolution::build_selector;
 
 /// Resolve a coordinate from a TOML param value: integer pixels or "N%" string.
@@ -27,7 +28,7 @@ pub(crate) fn resolve_param_coord(val: Option<&toml::Value>, viewport_size: i32)
 pub(crate) async fn resolve_gesture_center(
     step: &Step,
     driver: &dyn PlatformDriver,
-) -> Result<(i32, i32)> {
+) -> Result<(i32, i32, Option<golem_events::Rect>)> {
     let (root, meta) = crate::resolution::get_hierarchy_bounded(driver).await?;
     let mut vp = golem_element::Viewport::from_root(&root);
     if meta.keyboard_height > 0 {
@@ -40,7 +41,7 @@ pub(crate) async fn resolve_gesture_center(
         let results = golem_element::selector::find_elements(&visible, &sel);
         if let Some(first) = results.first() {
             let eb = first.element.effective_bounds();
-            Ok((eb.center_x(), eb.center_y()))
+            Ok((eb.center_x(), eb.center_y(), Some(rect(eb))))
         } else {
             crate::fail_code!(
                 golem_events::FailureCode::FlowElementNotFound,
@@ -50,8 +51,21 @@ pub(crate) async fn resolve_gesture_center(
     } else {
         let x = resolve_param_coord(step.params.get("x"), vp.width);
         let y = resolve_param_coord(step.params.get("y"), vp.height);
-        Ok((x, y))
+        Ok((x, y, None))
     }
+}
+
+fn rect(b: &golem_element::Bounds) -> golem_events::Rect {
+    golem_events::Rect {
+        x: b.x,
+        y: b.y,
+        width: b.width,
+        height: b.height,
+    }
+}
+
+fn point((x, y): (i32, i32)) -> golem_events::Point {
+    golem_events::Point { x, y }
 }
 
 /// Pinch gesture on an element or at coordinates.
@@ -60,7 +74,11 @@ pub(crate) async fn resolve_gesture_center(
 /// - `scale` (required): >1.0 = zoom in, <1.0 = zoom out
 /// - `velocity` (optional, default 5.0): scale factor per second
 /// - Element selector or x/y coordinates for center point
-pub(crate) async fn handle_pinch(step: &Step, driver: &dyn PlatformDriver) -> Result<()> {
+pub(crate) async fn handle_pinch(
+    step: &Step,
+    driver: &dyn PlatformDriver,
+    ctx: &ExecutionContext<'_>,
+) -> Result<()> {
     let scale = step.scale.ok_or_else(|| {
         golem_events::coded(
             golem_events::FailureCode::ParseMissingParam,
@@ -68,8 +86,13 @@ pub(crate) async fn handle_pinch(step: &Step, driver: &dyn PlatformDriver) -> Re
         )
     })?;
     let velocity = step.velocity.unwrap_or(5.0);
-    let (cx, cy) = resolve_gesture_center(step, driver).await?;
+    let (cx, cy, element_bounds) = resolve_gesture_center(step, driver).await?;
 
+    ctx.substep(golem_events::SubstepEvent::Pinch {
+        center: point((cx, cy)),
+        scale,
+        element_bounds,
+    });
     driver.pinch(cx, cy, scale, velocity).await?;
     Ok(())
 }
@@ -83,7 +106,11 @@ pub(crate) async fn handle_pinch(step: &Step, driver: &dyn PlatformDriver) -> Re
 /// - `rotation` (required): degrees to rotate (positive = CW, negative = CCW)
 /// - `velocity` (optional, default 180.0): degrees per second
 /// - Element selector or x/y coordinates for center point
-pub(crate) async fn handle_rotate_gesture(step: &Step, driver: &dyn PlatformDriver) -> Result<()> {
+pub(crate) async fn handle_rotate_gesture(
+    step: &Step,
+    driver: &dyn PlatformDriver,
+    ctx: &ExecutionContext<'_>,
+) -> Result<()> {
     let degrees = step.rotation.ok_or_else(|| {
         golem_events::coded(
             golem_events::FailureCode::ParseMissingParam,
@@ -91,7 +118,7 @@ pub(crate) async fn handle_rotate_gesture(step: &Step, driver: &dyn PlatformDriv
         )
     })?;
     let velocity = step.velocity.unwrap_or(180.0);
-    let (cx, cy) = resolve_gesture_center(step, driver).await?;
+    let (cx, cy, element_bounds) = resolve_gesture_center(step, driver).await?;
 
     // Compute two-finger circular arc paths
     let radius = 50.0_f64; // 50px orbit radius
@@ -120,6 +147,12 @@ pub(crate) async fn handle_rotate_gesture(step: &Step, driver: &dyn PlatformDriv
         ));
     }
 
+    ctx.substep(golem_events::SubstepEvent::Gesture {
+        fingers: [&finger1, &finger2]
+            .map(|f| f.iter().copied().map(point).collect())
+            .to_vec(),
+        element_bounds,
+    });
     driver
         .gesture(vec![
             golem_driver::GestureFinger {
@@ -138,7 +171,11 @@ pub(crate) async fn handle_rotate_gesture(step: &Step, driver: &dyn PlatformDriv
 /// Arbitrary multi-touch gesture with explicit finger paths.
 ///
 /// Each finger in step.fingers has `points` (Vec<SelectorGroup>) resolved to coordinates.
-pub(crate) async fn handle_gesture(step: &Step, driver: &dyn PlatformDriver) -> Result<()> {
+pub(crate) async fn handle_gesture(
+    step: &Step,
+    driver: &dyn PlatformDriver,
+    ctx: &ExecutionContext<'_>,
+) -> Result<()> {
     if step.fingers.is_empty() {
         crate::fail_code!(
             golem_events::FailureCode::ParseMissingParam,
@@ -227,6 +264,13 @@ pub(crate) async fn handle_gesture(step: &Step, driver: &dyn PlatformDriver) -> 
         });
     }
 
+    ctx.substep(golem_events::SubstepEvent::Gesture {
+        fingers: gesture_fingers
+            .iter()
+            .map(|f| f.points.iter().copied().map(point).collect())
+            .collect(),
+        element_bounds: None,
+    });
     driver.gesture(gesture_fingers).await?;
     Ok(())
 }

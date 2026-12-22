@@ -93,6 +93,19 @@ fn all_substeps() -> Vec<SubstepEvent> {
             from: Point { x: 200, y: 600 },
             to: Point { x: 200, y: 200 },
             duration_ms: Some(300),
+            path: Vec::new(),
+        },
+        SubstepEvent::Pinch {
+            center: Point { x: 200, y: 400 },
+            scale: 2.0,
+            element_bounds: Some(rect()),
+        },
+        SubstepEvent::Gesture {
+            fingers: vec![
+                vec![Point { x: 200, y: 350 }, Point { x: 250, y: 400 }],
+                vec![Point { x: 200, y: 450 }, Point { x: 150, y: 400 }],
+            ],
+            element_bounds: None,
         },
         SubstepEvent::ScrollStarted {
             selector: "text=Footer".into(),
@@ -700,6 +713,8 @@ fn _substep_exhaustiveness_guard(s: &SubstepEvent) {
         | SubstepEvent::TextInput { .. }
         | SubstepEvent::Backspace { .. }
         | SubstepEvent::Swipe { .. }
+        | SubstepEvent::Pinch { .. }
+        | SubstepEvent::Gesture { .. }
         | SubstepEvent::ScrollStarted { .. }
         | SubstepEvent::ScrollAttempt { .. }
         | SubstepEvent::ScrollFound { .. }

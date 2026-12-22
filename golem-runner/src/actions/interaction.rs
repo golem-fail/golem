@@ -695,6 +695,14 @@ pub(crate) async fn handle_swipe(
             y: points.last().map_or(0, |p| p.1),
         },
         duration_ms: None,
+        path: if points.len() > 2 {
+            points
+                .iter()
+                .map(|&(x, y)| golem_events::Point { x, y })
+                .collect()
+        } else {
+            Vec::new()
+        },
     });
     if points.len() == 2 {
         driver
@@ -1832,7 +1840,7 @@ mod tests {
 
         let step = make_step("pinch"); // no scale set
 
-        let result = handle_pinch(&step, &driver).await;
+        let result = handle_pinch(&step, &driver, &test_ctx(Path::new("."))).await;
         assert!(result.is_err(), "pinch without scale SHALL error");
         let err_msg = format!("{}", result.expect_err("should be error"));
         assert!(
@@ -1856,7 +1864,7 @@ mod tests {
             .insert("y".to_string(), toml::Value::Integer(456));
         // No velocity -> default 5.0
 
-        handle_pinch(&step, &driver)
+        handle_pinch(&step, &driver, &test_ctx(Path::new(".")))
             .await
             .expect("pinch SHALL succeed");
 
@@ -1885,7 +1893,7 @@ mod tests {
         step.velocity = Some(3.0);
         step.on_text = Some("Map".to_string());
 
-        handle_pinch(&step, &driver)
+        handle_pinch(&step, &driver, &test_ctx(Path::new(".")))
             .await
             .expect("pinch on element SHALL succeed");
 
@@ -1909,7 +1917,7 @@ mod tests {
         step.scale = Some(2.0);
         step.on_text = Some("Nope".to_string());
 
-        let result = handle_pinch(&step, &driver).await;
+        let result = handle_pinch(&step, &driver, &test_ctx(Path::new("."))).await;
         assert!(result.is_err(), "pinch on missing element SHALL error");
         let err_msg = format!("{}", result.expect_err("should be error"));
         assert!(
@@ -1927,7 +1935,7 @@ mod tests {
 
         let step = make_step("rotate"); // no rotation set
 
-        let result = handle_rotate_gesture(&step, &driver).await;
+        let result = handle_rotate_gesture(&step, &driver, &test_ctx(Path::new("."))).await;
         assert!(result.is_err(), "rotate without rotation SHALL error");
         let err_msg = format!("{}", result.expect_err("should be error"));
         assert!(
@@ -1950,7 +1958,7 @@ mod tests {
         step.params
             .insert("y".to_string(), toml::Value::Integer(100));
 
-        handle_rotate_gesture(&step, &driver)
+        handle_rotate_gesture(&step, &driver, &test_ctx(Path::new(".")))
             .await
             .expect("rotate SHALL succeed");
 
@@ -1976,7 +1984,7 @@ mod tests {
         let mut step = make_step("rotate");
         step.rotation = Some(5.0);
 
-        handle_rotate_gesture(&step, &driver)
+        handle_rotate_gesture(&step, &driver, &test_ctx(Path::new(".")))
             .await
             .expect("rotate SHALL succeed");
 
@@ -2000,7 +2008,7 @@ mod tests {
 
         let step = make_step("gesture"); // fingers empty by default
 
-        let result = handle_gesture(&step, &driver).await;
+        let result = handle_gesture(&step, &driver, &test_ctx(Path::new("."))).await;
         assert!(result.is_err(), "gesture with no fingers SHALL error");
         let err_msg = format!("{}", result.expect_err("should be error"));
         assert!(
@@ -2025,7 +2033,7 @@ mod tests {
             }],
         }];
 
-        let result = handle_gesture(&step, &driver).await;
+        let result = handle_gesture(&step, &driver, &test_ctx(Path::new("."))).await;
         assert!(result.is_err(), "single-point finger SHALL error");
         let err_msg = format!("{}", result.expect_err("should be error"));
         assert!(
@@ -2058,7 +2066,7 @@ mod tests {
             ],
         }];
 
-        handle_gesture(&step, &driver)
+        handle_gesture(&step, &driver, &test_ctx(Path::new(".")))
             .await
             .expect("gesture SHALL succeed");
 
@@ -2070,6 +2078,106 @@ mod tests {
             vec!["2pts@500ms"],
             "gesture SHALL forward the 2 points with the requested duration"
         );
+    }
+
+    fn px(x: i32, y: i32) -> golem_parser::SelectorGroup {
+        golem_parser::SelectorGroup {
+            x: Some(golem_parser::CoordValue::Pixels(x)),
+            y: Some(golem_parser::CoordValue::Pixels(y)),
+            ..Default::default()
+        }
+    }
+
+    fn geometry(harness: &mut crate::context::TestHarness) -> Vec<golem_events::SubstepEvent> {
+        let mut out = Vec::new();
+        while let Some(event) = harness.try_recv() {
+            if let golem_events::EventKind::Substep(s) = event.kind {
+                out.push(s);
+            }
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn each_gesture_records_where_its_fingers_went() {
+        use golem_events::{Point, SubstepEvent};
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let mut harness = crate::context::TestHarness::new(tmp.path(), &[]);
+        let driver = MockPlatformDriver::new(root_with_button("Map"));
+
+        let mut pinch = make_step("pinch");
+        pinch.scale = Some(2.0);
+        pinch.on_text = Some("Map".into());
+        let mut rotate = make_step("rotate");
+        rotate.rotation = Some(90.0);
+        rotate.params.insert("x".into(), toml::Value::Integer(100));
+        rotate.params.insert("y".into(), toml::Value::Integer(200));
+        let mut gesture = make_step("gesture");
+        gesture.fingers = vec![golem_parser::Finger {
+            points: vec![px(10, 20), px(30, 40), px(50, 60)],
+        }];
+        let mut swipe = make_step("swipe");
+        swipe.points = vec![px(10, 500), px(10, 300), px(200, 300)];
+        {
+            let ctx = harness.ctx();
+            handle_pinch(&pinch, &driver, &ctx).await.expect("pinch");
+            handle_rotate_gesture(&rotate, &driver, &ctx)
+                .await
+                .expect("rotate");
+            handle_gesture(&gesture, &driver, &ctx)
+                .await
+                .expect("gesture");
+            handle_swipe(&swipe, &driver, &ctx).await.expect("swipe");
+        }
+        let events = geometry(&mut harness);
+        let p = |x, y| Point { x, y };
+
+        let Some(SubstepEvent::Pinch {
+            center,
+            scale,
+            element_bounds,
+        }) = events
+            .iter()
+            .find(|e| matches!(e, SubstepEvent::Pinch { .. }))
+        else {
+            panic!("pinch SHALL record a Pinch: {events:?}");
+        };
+        assert_eq!((*center, *scale), (p(150, 222), 2.0));
+        assert!(
+            element_bounds.is_some(),
+            "a pinch on an element SHALL record its bounds"
+        );
+
+        let fingers: Vec<&Vec<Vec<Point>>> = events
+            .iter()
+            .filter_map(|e| match e {
+                SubstepEvent::Gesture { fingers, .. } => Some(fingers),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            fingers.len(),
+            2,
+            "rotate and gesture SHALL each record a Gesture"
+        );
+        let rotate = fingers[0];
+        assert_eq!(rotate.len(), 2, "rotate SHALL record two fingers");
+        assert_eq!(
+            rotate[0][0],
+            p(100, 150),
+            "finger 1 SHALL start above the centre"
+        );
+        assert_eq!(rotate[1][0], p(100, 250), "finger 2 SHALL start below it");
+        assert_eq!(fingers[1], &vec![vec![p(10, 20), p(30, 40), p(50, 60)]]);
+
+        let Some(SubstepEvent::Swipe { from, to, path, .. }) = events
+            .iter()
+            .find(|e| matches!(e, SubstepEvent::Swipe { .. }))
+        else {
+            panic!("swipe SHALL record a Swipe: {events:?}");
+        };
+        assert_eq!((*from, *to), (p(10, 500), p(200, 300)));
+        assert_eq!(path, &vec![p(10, 500), p(10, 300), p(200, 300)]);
     }
 
     // ── 26. gesture point with no element or coords falls back to center ──
@@ -2093,7 +2201,7 @@ mod tests {
             ],
         }];
 
-        handle_gesture(&step, &driver)
+        handle_gesture(&step, &driver, &test_ctx(Path::new(".")))
             .await
             .expect("gesture with center-fallback point SHALL succeed");
 
@@ -2130,7 +2238,7 @@ mod tests {
                     point,
                 ],
             }];
-            let err = handle_gesture(&step, &driver)
+            let err = handle_gesture(&step, &driver, &test_ctx(Path::new(".")))
                 .await
                 .expect_err("a point that matches nothing SHALL fail");
             assert_eq!(

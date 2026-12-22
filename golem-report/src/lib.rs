@@ -69,6 +69,13 @@ pub enum SubstepDetail {
         from: golem_events::Point,
         to: golem_events::Point,
     },
+    Pinch {
+        center: golem_events::Point,
+        scale: f64,
+    },
+    Gesture {
+        fingers: Vec<Vec<golem_events::Point>>,
+    },
     ScrollStarted {
         selector: String,
         direction: String,
@@ -217,11 +224,14 @@ impl From<&golem_events::SubstepEvent> for SubstepDetail {
             golem_events::SubstepEvent::Backspace { count } => {
                 SubstepDetail::Backspace { count: *count }
             }
-            golem_events::SubstepEvent::Swipe {
-                from,
-                to,
-                duration_ms: _,
-            } => SubstepDetail::Swipe {
+            golem_events::SubstepEvent::Pinch { center, scale, .. } => SubstepDetail::Pinch {
+                center: *center,
+                scale: *scale,
+            },
+            golem_events::SubstepEvent::Gesture { fingers, .. } => SubstepDetail::Gesture {
+                fingers: fingers.clone(),
+            },
+            golem_events::SubstepEvent::Swipe { from, to, .. } => SubstepDetail::Swipe {
                 from: *from,
                 to: *to,
             },
@@ -1120,6 +1130,7 @@ mod tests {
             from: Point { x: 10, y: 20 },
             to: Point { x: 30, y: 40 },
             duration_ms: Some(250),
+            path: Vec::new(),
         };
         match SubstepDetail::from(&event) {
             SubstepDetail::Swipe { from, to } => {
@@ -1130,6 +1141,28 @@ mod tests {
             }
             other => panic!("SHALL produce Swipe variant, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn pinch_and_gesture_keep_their_geometry_in_the_report() {
+        let pinch = SubstepEvent::Pinch {
+            center: Point { x: 5, y: 6 },
+            scale: 0.5,
+            element_bounds: None,
+        };
+        let fingers = vec![vec![Point { x: 1, y: 2 }, Point { x: 3, y: 4 }]];
+        let gesture = SubstepEvent::Gesture {
+            fingers: fingers.clone(),
+            element_bounds: None,
+        };
+        assert!(matches!(
+            SubstepDetail::from(&pinch),
+            SubstepDetail::Pinch { center: Point { x: 5, y: 6 }, scale } if scale == 0.5
+        ));
+        assert!(matches!(
+            SubstepDetail::from(&gesture),
+            SubstepDetail::Gesture { fingers: f } if f == fingers
+        ));
     }
 
     // 16. DoubleTap preserves point and element_bounds verbatim.

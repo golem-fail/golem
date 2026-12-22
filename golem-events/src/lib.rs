@@ -30,14 +30,14 @@ use serde::{Deserialize, Serialize};
 // ── Geometry ──
 
 /// A point in 2D screen space.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Point {
     pub x: i32,
     pub y: i32,
 }
 
 /// A rectangle in screen space.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rect {
     pub x: i32,
     pub y: i32,
@@ -747,6 +747,22 @@ pub enum SubstepEvent {
         from: Point,
         to: Point,
         duration_ms: Option<u64>,
+        /// Every point of a swipe through more than two, `from` and `to`
+        /// included; empty for a straight swipe.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        path: Vec<Point>,
+    },
+    /// A two-finger pinch about `center`: a `scale` above 1 spreads the
+    /// fingers apart.
+    Pinch {
+        center: Point,
+        scale: f64,
+        element_bounds: Option<Rect>,
+    },
+    /// The path of each finger of a `gesture` or a `rotate`.
+    Gesture {
+        fingers: Vec<Vec<Point>>,
+        element_bounds: Option<Rect>,
     },
 
     // Scroll (richest substep source)
