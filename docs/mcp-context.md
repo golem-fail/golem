@@ -4706,7 +4706,7 @@ cannot contain `|`, `,` or `=`. Seeded like every other generator.
 
 </details>
 
-<details><summary><code>help("fake", "sentence")</code> · sentence · 776 chars</summary>
+<details><summary><code>help("fake", "sentence")</code> · sentence · 775 chars</summary>
 
 Source: [src/fake-data/30-simple-generators/60-sentence.md](src/fake-data/30-simple-generators/60-sentence.md)
 
@@ -4718,7 +4718,7 @@ comment / description fields. Default is **lorem ipsum**.
 
 | Param | Effect |
 |-------|--------|
-| `language` | ISO 639-1 code — generate in that language. **110+ languages** supported (en, es, zh, hi, ar, fr, pt, ru, ja, de, ko, sw, …). Omitted → lorem ipsum. An unsupported code is an error. |
+| `language` | ISO 639-1 code — generate in that language. **114 languages** supported (en, es, zh, hi, ar, fr, pt, ru, ja, de, ko, sw, …). Omitted → lorem ipsum. An unsupported code is an error. |
 
 `fake:sentence(language=ja)` → `古いゴーレムが石を砕く。`,
 `fake:sentence(language=fr)` → `Le gardien garde la pierre.` Sentences are

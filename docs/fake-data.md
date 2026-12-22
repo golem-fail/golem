@@ -139,7 +139,7 @@ comment / description fields. Default is **lorem ipsum**.
 
 | Param | Effect |
 |-------|--------|
-| `language` | ISO 639-1 code — generate in that language. **110+ languages** supported (en, es, zh, hi, ar, fr, pt, ru, ja, de, ko, sw, …). Omitted → lorem ipsum. An unsupported code is an error. |
+| `language` | ISO 639-1 code — generate in that language. **114 languages** supported (en, es, zh, hi, ar, fr, pt, ru, ja, de, ko, sw, …). Omitted → lorem ipsum. An unsupported code is an error. |
 
 `fake:sentence(language=ja)` → `古いゴーレムが石を砕く。`,
 `fake:sentence(language=fr)` → `Le gardien garde la pierre.` Sentences are
