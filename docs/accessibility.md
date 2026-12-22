@@ -48,8 +48,7 @@ reason, so the pixel checks (and an annotated image) often come for free:
   live screenshot. So `relaxed`/`critical` gain the contrast and pixel-text
   checks for free, and `strict` reuses the frame instead of re-shooting. A
   recording frame is **resolution-adaptive**: at full resolution it's
-  indistinguishable from a live shot (and carries *no* tree↔screenshot timing
-  drift, since frame and tree are taken at the same instant), so it's barely
+  indistinguishable from a live shot, so it's barely
   de-rated; if the device's encoder recorded at a reduced resolution, findings
   are de-rated more steeply (see [Confidence](#confidence)). If a frame is too
   low-resolution for the thorough checks, `strict` falls back to a clean live
@@ -150,9 +149,8 @@ is non-compliant.
   pixels came from a recording frame rather than a live capture, its heuristic
   confidence is scaled down: negligibly at full resolution, more steeply the
   further the recording was downscaled below the device's native resolution
-  (compression plus fewer pixels per glyph make the read less certain). The
-  curve is convex — a drop near full resolution barely matters, a drop near the
-  cutoff bites hard. Deterministic findings are never affected.
+  (compression plus fewer pixels per glyph make the read less certain).
+  Deterministic findings are never affected.
 
 **Level defaults.** Each level sets a default `a11y_min_confidence`: `relaxed` and
 `critical` default to **`1.0`** (they run no heuristic checks, so out of the box
@@ -253,15 +251,11 @@ tool (`exiftool`, `pngcheck`) sees the same chunks:
 - **`text_too_small` runs in two passes.** First a *certain* box-height check
   (all levels, no screenshot): if the box is too short the text definitely is —
   no false positives. At **`strict`** a second *pixel* pass estimates the glyph
-  size from the screenshot (cap-line/x-height of the tallest line) to catch
+  size from the screenshot to catch
   small text inside a tall box — padding or multi-line — that the box-height
-  pass can't see. The pixel pass is heuristic (`confidence < 1`) and the em
-  estimate is biased *large*, so it favours the odd missed case over flagging
-  normal text: the true font size can't always be known from pixels, and a
-  false positive that drowns real findings in noise is worse than a false
-  negative.
-- **`low_contrast` is heuristic.** It isolates the glyph band and the ink colour
-  from the screenshot; complex backgrounds (gradients, photos) are skipped as
+  pass can't see. The pixel pass is heuristic (`confidence < 1`) and errs
+  toward missing a borderline case rather than flagging normal text.
+- **`low_contrast` is heuristic.** Complex backgrounds (gradients, photos) are skipped as
   undetermined. Trust the confidence score and `a11y_min_confidence`.
 - **Webview vs native occlusion.** In webviews Golem knows exactly what's painted
   on top (via the DOM hit-test), so occluded text is reliably skipped. Native

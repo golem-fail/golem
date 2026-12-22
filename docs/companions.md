@@ -231,6 +231,10 @@ location and the bump script keeps them in sync.
 > The exact host↔companion version comparison lives in the health-check/runner layer, not in
 > `golem-driver` itself — the driver's job is to read and surface the `version` field.
 
+## What a companion can't do
+
+- **Rotate the device.** iOS 16+ fenced off the cross-process rotation APIs: `UIDevice.setValue("orientation")` is deprecated, and the supported `UIWindowScene.requestGeometryUpdate` works only inside the app. On the Android emulator the accelerometer simulator overrides `user_rotation`, so setting it is unreliable. `rotate` is therefore only a multi-touch gesture ([Unsupported](unsupported.md)).
+
 ## How to modify a companion
 
 1. **Find the code.** iOS: `companions/ios/GolemRunnerUITests/`. Android:

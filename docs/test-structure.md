@@ -344,7 +344,7 @@ Each action has a built-in multiplier applied to the base timeout (`step_timeout
 | 5x | 25s | `launch`, `stop` |
 | 6x | 30s | `get_http`, `post_http`, `put_http`, `patch_http`, `delete_http`, `open_link`, `create_inbox` |
 | 8x | 40s | `scroll` (12x with `within`) |
-| 11x | 55s | `launch` whose `permissions` set `notifications` (on iOS, golem restarts its companion after setting them) |
+| 11x | 55s | `launch` whose `permissions` set `notifications` |
 | 48x | 240s | `await_email` |
 
 The `auto_scroll = true` option sets 8x on any action (12x with `within`).
@@ -423,7 +423,7 @@ Three ways to share pieces across flows, by what they contain:
 
 Any additional setup you need (e.g. creating a user) is just normal steps, or a [mixin](#reuse-subflow-vs-mixin-vs-fixture) if shared.
 
-**Subflows** never re-build or re-install (that layer isn't re-entered for a `run_flow` child), but the child **does** re-run `app_lifecycle` with *its own* setting — which is why reusable subflows set `app_lifecycle = "manual"` to inherit the parent's running app.
+**Subflows** never re-build or re-install, but the child **does** re-run `app_lifecycle` with *its own* setting — which is why reusable subflows set `app_lifecycle = "manual"` to inherit the parent's running app.
 
 Cleanup after the flow belongs in [Teardown](#teardown).
 
@@ -633,13 +633,13 @@ Each `[[flow.apps]]` entry lists device constraints in `[[flow.apps.devices]]`: 
 ### Coverage Strategies
 <!-- summary: How multi-valued device axes expand into runs: smart, min and more -->
 
-`coverage` in [Flow Options](#flow-options) controls how multi-valued `[[flow.apps.devices]]` axes expand into FlowRuns.
+`coverage` in [Flow Options](#flow-options) controls how multi-valued `[[flow.apps.devices]]` axes expand into runs.
 
 | Strategy | Behaviour |
 |---|---|
 | `smart` (default) | Ticks every axis value, and uses more devices when they are free. |
 | `min` | Fewest devices that tick every axis value. Every planned run runs. |
-| `full` | Cartesian product — one FlowRun per (os × type × …) combination. Use when every combo needs independent validation. |
+| `full` | Cartesian product — one run per (os × type × …) combination. Use when every combo needs independent validation. |
 | `one` | The first successful run ends the group. Local smoke testing. Tolerates underspec (`ios:latest:2` with only one version available). |
 
 **Two ways to write device constraints**, with different meanings:

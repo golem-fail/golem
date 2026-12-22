@@ -457,7 +457,7 @@ Select by `on_text`, the text that a user reads. Use `on_accessibility_label` on
 | `help("flow", "branching")` | One section of the flow file docs |
 | `help("codes", "EF404")` | One failure code: its meaning and its fix |
 
-An item is the last part of a section's name (`tap`), its path (`interaction/tap`), or an action name in its heading (`post_http`). The text comes from the parts in [`docs/src`](src). Where a part has an `.llm.md` version, `help` gives that shorter text.
+An item is the last part of a section's name (`tap`), its path (`interaction/tap`), or an action name in its heading (`post_http`).
 
 ## The visible tree decides
 
@@ -711,7 +711,3 @@ session_close(teardown = false)
 - **Two golem versions,** such as an npm project version and a global brew version, interfere with each other. Use the same version for both, or set `GOLEM_SOCKET` to a different path for each one.
 - **`adb` or `xcrun` not found:** the client did not give golem your shell `PATH`. Set `PATH` and `ANDROID_HOME` in the server's `env`, as in the [Claude Desktop](#claude-desktop) example.
 - **The log** of the golem background process is `~/.golem/golem.log`. See [The daemon](cli-reference.md#the-daemon).
-
----
-
-For golem developers: [MCP context](mcp-context.md) shows, on one page, everything an MCP client receives from `golem mcp`.

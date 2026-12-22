@@ -461,10 +461,10 @@ iOS: simulator only; gate on `_hardware`. Android works on emulators and physica
 
 What it resets:
 
-| | Android (`pm clear`) | iOS simulator |
+| | Android | iOS simulator |
 |---|---|---|
 | App files, cache, preferences | yes | yes: the data container, WebKit storage included |
-| Runtime permissions | yes, notifications included | camera, photos, location, tracking and the other privacy grants (`simctl privacy reset all`) |
+| Runtime permissions | yes, notifications included | camera, photos, location, tracking and the other privacy grants |
 | Notification permission | yes | **no**: iOS keeps it outside the app's privacy grants |
 | Keychain, app-group containers | n/a | no |
 
@@ -656,7 +656,7 @@ Deliver a push notification to the app under test without APNs or FCM. The app's
 
 A flow whose app may run on real hardware (`hardware` unset or including `"real"`) gets a `[lint]` warning; set `hardware = "virtual"` to silence it.
 
-**Receive bridge.** The app must handle the delivered push: a `UNUserNotificationCenterDelegate` on iOS, and on Android a `BroadcastReceiver` for the action `<package>.PUSH_NOTIFICATION` that reads the `title` and `body` string extras. See `test-app-b/ios/GolemTestB/GolemTestBApp.swift` and `test-app-b/android/app/src/main/java/fail/golem/testb/MainActivity.kt` for a minimal implementation.
+**Receive bridge.** The app must handle the delivered push: a `UNUserNotificationCenterDelegate` on iOS, and on Android a `BroadcastReceiver` for the action `<package>.PUSH_NOTIFICATION` that reads the `title` and `body` string extras. See golem's test app for a minimal implementation: [iOS](https://github.com/golem-fail/golem/blob/main/test-app-b/ios/GolemTestB/GolemTestBApp.swift) and [Android](https://github.com/golem-fail/golem/blob/main/test-app-b/android/app/src/main/java/fail/golem/testb/MainActivity.kt).
 
 ### `bash` — Run shell command
 

@@ -60,9 +60,9 @@ golem run [FILES...] [OPTIONS]
 | `--record` | Enable auto screen recording for every block. Loses to `--no-record`. |
 | `--no-record` | Force-disable recording everywhere — beats `--record`, flow options, and per-block opts. |
 | `--trace` | Forensic capture: forces recording on (beats `--no-record`) + writes screenshot + accessibility-tree at every step boundary to `results/.../trace/`. ~200ms/step overhead — investigation only. |
-| `--repeat <N>` | Repeat the whole suite N times (1..=100). `results.json` holds every run, each flow with its `run` number; a run's screenshots, recordings and traces go to `{output-dir}/run_{i}/`. The orchestrator fans every FlowRun out N times, so identical-device pools parallelise for free. A flake summary is printed at the end. |
+| `--repeat <N>` | Repeat the whole suite N times (1..=100). `results.json` holds every run, each flow with its `run` number; a run's screenshots, recordings and traces go to `{output-dir}/run_{i}/`. Repeats run in parallel when several devices fit. A flake summary is printed at the end. |
 | `--no-teardown` | Skip teardown blocks |
-| `--keep-devices` | Keep devices running after completion (not yet wired) |
+| `--keep-devices` | Leave running the devices golem booted when the daemon exits |
 | `--no-perf` | Disable performance capture |
 | `--a11y <off\|critical\|relaxed\|strict>` | Override every flow's accessibility audit level (default `relaxed`). `off` disables; `critical` runs tree checks only; `relaxed` adds opportunistic contrast; `strict` forces a per-block screenshot + AAA bands |
 | `--a11y-min-confidence <0.0–1.0>` | Override every flow's `a11y_min_confidence`: drop a11y findings below this confidence. `0` surfaces every heuristic finding, higher keeps only confident ones. Wins over `[flow.options]` and the level default. |
@@ -468,12 +468,12 @@ golem serve --latest --detach            # print the URL and return; the daemon 
 
 | Option | Description |
 |--------|-------------|
-| `RUN...` | A run's id, a unique prefix of one, or the folder of an `--output-dir` run. Runs that started in the same millisecond share their first 10 characters. A `RUN` that names no run, or several, exits with code 2 and names the matches. |
+| `RUN...` | A run's id, a unique prefix of one, or the folder of an `--output-dir` run. A `RUN` that names no run, or several, exits with code 2 and names the matches. |
 | `--latest` | Serve the newest run in `.golem/results/`. |
 | `--idle-timeout <SECS>` | Stop serving after this many seconds with no tab showing a run (default 1800). The countdown pauses while a tab is open. Ctrl-C stops serving too. |
 | `--detach` | Print the URLs and return. The daemon serves the runs on its own until no tab has shown one for the idle timeout. |
 
-- **URLs.** A URL is `http://127.0.0.1:7777/<run-id>/`. The run id holds 128 random bits, so it works as the URL's secret, and there is no page without one. The server answers only requests addressed to its own address (and `localhost` on loopback), which stops other web pages from reading it.
+- **URLs.** A URL is `http://127.0.0.1:7777/<run-id>/`. The run id is random and can't be guessed, so it works as the URL's secret, and there is no page without one. The server answers only requests addressed to its own address (and `localhost` on loopback), which stops other web pages from reading it.
 - **Lifetime.** A run's URL works while the run is going, then for `token_ttl` after the run started. A daemon that restarts serves the same URLs once `golem serve` runs again; an open tab then reconnects by itself. A newer run in the same `--output-dir` takes the folder over, and the older run's URL stops working. When a URL expires, the run's files stay.
 - **Serving.** A run is served while it is going, while a `golem serve` that names it runs, and after `golem serve --detach` until no tab has shown it for the idle timeout. When nothing serves a run, an open tab says so and stops updating, and its URL answers 410 until `golem serve` serves the run again. So a tab left open does not keep the daemon, and the simulators and emulators it booted, up.
 - **The daemon.** `golem serve` starts the daemon if none is running. While it serves a run, the daemon stays up. When a newer golem replaces the daemon, `golem serve` connects to the new one.
@@ -502,8 +502,7 @@ the project).
 |------|-------------|
 | `--json` | Print the raw embedded `Golem-Audit` JSON instead of the human report (for tooling). |
 
-Errors (non-zero exit) if the PNG wasn't produced by golem — it requires the
-`Software = Golem` metadata stamp and refuses to interpret a foreign image.
+Errors (non-zero exit) if the PNG wasn't produced by golem.
 
 ## `golem doctor`
 
