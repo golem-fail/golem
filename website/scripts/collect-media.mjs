@@ -3,7 +3,7 @@
 //
 //   node scripts/collect-media.mjs <golem-output-dir> <ios|android>
 //
-// Writes public/media/<platform>/<block>.{mp4,jpg} and a11y.jpg. A still
+// Writes public/media/<platform>/<block>.{mp4,jpg} and a11y.png. A still
 // stretch (golem waits for the screen to settle, the CI device is slow) is cut
 // to PAUSE seconds. Everything that moves keeps the speed it was recorded at.
 
@@ -50,7 +50,7 @@ if (!audit) {
   console.error(`no annotated screenshot of the block "a11y" in ${results}`);
   process.exit(1);
 }
-ffmpeg('-i', path.join(results, audit), '-vf', 'scale=720:-2', '-q:v', '3', path.join(out, 'a11y.jpg'));
+fs.copyFileSync(path.join(results, audit), path.join(out, 'a11y.png'));
 
 const recordings = files.filter(
   (f) => path.basename(path.dirname(f)) === 'recordings' && f.endsWith('_0.mp4')
