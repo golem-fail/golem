@@ -344,7 +344,8 @@ final class RequestRouter {
             if application.state != .runningForeground {
                 application.activate()
             }
-            let tree = HierarchySerializer.serialize(app: application)
+            let snapshot = try? application.snapshot()
+            let tree = snapshot.map { HierarchySerializer.serialize($0) } ?? []
             // SpringBoard-owned alerts (deep-link "Open in App?" confirms,
             // permission prompts, …) cover the app, so the host must see
             // them. Only SpringBoard's `.alerts` / `.sheets` are queried:
@@ -357,31 +358,7 @@ final class RequestRouter {
             // can't see into it: it is another process's view.
             let browserSheet = HierarchySerializer.browserSheet()
                 .map { HierarchySerializer.serialize(app: $0) }
-            // Detect keyboard area: from the top of the toolbar (above keys)
-            // to the bottom of the screen. Includes toolbar, predictions, and keys.
-            let kbHeight: Int
-            let keyboards = application.keyboards
-            if keyboards.count > 0 {
-                let screenHeight = application.frame.height
-                // Find the topmost keyboard-related element (toolbar sits above keys)
-                var topY = screenHeight
-                // Check keyboard keys
-                for i in 0..<keyboards.count {
-                    topY = min(topY, keyboards.element(boundBy: i).frame.minY)
-                }
-                // Check toolbars (the input accessory toolbar sits above the keyboard)
-                let toolbars = application.toolbars
-                for i in 0..<toolbars.count {
-                    let tb = toolbars.element(boundBy: i)
-                    // Only count toolbars in the lower half of the screen
-                    if tb.frame.minY > screenHeight / 2 {
-                        topY = min(topY, tb.frame.minY)
-                    }
-                }
-                kbHeight = Int(screenHeight - topY)
-            } else {
-                kbHeight = 0
-            }
+            let kbHeight = snapshot.map { HierarchySerializer.keyboardHeight($0) } ?? 0
             // Detect safe area from SpringBoard's status bar (not the app's —
             // the status bar belongs to SpringBoard, same approach as Appium/WDA)
             let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
