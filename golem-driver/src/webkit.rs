@@ -326,9 +326,16 @@ fn extract_message_data(msg: &plist::Value, sender_id: &str) -> Option<String> {
 #[derive(Debug)]
 pub(crate) struct PageSelection {
     pub choice: PageChoice,
-    /// URLs of loaded pages another inspector client holds, or that didn't
-    /// answer a probe.
+    /// URLs of loaded pages another inspector client holds.
     pub held: Vec<String>,
+    /// Loaded pages golem could open but not read, and why.
+    pub unread: Vec<UnreadPage>,
+}
+
+#[derive(Debug)]
+pub(crate) struct UnreadPage {
+    pub url: String,
+    pub reason: String,
 }
 
 /// The app's `WIRApplicationIdentifierKey`, when its bundle id is `bundle_id`.
@@ -411,6 +418,20 @@ pub(crate) fn parse_listing(listing: &plist::Dictionary, own_connection: &str) -
         .collect();
     pages.sort_by_key(|p| p.page_id);
     pages
+}
+
+/// The target id in a `Target.targetCreated` for the page itself. A page also
+/// announces targets for its frames and workers, on some iOS versions (26.2)
+/// before its own, and those don't run scripts for golem.
+fn created_page_target(msg: &serde_json::Value) -> Option<&str> {
+    if msg.get("method")?.as_str()? != "Target.targetCreated" {
+        return None;
+    }
+    let info = msg.get("params")?.get("targetInfo")?;
+    match info.get("type").and_then(|v| v.as_str()) {
+        Some("page") | None => info.get("targetId")?.as_str(),
+        Some(_) => None,
+    }
 }
 
 /// Choose from each probed candidate's `document.visibilityState`. A page in
@@ -702,7 +723,7 @@ impl WebKitInspector {
     pub(crate) async fn select_page(&mut self, pages: &[ListedPage]) -> Result<PageSelection> {
         self.close_page().await?;
         let mut probed = Vec::new();
-        let mut unanswered = Vec::new();
+        let mut unread = Vec::new();
         // A browser shows one tab at a time, so its first visible page is the
         // one: newest first, the likeliest to be on screen. Probing the rest
         // would cost each background tab, frozen ones up to the probe's
@@ -723,14 +744,17 @@ impl WebKitInspector {
                     probed.push((page.page_id, state == "visible"));
                     state == "visible"
                 }
-                Err(_) => {
-                    unanswered.push(page.url.clone());
+                Err(e) => {
+                    unread.push(UnreadPage {
+                        url: page.url.clone(),
+                        reason: e.to_string(),
+                    });
                     false
                 }
             };
             self.close_page().await?;
             if browser && visible {
-                unanswered.clear();
+                unread.clear();
                 break;
             }
         }
@@ -742,9 +766,12 @@ impl WebKitInspector {
             .iter()
             .filter(|p| p.held && !p.is_blank())
             .map(|p| p.url.clone())
-            .chain(unanswered)
             .collect();
-        Ok(PageSelection { choice, held })
+        Ok(PageSelection {
+            choice,
+            held,
+            unread,
+        })
     }
 
     /// Open `page_id` on this connection.
@@ -769,8 +796,8 @@ impl WebKitInspector {
             .send_plist(&build_rpc("_rpc_forwardSocketSetup:", setup_args))
             .await?;
 
-        // Wait for Target.targetCreated (iOS 12.2+ protocol): it carries the
-        // targetId that commands are wrapped for.
+        // Wait for the page's Target.targetCreated (iOS 12.2+ protocol): it
+        // carries the targetId that commands are wrapped for.
         let target_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
         while tokio::time::Instant::now() < target_deadline {
             let msg = match tokio::time::timeout(
@@ -785,17 +812,9 @@ impl WebKitInspector {
 
             if let Some(json_data) = extract_message_data(&msg, &self.sender_id) {
                 if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&json_data) {
-                    if parsed.get("method").and_then(|v| v.as_str()) == Some("Target.targetCreated")
-                    {
-                        if let Some(target_id) = parsed
-                            .get("params")
-                            .and_then(|p| p.get("targetInfo"))
-                            .and_then(|t| t.get("targetId"))
-                            .and_then(|v| v.as_str())
-                        {
-                            self.target_id = Some(target_id.to_string());
-                            break;
-                        }
+                    if let Some(target_id) = created_page_target(&parsed) {
+                        self.target_id = Some(target_id.to_string());
+                        break;
                     }
                 }
             }
@@ -971,6 +990,17 @@ impl WebKitInspector {
         });
         self.send_inspector_cmd(&eval_cmd).await?;
         let eval_resp = self.recv_inspector_response(eval_id, quiet).await?;
+
+        if let Some(err) = eval_resp.get("error") {
+            let message = err.get("message").and_then(|m| m.as_str());
+            return Err(golem_events::coded(
+                golem_events::FailureCode::DeviceWebviewComms,
+                anyhow::anyhow!(
+                    "the page's inspector refused: {}",
+                    message.map_or_else(|| err.to_string(), str::to_string)
+                ),
+            ));
+        }
 
         // Check for exception
         if let Some(err) = eval_resp
@@ -2010,6 +2040,88 @@ launchd_sim 8888 user 6u unix 0x0 0t0 some-non-private-path-with-webinspectord_s
             .await
             .expect("write length");
         stream.write_all(&buf).await.expect("write body");
+    }
+
+    fn target_created(id: &str, kind: Option<&str>) -> serde_json::Value {
+        let mut info = serde_json::json!({ "targetId": id });
+        if let Some(kind) = kind {
+            info["type"] = kind.into();
+        }
+        serde_json::json!({
+            "method": "Target.targetCreated",
+            "params": { "targetInfo": info }
+        })
+    }
+
+    #[test]
+    fn only_the_page_itself_is_taken_as_its_target() {
+        let page = target_created("page-7", Some("page"));
+        assert_eq!(created_page_target(&page), Some("page-7"));
+        let untyped = target_created("page-7", None);
+        assert_eq!(created_page_target(&untyped), Some("page-7"));
+        for kind in ["frame", "worker", "service-worker"] {
+            let other = target_created("other-1", Some(kind));
+            assert_eq!(created_page_target(&other), None, "{kind}");
+        }
+        let gone = serde_json::json!({
+            "method": "Target.targetDestroyed", "params": { "targetId": "page-7" }
+        });
+        assert_eq!(created_page_target(&gone), None);
+    }
+
+    fn inspector_on(transport: SimulatorTransport) -> WebKitInspector {
+        WebKitInspector {
+            transport,
+            connection_id: "CONN".into(),
+            bundle_id: "com.example.app".into(),
+            app_id: "PID:1".into(),
+            page_id: None,
+            sender_id: String::new(),
+            target_id: None,
+            next_cmd_id: 1,
+        }
+    }
+
+    /// Sends `msg` to the client that opened the page as `sender`.
+    async fn send_data(stream: &mut tokio::net::UnixStream, sender: &str, msg: serde_json::Value) {
+        let data = plist::Value::Data(msg.to_string().into_bytes());
+        write_frame(
+            stream,
+            &sent_data_msg("_rpc_applicationSentData:", Some(sender), Some(data)),
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn a_page_whose_frame_is_announced_first_is_still_read() {
+        let path = std::env::temp_dir().join(format!("golem-wi-{}.sock", uuid::Uuid::new_v4()));
+        let listener = tokio::net::UnixListener::bind(&path).expect("bind fake inspector");
+        let daemon = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.expect("accept");
+            let setup = read_frame(&mut stream).await;
+            let (selector, args) = parse_rpc(&setup).expect("rpc");
+            assert_eq!(selector, "_rpc_forwardSocketSetup:");
+            let sender = args
+                .get("WIRSenderKey")
+                .and_then(|v| v.as_string())
+                .expect("sender")
+                .to_string();
+            let frame = target_created("frame-1", Some("frame"));
+            send_data(&mut stream, &sender, frame).await;
+            let page = target_created("page-1", Some("page"));
+            send_data(&mut stream, &sender, page).await;
+            // Hold the socket open until the client is done with it.
+            let mut rest = Vec::new();
+            let _ = stream.read_to_end(&mut rest).await;
+        });
+
+        let transport = SimulatorTransport::connect(&path).await.expect("connect");
+        let mut inspector = inspector_on(transport);
+        inspector.open_page(1).await.expect("open");
+        assert_eq!(inspector.target_id.as_deref(), Some("page-1"));
+        drop(inspector);
+        daemon.await.expect("fake inspector saw the page open");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[tokio::test]
