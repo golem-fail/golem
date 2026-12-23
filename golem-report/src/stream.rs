@@ -1086,12 +1086,16 @@ pub async fn stream_human(
                     eprintln!("{ts}  [slot] setup failed for {slot_label}: {reason}");
                 }
             }
-            EventKind::ResourcesWaiting { platform } => {
+            EventKind::ResourcesWaiting { platform, reason } => {
                 let t = tag("[resources]", DIM, use_color);
+                let why = reason
+                    .as_ref()
+                    .map(|r| format!(" ({r})"))
+                    .unwrap_or_default();
                 if use_color {
-                    eprintln!("{ts}  {dp}{t} {DIM}waiting for {platform}...{RESET}");
+                    eprintln!("{ts}  {dp}{t} {DIM}waiting for {platform}{why}...{RESET}");
                 } else {
-                    eprintln!("{ts}  {dp}{t} waiting for {platform}...");
+                    eprintln!("{ts}  {dp}{t} waiting for {platform}{why}...");
                 }
             }
             EventKind::CompanionStarting {

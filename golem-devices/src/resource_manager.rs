@@ -1,7 +1,7 @@
 //! Resource manager for device and companion port allocation.
 //!
-//! Tracks which devices are in use and enforces RAM/concurrency limits
-//! before allocating new devices. Port scanning and companion discovery
+//! Tracks which devices are in use, caps how many are at once, and says
+//! whether the host has the RAM to boot another. Port scanning and companion discovery
 //! are handled by the CLI layer (which has HTTP access via golem-driver).
 
 use std::collections::HashMap;
@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Result;
 
-use crate::concurrency::{can_launch_device, ConcurrencyConfig, RamProvider, SystemRamProvider};
+use crate::concurrency::{
+    ram_shortage, ConcurrencyConfig, RamProvider, RamShortage, SystemRamProvider,
+};
 use crate::DeviceInfo;
 
 /// Port range for companion servers.
@@ -45,7 +47,7 @@ pub struct DeviceAllocation {
 
 /// Manages device allocation and companion port assignment.
 ///
-/// Enforces concurrency and RAM limits. Port scanning is external —
+/// Enforces the concurrency limit. Port scanning is external —
 /// the caller provides used ports when requesting a free port.
 pub struct ResourceManager {
     config: ConcurrencyConfig,
@@ -126,7 +128,9 @@ impl ResourceManager {
     }
 
     /// Try to allocate a device. Checks that the device isn't already
-    /// allocated, and that RAM and concurrency limits allow it.
+    /// allocated, and that the concurrency limit allows it. RAM is not
+    /// checked: the device is up and its memory already spent, so a refusal
+    /// would free nothing. See [`boot_shortage`](Self::boot_shortage).
     pub fn try_allocate(&self, device: &DeviceInfo, port: u16) -> Result<()> {
         let mut allocations = self.allocations.lock().expect("lock poisoned");
 
@@ -142,20 +146,28 @@ impl ResourceManager {
             ));
         }
 
-        if !can_launch_device(&self.config, allocations.len(), self.ram_provider.as_ref())? {
+        if allocations.len() >= self.config.max_concurrency {
             return Err(golem_events::coded(
                 golem_events::FailureCode::DeviceBusy,
                 anyhow::anyhow!(
-                    "Cannot allocate device {}: concurrency or RAM limit reached ({} active, min_free_ram={}MB)",
+                    "Cannot allocate device {}: {} devices are in use, the most golem uses at once",
                     device.name,
                     allocations.len(),
-                    self.config.min_free_ram_mb,
                 ),
             ));
         }
 
         allocations.insert(device.udid.clone(), port);
         Ok(())
+    }
+
+    /// What stops the host from booting another device, if anything.
+    /// `min_free_ram_mb` overrides the configured minimum.
+    pub fn boot_shortage(&self, min_free_ram_mb: Option<u64>) -> Option<RamShortage> {
+        ram_shortage(
+            min_free_ram_mb.unwrap_or(self.config.min_free_ram_mb),
+            self.ram_provider.as_ref(),
+        )
     }
 
     /// [`try_allocate`](Self::try_allocate), returning a lease that
@@ -309,16 +321,17 @@ mod tests {
     }
 
     #[test]
-    fn allocation_respects_ram_limit() {
-        let config = ConcurrencyConfig {
-            min_free_ram_mb: 4096,
-            ..ConcurrencyConfig::default()
-        };
-        let rm = ResourceManager::with_ram_provider(config, Box::new(FixedRamProvider(2048)));
-        let device = test_device("Device", "uid-1", Platform::Ios);
+    fn low_ram_stops_a_boot_but_not_the_use_of_a_booted_device() {
+        let rm = ResourceManager::with_ram_provider(
+            ConcurrencyConfig::default(),
+            Box::new(FixedRamProvider(1861)),
+        );
+        let short = rm.boot_shortage(None).expect("2048 MB is the default");
+        assert_eq!((short.free_mb, short.needed_mb), (1861, 2048));
+        assert_eq!(rm.boot_shortage(Some(1024)), None, "the override SHALL win");
 
-        let result = rm.try_allocate(&device, 8222);
-        assert!(result.is_err(), "SHALL fail when RAM is below threshold");
+        rm.try_allocate(&test_device("Device", "uid-1", Platform::Ios), 8222)
+            .expect("a booted device SHALL be usable whatever the RAM");
     }
 
     #[test]

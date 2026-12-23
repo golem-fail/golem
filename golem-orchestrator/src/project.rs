@@ -38,6 +38,10 @@ pub struct ProjectOptions {
     /// to flow-level, block-level, and CLI flags.
     #[serde(default)]
     pub record: Option<bool>,
+    /// The free memory a session needs to boot a device. Runs read it from
+    /// the merged flow options.
+    #[serde(default)]
+    pub min_free_ram_mb: Option<u64>,
 }
 
 /// Per-platform device settings, keyed by namespace.

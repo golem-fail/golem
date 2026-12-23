@@ -878,7 +878,7 @@ impl SuiteRunner {
             .collect();
 
         // Spawn one worker per FlowRun. The ResourceManager gates how many
-        // run concurrently: `try_allocate` fails when RAM/concurrency caps
+        // run concurrently: `try_allocate` fails when the concurrency cap
         // would be exceeded, and workers retry on a 2s backoff.
         //
         // `--max-concurrency` narrows that further, per suite rather than in
@@ -949,6 +949,7 @@ impl SuiteRunner {
             let trace = self.config.trace;
             let live = self.config.live.clone();
             let max_device_wait = effective_device_wait(self.config.max_device_wait, &flow);
+            let min_free_ram_mb = flow.flow.options.as_ref().and_then(|o| o.min_free_ram_mb);
             let stub_fail_on_runs = self.config.stub_fail_on_runs.clone();
             // RepeatContext only attached when --repeat > 1 so default
             // event payloads are unchanged for single-run suites.
@@ -1023,6 +1024,7 @@ impl SuiteRunner {
                         live,
                         repeat_ctx,
                         max_device_wait,
+                        min_free_ram_mb,
                         stub_fail_on_runs,
                         no_teardown,
                         browser_headed,
@@ -1280,6 +1282,8 @@ struct FlowRunConfig {
     repeat_ctx: Option<golem_events::RepeatContext>,
     /// `--max-wait` cap on queue-wait. `None` = unbounded.
     max_device_wait: Option<std::time::Duration>,
+    /// `[flow.options].min_free_ram_mb`. `None` = golem's default.
+    min_free_ram_mb: Option<u64>,
     /// Stub mode: `Some(fail_on_runs)` drives this FlowRun against the
     /// device-free `StubDriver` (see [`SuiteConfig::stub_fail_on_runs`]).
     stub_fail_on_runs: Option<Vec<u32>>,
@@ -1655,6 +1659,7 @@ async fn execute_flow_run(
     // Held until the flow is done with its devices: dropping a lease, or
     // aborting this task, releases the device.
     let mut leases: Vec<golem_devices::resource_manager::DeviceLease> = Vec::new();
+    let mut setup_error = None;
     for (slot_index, slot) in (0u32..).zip(&slots) {
         match setup_slot(
             slot,
@@ -1677,6 +1682,7 @@ async fn execute_flow_run(
                 dev_port: cfg.dev_port,
                 device_settings: &cfg.device_settings,
                 max_device_wait: cfg.max_device_wait,
+                min_free_ram_mb: cfg.min_free_ram_mb,
                 cli_vars: &cfg.cli_vars,
                 child_env: cfg.child_env.as_deref(),
                 pin_udids: cfg.pin_udids.as_deref(),
@@ -1704,11 +1710,13 @@ async fn execute_flow_run(
                         reason: format!("{e:#}"),
                     },
                 );
+                setup_error.get_or_insert(e);
             }
         }
     }
 
     if device_setups.is_empty() {
+        let (code, message) = no_device_verdict(setup_error.as_ref());
         return vec![could_not_run(
             &event_tx,
             CouldNotRun {
@@ -1718,8 +1726,8 @@ async fn execute_flow_run(
                 seed: cfg.seed,
                 start,
             },
-            golem_events::FailureCode::DeviceNotFound,
-            "No devices available for any target platform".to_string(),
+            code,
+            message,
         )];
     }
 
@@ -2129,6 +2137,7 @@ struct SlotBuildConfig<'a> {
     dev_port: u16,
     device_settings: &'a crate::project::DeviceSettings,
     max_device_wait: Option<std::time::Duration>,
+    min_free_ram_mb: Option<u64>,
     /// CLI `--var` overrides, for interpolating apps' `install_env` at the
     /// device site (where `_platform`/`_udid`/`_app` builtins are known).
     cli_vars: &'a [(String, String)],
@@ -2139,13 +2148,11 @@ struct SlotBuildConfig<'a> {
 }
 
 /// Prepare one slot for flow execution:
-/// 1. Pick a matching free device (auto-boot a shutdown one if the slot
+/// 1. Claim a matching free device (auto-boot a shutdown one if the slot
 ///    has no booted match — single-shot, not boot-on-demand).
 /// 2. Run the install matrix entries applicable to this device + platform.
 /// 3. Find or spawn a companion for the device.
-/// 4. Wait until `ResourceManager` lets us allocate the device (RAM +
-///    max-concurrency cap).
-/// 5. Health-check the companion.
+/// 4. Health-check the companion.
 ///
 /// On any step's failure, releases anything we allocated and returns the
 /// error so the caller can skip the slot.
@@ -2179,6 +2186,7 @@ async fn setup_slot(
         dev_port,
         device_settings,
         max_device_wait,
+        min_free_ram_mb,
         cli_vars,
         child_env,
         pin_udids,
@@ -2202,48 +2210,21 @@ async fn setup_slot(
             None,
         ));
     }
-    // Atomic pick-and-allocate: re-find on race so two FlowRuns can't
-    // both pick the same device. Each iteration calls find_available_device
-    // (which filters out devices already allocated via `port_for`) and
-    // try_allocate (which atomically reserves the device). Without this
-    // loop, all FlowRuns funnel onto the first matching device because
-    // find_available_device returns the same pick deterministically and
-    // try_allocate happens way later (after preinstall + companion
-    // ensure) — leaving a huge race window where every FlowRun "picks"
-    // the same device and only one actually allocates.
-    let (device, lease) = loop {
-        let candidate = find_available_device(
-            slot.platform,
-            Some(slot),
-            pin_udids,
-            create_if_missing,
-            event_tx,
-            &DeviceLookupCtx {
-                resource_mgr,
-                install_cache: Some(install_cache),
-                install_matrix,
-            },
-            max_device_wait,
-        )
-        .await?;
-        // try_allocate with placeholder port=0 — the real companion
-        // port is resolved later via reg_state.ensure_companion_port,
-        // but allocation only needs the udid to mark "in use" for
-        // port_for's `is_none()` filter. Updating the stored port
-        // later would require a release+re-allocate which races with
-        // the next FlowRun. Cheaper to keep port=0 and treat the map
-        // as a presence index.
-        match resource_mgr.try_lease(&candidate, 0) {
-            Ok(lease) => break (candidate, lease),
-            Err(_) => {
-                // Lost the race — re-discover. The just-allocated
-                // device is now filtered out by port_for, so the
-                // next find returns a different one (or fails out
-                // if no devices remain matching the slot).
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-            }
-        }
-    };
+    let (device, lease) = claim_device(
+        slot,
+        pin_udids,
+        create_if_missing,
+        event_tx,
+        resource_mgr,
+        &DeviceLookupCtx {
+            resource_mgr,
+            install_cache: Some(install_cache),
+            install_matrix,
+        },
+        DeviceWait::new(max_device_wait),
+        min_free_ram_mb,
+    )
+    .await?;
     let platform = device.platform;
 
     if debug {
@@ -4854,6 +4835,16 @@ struct DeviceLookupCtx<'a> {
     install_matrix: &'a [InstallEntry],
 }
 
+/// What [`find_available_device`] came back with.
+enum Lookup {
+    Found(DeviceInfo),
+    /// `device` would have to boot first, and the host is short of RAM.
+    NoMemory {
+        device: String,
+        short: golem_devices::concurrency::RamShortage,
+    },
+}
+
 /// Filter `booted` to those currently unallocated (per `ResourceManager`),
 /// then rank the survivors by install-cache hits and return the best.
 /// Returns `None` when every booted candidate is busy — caller decides
@@ -4907,6 +4898,165 @@ fn prefer_virtual<'a>(free: &[&'a DeviceInfo]) -> Vec<&'a DeviceInfo> {
     }
 }
 
+/// The failure of a flow that got no device: the first slot's own, when it is
+/// coded, so that the verdict names what to fix.
+fn no_device_verdict(first: Option<&anyhow::Error>) -> (golem_events::FailureCode, String) {
+    match first.and_then(|e| golem_events::extract_code(e).map(|c| (c, format!("{e:#}")))) {
+        Some(coded) => coded,
+        None => (
+            golem_events::FailureCode::DeviceNotFound,
+            "No devices available for any target platform".to_string(),
+        ),
+    }
+}
+
+/// How long golem waits for memory while it uses no device, and so nothing it
+/// runs can free any. Other programs' use still moves, hence not zero.
+const IDLE_MEMORY_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// One FlowRun's wait for a device, over every reason it can have to wait.
+struct DeviceWait {
+    /// `--max-device-wait`, counted from the start of the claim.
+    deadline: Option<tokio::time::Instant>,
+    /// Since when memory has been short with no device in use.
+    idle_short_since: Option<tokio::time::Instant>,
+    /// The last kind of wait shown, so that each is shown once.
+    shown: Option<&'static str>,
+}
+
+impl DeviceWait {
+    fn new(max: Option<std::time::Duration>) -> Self {
+        Self {
+            deadline: max.map(|d| tokio::time::Instant::now() + d),
+            idle_short_since: None,
+            shown: None,
+        }
+    }
+
+    fn expired(&self) -> bool {
+        self.deadline
+            .is_some_and(|d| tokio::time::Instant::now() >= d)
+    }
+
+    fn show(
+        &mut self,
+        event_tx: &golem_events::channel::EventSender,
+        kind: &'static str,
+        label: &str,
+        reason: Option<String>,
+    ) {
+        if self.shown == Some(kind) {
+            return;
+        }
+        self.shown = Some(kind);
+        event_tx.emit(
+            golem_events::DeviceId("suite".into()),
+            golem_events::EventKind::ResourcesWaiting {
+                platform: label.to_string(),
+                reason,
+            },
+        );
+    }
+}
+
+/// The error for a device that golem won't boot for lack of memory.
+pub(crate) fn memory_low(
+    device: &str,
+    short: golem_devices::concurrency::RamShortage,
+) -> anyhow::Error {
+    golem_events::coded(
+        golem_events::FailureCode::HostMemoryLow,
+        anyhow::anyhow!(
+            "Not booting {device}: {short}. Close other programs, boot the device yourself, or \
+             lower [options].min_free_ram_mb"
+        ),
+    )
+}
+
+fn device_wait_expired(label: &str, why: &str) -> anyhow::Error {
+    golem_events::coded(
+        golem_events::FailureCode::DeviceBusy,
+        anyhow::anyhow!(
+            "Timed out waiting for a free {label} device — device-wait cap reached ({why}). \
+             Raise or drop it with --max-device-wait, [flow.options].max_device_wait, or \
+             [options].max_device_wait"
+        ),
+    )
+}
+
+/// Find a device for `slot` and lease it.
+///
+/// Finding and leasing are separate steps, so two FlowRuns can find the same
+/// device and one then loses the lease: it looks again, and the lookup leaves
+/// leased devices out. Leasing later, after the install, would let every
+/// FlowRun install on the same device first.
+#[allow(clippy::too_many_arguments)]
+async fn claim_device(
+    slot: &DeviceSlot,
+    pin_udids: Option<&[String]>,
+    create_if_missing: bool,
+    event_tx: &golem_events::channel::EventSender,
+    resource_mgr: &Arc<golem_devices::resource_manager::ResourceManager>,
+    lookup: &DeviceLookupCtx<'_>,
+    mut wait: DeviceWait,
+    min_free_ram_mb: Option<u64>,
+) -> Result<(DeviceInfo, golem_devices::resource_manager::DeviceLease)> {
+    let label = slot
+        .platform
+        .map(|p| p.to_string())
+        .unwrap_or_else(|| crate::shape_label(slot));
+    loop {
+        let found = find_available_device(
+            slot.platform,
+            Some(slot),
+            pin_udids,
+            create_if_missing,
+            event_tx,
+            lookup,
+            &mut wait,
+            min_free_ram_mb,
+        )
+        .await?;
+        let candidate = match found {
+            Lookup::Found(d) => d,
+            Lookup::NoMemory { device, short } => {
+                let now = tokio::time::Instant::now();
+                if resource_mgr.active_count() > 0 {
+                    wait.idle_short_since = None;
+                } else if now.duration_since(*wait.idle_short_since.get_or_insert(now))
+                    >= IDLE_MEMORY_WAIT
+                {
+                    return Err(memory_low(&device, short));
+                }
+                if wait.expired() {
+                    return Err(memory_low(&device, short));
+                }
+                wait.show(event_tx, "memory", &label, Some(short.to_string()));
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                continue;
+            }
+        };
+        wait.idle_short_since = None;
+        // The companion's port is resolved later, and the lease only needs
+        // the udid to mark the device as in use, hence port 0.
+        let refused = match resource_mgr.try_lease(&candidate, 0) {
+            Ok(lease) => return Ok((candidate, lease)),
+            Err(e) => e,
+        };
+        if resource_mgr.port_for(&candidate.udid).is_some() {
+            // Another FlowRun took it first.
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            continue;
+        }
+        if wait.expired() {
+            return Err(device_wait_expired(&label, &refused.to_string()));
+        }
+        let in_use = format!("devices in use: {}, the limit", resource_mgr.active_count());
+        wait.show(event_tx, "limit", &label, Some(in_use));
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+}
+
 /// Find the best available device for a platform, honouring slot
 /// requirements if provided (os_version, device_type, physical, name).
 ///
@@ -4918,11 +5068,15 @@ fn prefer_virtual<'a>(free: &[&'a DeviceInfo]) -> Vec<&'a DeviceInfo> {
 ///    matches the slot (highest `os_major` tie-break among equally-matching
 ///    candidates, which naturally honours `Exact(N)` after filter)
 /// 3. No compatible devices at all → auto-create if `create_if_missing`
-/// 4. All matching booted busy → wait up to 20 minutes
+/// 4. All matching booted busy → wait, up to `wait`'s deadline
 /// 5. No compatible devices and `create_if_missing` false → fail
+///
+/// 2 and 3 return [`Lookup::NoMemory`] when the host is short of RAM. A booted
+/// device is used whatever the RAM: refusing it would free nothing.
 ///
 /// When `slot` is `None` (direct test harness, no plan phase) we fall
 /// back to the pre-slot behaviour: match by platform only.
+#[allow(clippy::too_many_arguments)]
 async fn find_available_device(
     platform: Option<Platform>,
     slot: Option<&DeviceSlot>,
@@ -4930,8 +5084,9 @@ async fn find_available_device(
     create_if_missing: bool,
     event_tx: &golem_events::channel::EventSender,
     lookup: &DeviceLookupCtx<'_>,
-    max_wait: Option<std::time::Duration>,
-) -> Result<DeviceInfo> {
+    wait: &mut DeviceWait,
+    min_free_ram_mb: Option<u64>,
+) -> Result<Lookup> {
     let DeviceLookupCtx {
         resource_mgr,
         install_cache,
@@ -4981,7 +5136,7 @@ async fn find_available_device(
         )
         .await
         {
-            return Ok(pick);
+            return Ok(Lookup::Found(pick));
         }
         // All booted are busy — fall through to wait loop below
     }
@@ -4995,6 +5150,12 @@ async fn find_available_device(
             .iter()
             .max_by_key(|d| d.os_major)
             .expect("shutdown non-empty");
+        if let Some(short) = resource_mgr.boot_shortage(min_free_ram_mb) {
+            return Ok(Lookup::NoMemory {
+                device: best.name.clone(),
+                short,
+            });
+        }
         let shape = slot
             .map(crate::shape_label)
             .unwrap_or_else(|| best.platform.to_string());
@@ -5019,7 +5180,7 @@ async fn find_available_device(
             },
         );
         resource_mgr.mark_golem_booted(booted_device.clone());
-        return Ok(booted_device);
+        return Ok(Lookup::Found(booted_device));
     }
 
     // Step 3: No compatible devices at all — auto-create or fail.
@@ -5071,6 +5232,12 @@ async fn find_available_device(
                         .unwrap_or_else(|| "unconstrained".to_string())
                 ),
             };
+            if let Some(short) = resource_mgr.boot_shortage(min_free_ram_mb) {
+                return Ok(Lookup::NoMemory {
+                    device: format!("a new {target_platform} device"),
+                    short,
+                });
+            }
             let requested_type = slot
                 .and_then(|s| s.device_type)
                 .unwrap_or(golem_devices::DeviceType::Phone);
@@ -5092,7 +5259,7 @@ async fn find_available_device(
             )
             .await?;
             resource_mgr.mark_golem_booted(created.clone());
-            return Ok(created);
+            return Ok(Lookup::Found(created));
         } else {
             let label = platform
                 .map(|p| p.to_string())
@@ -5106,11 +5273,8 @@ async fn find_available_device(
 
     // Step 4: All booted devices are busy — wait for one to free up.
     // Unbounded by default — per-flow `max_runtime` guarantees forward
-    // progress by freeing wedged devices. `--max-wait` opts into a
+    // progress by freeing wedged devices. `--max-device-wait` opts into a
     // hard cap (CI usage where the whole suite has a wall-clock budget).
-    let deadline = max_wait.map(|d| tokio::time::Instant::now() + d);
-    let mut emitted_waiting = false;
-
     let wait_label = platform
         .map(|p| p.to_string())
         .or_else(|| slot.map(crate::shape_label))
@@ -5140,29 +5304,16 @@ async fn find_available_device(
         )
         .await
         {
-            return Ok(pick);
+            return Ok(Lookup::Found(pick));
         }
 
-        if let Some(d) = deadline {
-            if tokio::time::Instant::now() >= d {
-                anyhow::bail!(
-                    "Timed out waiting for a free {wait_label} device — device-wait cap \
-                     reached ({} in use). Raise or drop it with --max-device-wait, \
-                     [flow.options].max_device_wait, or [options].max_device_wait",
-                    booted_owned.len()
-                );
-            }
+        if wait.expired() {
+            return Err(device_wait_expired(
+                &wait_label,
+                &format!("{} in use", booted_owned.len()),
+            ));
         }
-
-        if !emitted_waiting {
-            event_tx.emit(
-                golem_events::DeviceId("suite".into()),
-                golem_events::EventKind::ResourcesWaiting {
-                    platform: wait_label.clone(),
-                },
-            );
-            emitted_waiting = true;
-        }
+        wait.show(event_tx, "busy", &wait_label, None);
 
         // Periodic device-list refresh — see comment above.
         if last_refresh.elapsed() > std::time::Duration::from_secs(30) {
@@ -5266,6 +5417,192 @@ mod tests {
         .map(|c| c.device_id)
         .collect();
         assert_eq!(ids, ["emulator-5554"]);
+    }
+
+    // --- claiming a device: memory, limits and the wait cap ---------------
+    mod claim {
+        use super::super::*;
+        use golem_common::command::{set_test_runner, Canned, FakeCommandRunner, TestRunnerGuard};
+        use golem_devices::concurrency::{ConcurrencyConfig, RamProvider};
+        use golem_devices::resource_manager::{DeviceLease, ResourceManager};
+        use std::time::Duration;
+
+        struct Ram(u64);
+        impl RamProvider for Ram {
+            fn available_ram_mb(&self) -> Result<u64> {
+                Ok(self.0)
+            }
+        }
+
+        const LIST: &[&str] = &["xcrun", "simctl", "list", "devices", "-j"];
+
+        fn simulators(state: &str) -> (Arc<FakeCommandRunner>, TestRunnerGuard) {
+            let fake = Arc::new(FakeCommandRunner::new());
+            fake.expect(
+                LIST,
+                Canned::ok_stdout(format!(
+                    r#"{{"devices":{{"com.apple.CoreSimulator.SimRuntime.iOS-26-2":[
+                        {{"udid":"SIM","name":"iPhone 17","state":"{state}","isAvailable":true,
+                          "deviceTypeIdentifier":"com.apple.CoreSimulator.SimDeviceType.iPhone-17"}}
+                    ]}}}}"#
+                )),
+            );
+            let guard = set_test_runner(fake.clone());
+            (fake, guard)
+        }
+
+        fn manager(free_mb: u64, max_concurrency: usize) -> Arc<ResourceManager> {
+            Arc::new(ResourceManager::with_ram_provider(
+                ConcurrencyConfig {
+                    max_concurrency,
+                    ..ConcurrencyConfig::default()
+                },
+                Box::new(Ram(free_mb)),
+            ))
+        }
+
+        fn hold(rm: &Arc<ResourceManager>, udid: &str) -> DeviceLease {
+            let other = DeviceInfo {
+                udid: udid.into(),
+                ..stub_device(Platform::Android, golem_devices::DeviceType::Phone, 0)
+            };
+            rm.try_lease(&other, 0).expect("lease")
+        }
+
+        /// Claim an iOS device: the result, how long it took, and the reasons
+        /// shown for waiting.
+        async fn claim(
+            rm: &Arc<ResourceManager>,
+            max_wait: Option<Duration>,
+        ) -> (
+            Result<(DeviceInfo, DeviceLease)>,
+            Duration,
+            Vec<Option<String>>,
+        ) {
+            let (tx, subs) = golem_events::channel::event_channel();
+            let mut rx = subs.subscribe();
+            let slot = DeviceSlot {
+                platform: Some(Platform::Ios),
+                os_version: None,
+                device_type: None,
+                physical: None,
+                name: None,
+                playstore: None,
+                accessibility_label: None,
+                booted: None,
+                apps: vec![],
+            };
+            let start = tokio::time::Instant::now();
+            let got = claim_device(
+                &slot,
+                None,
+                false,
+                &tx,
+                rm,
+                &DeviceLookupCtx {
+                    resource_mgr: rm,
+                    install_cache: None,
+                    install_matrix: &[],
+                },
+                DeviceWait::new(max_wait),
+                None,
+            )
+            .await;
+            let took = start.elapsed();
+            let mut reasons = Vec::new();
+            while let Ok(e) = rx.try_recv() {
+                if let golem_events::EventKind::ResourcesWaiting { reason, .. } = e.kind {
+                    reasons.push(reason);
+                }
+            }
+            (got, took, reasons)
+        }
+
+        #[test]
+        fn a_flow_without_a_device_fails_with_the_slots_own_code() {
+            let short = golem_devices::concurrency::RamShortage {
+                free_mb: 1,
+                needed_mb: 2,
+            };
+            let (code, message) = no_device_verdict(Some(&memory_low("iPhone 17", short)));
+            assert_eq!(code, golem_events::FailureCode::HostMemoryLow);
+            assert!(message.starts_with("Not booting iPhone 17"), "{message}");
+
+            let (code, _) = no_device_verdict(Some(&anyhow::anyhow!("no code")));
+            assert_eq!(code, golem_events::FailureCode::DeviceNotFound);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_booted_device_is_claimed_at_once_when_memory_is_low() {
+            let (_fake, _g) = simulators("Booted");
+            let (got, took, reasons) = claim(&manager(1861, 4), None).await;
+            assert_eq!(got.expect("claim").0.udid, "SIM");
+            assert_eq!((took, reasons), (Duration::ZERO, vec![]));
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn low_memory_fails_early_when_golem_uses_no_device() {
+            let (fake, _g) = simulators("Shutdown");
+            let (got, took, reasons) = claim(&manager(1861, 4), None).await;
+            let err = got.err().expect("SHALL give up");
+            assert_eq!(
+                golem_events::extract_code(&err),
+                Some(golem_events::FailureCode::HostMemoryLow)
+            );
+            assert!(format!("{err:#}").contains("1861 MB of memory free, 2048 MB needed"));
+            assert_eq!(took, IDLE_MEMORY_WAIT);
+            assert_eq!(reasons.len(), 1, "the wait SHALL be shown once");
+            assert!(
+                fake.recorded().iter().all(|c| c == LIST),
+                "nothing SHALL boot"
+            );
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn low_memory_waits_to_the_cap_while_a_device_is_in_use() {
+            let (_fake, _g) = simulators("Shutdown");
+            let rm = manager(1861, 4);
+            let _held = hold(&rm, "emulator-5554");
+            let cap = Duration::from_secs(600);
+            let (got, took, _) = claim(&rm, Some(cap)).await;
+            assert_eq!(
+                golem_events::extract_code(&got.err().expect("SHALL give up")),
+                Some(golem_events::FailureCode::HostMemoryLow)
+            );
+            assert_eq!(took, cap);
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn the_device_limit_shows_its_reason_and_keeps_to_the_cap() {
+            let (_fake, _g) = simulators("Booted");
+            let rm = manager(8192, 1);
+            let _held = hold(&rm, "emulator-5554");
+            let cap = Duration::from_secs(60);
+            let (got, took, reasons) = claim(&rm, Some(cap)).await;
+            assert_eq!(
+                golem_events::extract_code(&got.err().expect("SHALL give up")),
+                Some(golem_events::FailureCode::DeviceBusy)
+            );
+            assert_eq!(took, cap);
+            assert_eq!(
+                reasons,
+                vec![Some("devices in use: 1, the limit".to_string())]
+            );
+        }
+
+        #[tokio::test(start_paused = true)]
+        async fn a_busy_device_keeps_to_the_cap() {
+            let (_fake, _g) = simulators("Booted");
+            let rm = manager(8192, 4);
+            let _held = hold(&rm, "SIM");
+            let cap = Duration::from_secs(60);
+            let (got, took, reasons) = claim(&rm, Some(cap)).await;
+            assert_eq!(
+                golem_events::extract_code(&got.err().expect("SHALL give up")),
+                Some(golem_events::FailureCode::DeviceBusy)
+            );
+            assert_eq!((took, reasons), (cap, vec![None]));
+        }
     }
 
     // --- device-wait precedence -------------------------------------------

@@ -1453,6 +1453,7 @@ async fn open_device(
         resource_mgr,
         req.boot,
         req.headed,
+        project.options.min_free_ram_mb,
         &boot_phase(status),
     )
     .await?;
@@ -1791,6 +1792,7 @@ async fn open_flow(
             &resource_mgr,
             req.boot,
             req.headed,
+            project.options.min_free_ram_mb,
             &boot_phase(status),
         )
         .await?;

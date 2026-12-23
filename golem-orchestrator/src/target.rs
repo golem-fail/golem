@@ -581,6 +581,7 @@ pub async fn select_for_session(
     resource_mgr: &golem_devices::resource_manager::ResourceManager,
     boot: bool,
     headed: bool,
+    min_free_ram_mb: Option<u64>,
     on_boot: &(dyn Fn(&DeviceInfo) + Send + Sync),
 ) -> Result<Selection> {
     let devices = discover_devices(query.platform()).await;
@@ -600,6 +601,9 @@ pub async fn select_for_session(
             d.udid
         ),
         Choice::Boot(d) => {
+            if let Some(short) = resource_mgr.boot_shortage(min_free_ram_mb) {
+                return Err(crate::suite::memory_low(&d.name, short));
+            }
             on_boot(d);
             let booted = golem_devices::lifecycle::boot_device(d, headed).await?;
             resource_mgr.mark_golem_booted(booted.clone());

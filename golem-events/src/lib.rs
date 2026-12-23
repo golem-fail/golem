@@ -668,10 +668,12 @@ pub enum EventKind {
         slot_label: String,
         reason: String,
     },
-    /// Allocation backoff: RAM + max-concurrency caps are full, waiting
-    /// for another device to release.
+    /// Waiting for a device to come free, or for what it takes to use one:
+    /// `reason` then says what is short.
     ResourcesWaiting {
         platform: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<String>,
     },
     /// Companion binary has been launched and we're waiting for it to
     /// register + health-check.

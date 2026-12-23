@@ -247,6 +247,9 @@ pub enum FailureCode {
     /// golem never moves to another port, because the app's build asks this
     /// one and would run its own JS instead.
     HostUpdatesPortInUse,
+    /// H507: the host has too little free memory to boot a device, and
+    /// nothing golem runs would free any.
+    HostMemoryLow,
 }
 
 impl FailureCode {
@@ -304,7 +307,8 @@ impl FailureCode {
             | HostBrowserUnsupported
             | HostBrowserFeatureMissing
             | HostDevServerUnavailable
-            | HostUpdatesPortInUse => Domain::Host,
+            | HostUpdatesPortInUse
+            | HostMemoryLow => Domain::Host,
         }
     }
 
@@ -379,11 +383,12 @@ impl FailureCode {
             HostBrowserFeatureMissing => 505,
             HostDevServerUnavailable => 503,
             HostUpdatesPortInUse => 409,
+            HostMemoryLow => 507,
         }
     }
 
     /// Every code, in registry order.
-    pub const ALL: [FailureCode; 53] = [
+    pub const ALL: [FailureCode; 54] = [
         Self::FlowExplicitFail,
         Self::FlowElementNotFound,
         Self::FlowElementOffscreen,
@@ -436,6 +441,7 @@ impl FailureCode {
         Self::HostOrchestratorIpc,
         Self::HostDevServerUnavailable,
         Self::HostBrowserFeatureMissing,
+        Self::HostMemoryLow,
         Self::Uncoded,
     ];
 
@@ -511,6 +517,7 @@ impl FailureCode {
             HostBrowserUnsupported => "This golem build has no browser support.",
             HostDevServerUnavailable => "`--dev`: no Expo or Metro dev server answers.",
             HostUpdatesPortInUse => "An app's `updates_port` is taken.",
+            HostMemoryLow => "The host has too little free memory to boot a device.",
             HostBrowserFeatureMissing => {
                 "The browser lacks a feature that the flow needs (WebMCP)."
             }
@@ -606,6 +613,9 @@ impl FailureCode {
                 "Start the dev server (`npx expo start`), or set `--dev-port`."
             }
             HostBrowserFeatureMissing => "Upgrade the browser; `golem doctor` checks it.",
+            HostMemoryLow => {
+                "Close other programs, boot the device yourself, or lower `min_free_ram_mb`."
+            }
             HostUpdatesPortInUse => {
                 "Stop what holds the port (the message names it), or give the app another \
                  `updates_port` and rebuild it."
