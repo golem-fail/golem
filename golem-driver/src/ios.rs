@@ -8,6 +8,7 @@ use crate::{PlatformDriver, ScreenshotResult};
 use anyhow::{bail, Context, Result};
 use async_trait::async_trait;
 use golem_element::Element;
+use tokio::io::AsyncBufReadExt;
 
 /// Whether `simctl terminate` failed because the app was not running: a
 /// stopped app is what `stop` wants.
@@ -113,6 +114,11 @@ const IOS_PERMISSION_TCC_SETTLE_GRACE: std::time::Duration = std::time::Duration
 /// Grace period for `simctl recordVideo` to flush the mp4 moov atom after
 /// its process exits.
 const IOS_RECORDING_FLUSH_GRACE: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Longest wait for `simctl recordVideo` to film its first frame. A loaded
+/// host takes seconds. Past this the flow goes on: a video that starts late is
+/// worth more than a flow that doesn't run.
+const IOS_RECORDING_START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// iOS driver that communicates with an XCUITest companion server via HTTP.
 ///
@@ -1628,7 +1634,7 @@ impl PlatformDriver for IosDriver {
         // Best-effort cleanup of any stale file at this path so simctl
         // doesn't refuse to overwrite.
         let _ = std::fs::remove_file(&host_path);
-        let child = tokio::process::Command::new("xcrun")
+        let mut child = tokio::process::Command::new("xcrun")
             .args(["simctl", "io", &self.device_id, "recordVideo", &host_path])
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
@@ -1637,6 +1643,18 @@ impl PlatformDriver for IosDriver {
             .kill_on_drop(true)
             .spawn()
             .with_context(|| format!("spawning simctl recordVideo for {host_path}"))?;
+        if let Some(stderr) = child.stderr.take() {
+            let mut lines = tokio::io::BufReader::new(stderr).lines();
+            if let Ok(started) =
+                tokio::time::timeout(IOS_RECORDING_START_TIMEOUT, recording_started(&mut lines))
+                    .await
+            {
+                started?;
+            }
+            // Not dropped here: simctl writes to this pipe again when it stops,
+            // and a closed one could end it before the file is complete.
+            tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
+        }
         *guard = Some(IosRecordingState { host_path, child });
         Ok(())
     }
@@ -1689,6 +1707,23 @@ impl PlatformDriver for IosDriver {
 // Tests
 // ===========================================================================
 
+/// Read simctl's stderr up to the line it writes once the first frame is
+/// filmed. An end before that line is a refusal, and its last line says why.
+async fn recording_started<R: tokio::io::AsyncBufRead + Unpin>(
+    lines: &mut tokio::io::Lines<R>,
+) -> Result<()> {
+    let mut last = String::new();
+    while let Some(line) = lines.next_line().await? {
+        if line.contains("Recording started") {
+            return Ok(());
+        }
+        if !line.trim().is_empty() {
+            last = line;
+        }
+    }
+    anyhow::bail!("simctl recordVideo did not start: {last}")
+}
+
 /// Whether `launchctl list` on a simulator shows `bundle` with a pid: an
 /// app's line is `PID STATUS UIKitApplication:<bundle>[…]`, with `-` for
 /// the pid once it exits.
@@ -1705,6 +1740,43 @@ fn launchctl_runs(listing: &str, bundle: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::AsyncWriteExt;
+
+    #[tokio::test]
+    async fn a_recording_has_started_once_simctl_films_a_frame() {
+        let (mut simctl, golem) = tokio::io::duplex(256);
+        let mut lines = tokio::io::BufReader::new(golem).lines();
+        simctl
+            .write_all(b"Note: No display specified.\n")
+            .await
+            .expect("write");
+        let early = tokio::time::timeout(
+            std::time::Duration::from_millis(50),
+            recording_started(&mut lines),
+        )
+        .await;
+        assert!(early.is_err(), "the note is not the start");
+
+        simctl
+            .write_all(b"Recording started\n")
+            .await
+            .expect("write");
+        recording_started(&mut lines).await.expect("started");
+    }
+
+    #[tokio::test]
+    async fn a_refused_recording_says_why() {
+        let stderr: &[u8] =
+            b"Note: No display specified.\nHost recording is already in progress\n\n";
+        let err = recording_started(&mut stderr.lines())
+            .await
+            .expect_err("refused");
+        assert!(
+            err.to_string()
+                .contains("Host recording is already in progress"),
+            "{err}"
+        );
+    }
 
     #[test]
     fn terminating_an_app_that_is_not_running_is_a_stopped_app() {
