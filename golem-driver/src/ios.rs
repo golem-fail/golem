@@ -928,6 +928,19 @@ fn selection_note(selection: &crate::webkit::PageSelection, name_pages: bool) ->
                  accessibility, without its DOM, until it is closed"
             ))
         }
+        crate::webkit::PageChoice::None if !selection.unread.is_empty() => {
+            let reason = &selection.unread[0].reason;
+            let pages = if name_pages {
+                let urls: Vec<&str> = selection.unread.iter().map(|p| p.url.as_str()).collect();
+                format!("the WebView page {}", urls.join(", "))
+            } else {
+                format!("{} WebView page(s)", selection.unread.len())
+            };
+            Some(format!(
+                "golem could not read {pages} ({reason}), so it reads the WebView through \
+                 accessibility, without its DOM"
+            ))
+        }
         _ => None,
     }
 }
@@ -2678,11 +2691,30 @@ mod tests {
         let selection = crate::webkit::PageSelection {
             choice: crate::webkit::PageChoice::None,
             held: vec!["https://example.com/inbox".into()],
+            unread: vec![],
         };
         let app = selection_note(&selection, true).expect("note");
         assert!(app.contains("https://example.com/inbox"), "{app}");
         let browser = selection_note(&selection, false).expect("note");
         assert!(!browser.contains("example.com"), "{browser}");
         assert!(browser.starts_with("1 WebView page(s)"), "{browser}");
+    }
+
+    #[test]
+    fn a_page_that_failed_to_answer_is_not_blamed_on_another_inspector() {
+        let selection = crate::webkit::PageSelection {
+            choice: crate::webkit::PageChoice::None,
+            held: vec![],
+            unread: vec![crate::webkit::UnreadPage {
+                url: "https://example.com/inbox".into(),
+                reason: "no Runtime here".into(),
+            }],
+        };
+        let app = selection_note(&selection, true).expect("note");
+        assert!(app.contains("https://example.com/inbox"), "{app}");
+        assert!(app.contains("no Runtime here"), "{app}");
+        assert!(!app.contains("another inspector"), "{app}");
+        let browser = selection_note(&selection, false).expect("note");
+        assert!(!browser.contains("example.com"), "{browser}");
     }
 }
