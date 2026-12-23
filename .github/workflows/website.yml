@@ -1,0 +1,210 @@
+name: Website
+
+# golem.fail: the home page, the docs of the latest release, and clips that the
+# latest release records of the test app, so neither can go stale.
+#
+# A pull request builds everything and deploys nothing. If a recording fails,
+# the site that is up stays up.
+
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - 'website/**'
+      - 'e2e/site/**'
+      - 'test-app/**'
+      - '.github/workflows/website.yml'
+  pull_request:
+    paths: *paths
+  # A release changes the docs and the recorder. Not `on: release`: that runs on
+  # the tag, and the github-pages environment only takes deploys from main.
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-${{ github.event.pull_request.number || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plan:
+    if: ${{ github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      key: ${{ steps.plan.outputs.key }}
+    steps:
+      - uses: actions/checkout@v5
+      # The clips depend on the release, the app and the flow. The jobs below
+      # record only when one of them changed: an edit to the text deploys in
+      # about a minute.
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUTS: ${{ hashFiles('test-app/**', 'e2e/site/**', 'scripts/install-app.sh', 'scripts/install-test-app.sh', 'scripts/patch-test-app-projects.sh', 'website/scripts/collect-media.mjs', 'website/scripts/record.sh', '.github/workflows/website.yml') }}
+        run: |
+          set -euo pipefail
+          version="$(gh release view --json tagName --jq '.tagName | ltrimstr("v")')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "key=$version-$INPUTS" >> "$GITHUB_OUTPUT"
+
+  record:
+    name: record (${{ matrix.platform }})
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ios
+            runner: macos-15
+            targets: aarch64-apple-ios-sim
+          - platform: android
+            runner: ubuntu-latest
+            targets: aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v5
+      - id: clips
+        uses: actions/cache@v4
+        with:
+          path: website/public/media/${{ matrix.platform }}
+          key: clips-${{ matrix.platform }}-${{ needs.plan.outputs.key }}
+
+      - if: ${{ steps.clips.outputs.cache-hit != 'true' }}
+        run: rustup show && rustup target add ${{ matrix.targets }}
+      - if: ${{ steps.clips.outputs.cache-hit != 'true' }}
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: test-app/src-tauri
+          key: website-${{ matrix.platform }}
+          cache-on-failure: true
+          # Maven Central rate-limits the runners.
+          cache-directories: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+      - if: ${{ steps.clips.outputs.cache-hit != 'true' && matrix.platform == 'android' }}
+        uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli
+      # The action installs the Intel build on Apple silicon.
+      - if: ${{ steps.clips.outputs.cache-hit != 'true' && matrix.platform == 'ios' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAURI_CLI: 2.13.1
+        run: |
+          set -euo pipefail
+          gh release download "tauri-cli-v$TAURI_CLI" -R tauri-apps/tauri \
+            -p cargo-tauri-aarch64-apple-darwin.zip -D "$RUNNER_TEMP"
+          mkdir -p ~/.cargo/bin
+          unzip -oq "$RUNNER_TEMP/cargo-tauri-aarch64-apple-darwin.zip" -d ~/.cargo/bin
+          file ~/.cargo/bin/cargo-tauri | grep arm64
+          cargo tauri --version
+      - if: ${{ steps.clips.outputs.cache-hit != 'true' }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - if: ${{ steps.clips.outputs.cache-hit != 'true' }}
+        uses: ./setup-golem
+        with:
+          version: ${{ needs.plan.outputs.version }}
+          doctor: "false"
+
+      - name: Record on an iOS simulator
+        if: ${{ steps.clips.outputs.cache-hit != 'true' && matrix.platform == 'ios' }}
+        run: |
+          # Tauri installs the last three itself when they are missing, but its
+          # prebuilt CLI runs under Rosetta, where Homebrew refuses to.
+          brew install --quiet ffmpeg xcodegen libimobiledevice cocoapods
+          website/scripts/record.sh ios
+
+      - name: Prepare for the Android emulator
+        if: ${{ steps.clips.outputs.cache-hit != 'true' && matrix.platform == 'android' }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_17_X64" >> "$GITHUB_ENV"
+          # The app build and the emulator image don't fit beside these.
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup
+      - name: Record on an Android emulator
+        if: ${{ steps.clips.outputs.cache-hit != 'true' && matrix.platform == 'android' }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          cores: 4
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: website/scripts/record.sh android
+
+      # Also when a later try passed: a flaky try should be looked at.
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: failed-run-${{ matrix.platform }}
+          path: site-run-failed
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clips-${{ matrix.platform }}
+          path: website/public/media/${{ matrix.platform }}
+          if-no-files-found: error
+
+  build:
+    needs: [plan, record]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the docs come from the latest release tag
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - uses: actions/download-artifact@v4
+        with:
+          name: clips-ios
+          path: website/public/media/ios
+      - uses: actions/download-artifact@v4
+        with:
+          name: clips-android
+          path: website/public/media/android
+      - working-directory: website
+        env:
+          DOCS_REF: v${{ needs.plan.outputs.version }}
+          REQUIRE_MEDIA: "1"
+        run: |
+          npm ci
+          npm run build
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: website/dist
+
+  deploy:
+    if: ${{ github.event_name != 'pull_request' }}
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4

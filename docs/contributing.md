@@ -33,6 +33,8 @@ Any non-test code change — even making a `fn` `pub` — counts as its real cat
 
 ## Docs built from parts
 
+The website (golem.fail) shows most of `docs/` as of the latest release. Its own text and clips are in [`website/`](../website/README.md).
+
 Six pages are built from parts in [`docs/src`](src): `actions-reference`, `selectors`, `test-structure`, `fake-data`, `error-codes` and `app-install`. Do not edit `docs/<page>.md` itself. Edit the part in `docs/src/<page>/`, then write the page:
 
 ```bash

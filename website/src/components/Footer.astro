@@ -1,0 +1,20 @@
+---
+import Default from '@astrojs/starlight/components/Footer.astro';
+import release from '../release.json';
+const { id } = Astro.locals.starlightRoute;
+const docs = id.startsWith('docs/');
+---
+
+<Default><slot /></Default>
+<p class="release">
+  {docs ? 'These docs are for' : 'Latest release:'} golem {release.ref}.
+  {docs && <a href="https://github.com/golem-fail/golem/tags">Docs for another version: open its tag on GitHub, then docs/.</a>}
+</p>
+
+<style>
+  .release {
+    margin-top: 2rem;
+    font-size: var(--sl-text-sm);
+    color: var(--sl-color-gray-3);
+  }
+</style>

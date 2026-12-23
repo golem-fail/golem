@@ -1,0 +1,19 @@
+---
+// A showcase block: its TOML beside the recordings of it.
+import { Code } from '@astrojs/starlight/components';
+import Clip from './Clip.astro';
+import { block as source } from './flow';
+interface Props { block: string; alt: string }
+const { block, alt } = Astro.props;
+---
+
+<div class="show not-content">
+  <div class="text"><Code code={source(block)} lang="toml" title="showcase.test.toml" wrap /></div>
+  <Clip block={block} alt={alt} />
+</div>
+
+<style>
+  .show { display: grid; gap: 2rem; align-items: center; margin-block: 1.5rem; }
+  .text { min-width: 0; }
+  @media (min-width: 60rem) { .show { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); } }
+</style>

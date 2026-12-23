@@ -3,7 +3,7 @@
   "version": "0.24.0",
   "private": true,
   "description": "Mobile testing framework for iOS and Android. Mobile E2E and mobile UI testing from one TOML flow: React Native, Expo, Flutter, Tauri, native.",
-  "homepage": "https://github.com/golem-fail/golem#readme",
+  "homepage": "https://golem.fail",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/golem-fail/golem.git",

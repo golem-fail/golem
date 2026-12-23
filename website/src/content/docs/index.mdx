@@ -1,0 +1,126 @@
+---
+title: Mobile E2E testing for iOS and Android
+description: Golem is a mobile testing framework. Write one flow in TOML and run it on iOS and Android, for React Native, Expo, Flutter, Tauri and native apps.
+template: splash
+editUrl: false
+hero:
+  tagline: Write one flow in TOML. Golem runs it on simulators, emulators and physical devices, and finds elements the way a person does, by what is on the screen.
+  image:
+    file: ../../assets/mascot.png
+    alt: The golem mascot, a mossy stone robot that holds a phone with a warning on its screen
+  actions:
+    - text: Get started
+      link: /docs/setup/
+      icon: right-arrow
+    - text: View on GitHub
+      link: https://github.com/golem-fail/golem
+      icon: github
+      variant: secondary
+---
+
+import { Card, CardGrid, LinkCard, Tabs, TabItem } from '@astrojs/starlight/components';
+import Audit from '../../components/Audit.astro';
+import Show from '../../components/Show.astro';
+
+<Tabs syncKey="install">
+  <TabItem label="Homebrew">
+    ```sh
+    brew install golem-fail/golem/golem
+    ```
+  </TabItem>
+  <TabItem label="npm">
+    ```sh
+    npm install -D @golem-fail/golem
+    ```
+  </TabItem>
+  <TabItem label="curl">
+    ```sh
+    curl -fsSL https://raw.githubusercontent.com/golem-fail/golem/main/scripts/install.sh | sh
+    ```
+  </TabItem>
+</Tabs>
+
+pnpm, Yarn and bun work too: see [Install golem](/docs/distribution/).
+
+## One flow, both platforms
+
+Golem recorded these clips itself while it ran the code beside them against its own test app. Only the pauses are shortened.
+
+<Show block="form" alt="golem types an email address and a password, then resets the form" />
+
+`${fake:email}` generates the address. Pass `--seed` to get the same one again.
+
+## Selectors that read like instructions
+
+Match on visible text, accessibility label or position. Golem scrolls to elements that are off screen and waits for the ones that are not there yet.
+
+<Show block="selectors" alt="golem turns on the switch next to Notifications, scrolls to a dialog button and accepts the dialog" />
+
+See every option in [Selectors](/docs/selectors/).
+
+## Gestures with real multi-touch
+
+<Show block="gestures" alt="golem pinches and rotates the gesture area with two fingers" />
+
+Swipe, long-press and custom multi-finger paths are in [Actions](/docs/actions-reference/).
+
+## An accessibility audit on every run
+
+Golem checks each screen for small touch targets, missing labels, low contrast and small text. It is on by default. At the `strict` level it also draws the findings on a screenshot.
+
+<Audit />
+
+This is the audit of a demo screen that breaks the rules on purpose, from the same run as the clips.
+
+See [Accessibility audit](/docs/accessibility/) for the checks and thresholds.
+
+## Let an AI agent write the flow
+
+`golem mcp` lets Claude Code, Codex, Cursor and other MCP clients drive a device one step at a time, read the app's log, and export the steps that passed as a flow file. After that, `golem run` needs no LLM.
+
+```sh
+claude mcp add golem -- golem mcp
+```
+
+See [MCP server](/docs/mcp/) for the other clients.
+
+## Works with your app
+
+Golem drives the installed app, so your code needs no test SDK. `golem install-script` writes the build and install script for each of these:
+
+<CardGrid>
+  <LinkCard title="Expo and React Native" href="/docs/app-install/#expo" />
+  <LinkCard title="Flutter" href="/docs/app-install/#flutter" />
+  <LinkCard title="Tauri" href="/docs/app-install/#tauri" />
+  <LinkCard title="Capacitor" href="/docs/app-install/#capacitor" />
+  <LinkCard title="Kotlin Multiplatform" href="/docs/app-install/#kmp" />
+  <LinkCard title="NativeScript" href="/docs/app-install/#nativescript" />
+  <LinkCard title="Native iOS" href="/docs/app-install/#native-ios" />
+  <LinkCard title="Native Android" href="/docs/app-install/#native-android" />
+</CardGrid>
+
+## Run your first flow
+
+```sh
+golem doctor         # check adb, Xcode and devices
+golem init           # scaffold a project
+golem create login   # create flows/login.test.toml
+golem run flows/
+```
+
+With the npm package, put `npx` before each command. [Set up a project](/docs/setup/) covers the same steps in detail.
+
+<CardGrid>
+  <Card title="Hosts" icon="laptop">
+    macOS on Apple silicon drives iOS and Android. Linux (x86_64 and arm64) drives Android.
+  </Card>
+  <Card title="Licence" icon="document">
+    Free to use, commercially too. Golem is dual-licensed, AGPL-3.0 or FSL-1.1. [Licensing](/docs/licensing/) has the details.
+  </Card>
+</CardGrid>
+
+## Why the name?
+
+A golem of clay needs an inscribed word to move. Yours is TOML.
+
+It also stands for **G**raphical **O**rchestrated **L**ayout **E**valuation for **M**obile.
