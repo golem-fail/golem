@@ -8,7 +8,8 @@ use tokio::time::{sleep, Instant};
 
 use crate::context::ExecutionContext;
 use crate::resolution::{
-    build_selector, resolve_element, resolve_element_with_keyboard, selector_label,
+    build_selector, resolve_element, resolve_element_from, resolve_element_with_keyboard,
+    selector_label, TreeRead,
 };
 
 mod gesture;
@@ -71,18 +72,23 @@ const KEYBOARD_RETRACT_TIMEOUT: Duration = Duration::from_millis(2000);
 /// tap can also mis-land on Android. Dismissing first restores a clean click.
 ///
 /// `enabled` carries the `keep_keyboard` opt-out so the no-op path stays cheap.
-/// No-op when the keyboard is already down. The caller MUST re-resolve the
-/// target afterward: retracting the keyboard reflows the page, so a
+/// No-op when the keyboard is already down: the tree that showed so is
+/// returned, for the caller to look for its target in. `None` means the caller
+/// MUST read a fresh one: retracting the keyboard reflows the page, so a
 /// pre-dismissal tap point is stale.
-async fn dismiss_keyboard_before_tap(driver: &dyn PlatformDriver, enabled: bool) -> Result<()> {
+async fn dismiss_keyboard_before_tap(
+    driver: &dyn PlatformDriver,
+    enabled: bool,
+) -> Result<Option<TreeRead>> {
     if !enabled {
-        return Ok(());
+        return Ok(None);
     }
-    let (_root, meta) = crate::resolution::get_hierarchy_bounded(driver).await?;
+    let (root, meta) = crate::resolution::get_hierarchy_bounded(driver).await?;
     if meta.keyboard_height <= 0 {
-        return Ok(());
+        return Ok(Some((root, meta)));
     }
-    retract_keyboard(driver).await
+    retract_keyboard(driver).await?;
+    Ok(None)
 }
 
 /// Hide the keyboard, known to be up, and wait for it to go down.
@@ -173,8 +179,8 @@ pub(crate) async fn handle_tap(
     driver: &dyn PlatformDriver,
     ctx: &ExecutionContext<'_>,
 ) -> Result<()> {
-    dismiss_keyboard_before_tap(driver, !step.keep_keyboard.unwrap_or(false)).await?;
-    let (elem, coords) = resolve_element(step, driver, Some(ctx)).await?;
+    let seen = dismiss_keyboard_before_tap(driver, !step.keep_keyboard.unwrap_or(false)).await?;
+    let (elem, coords) = resolve_element_from(step, driver, Some(ctx), seen).await?;
     if !elem.enabled && build_selector(step).enabled.is_none() {
         ctx.substep(golem_events::SubstepEvent::DriverWarning {
             message: format!(
@@ -526,8 +532,8 @@ pub(crate) async fn handle_long_press(
     driver: &dyn PlatformDriver,
     ctx: &ExecutionContext<'_>,
 ) -> Result<()> {
-    dismiss_keyboard_before_tap(driver, !step.keep_keyboard.unwrap_or(false)).await?;
-    let (_elem, (x, y)) = resolve_element(step, driver, Some(ctx)).await?;
+    let seen = dismiss_keyboard_before_tap(driver, !step.keep_keyboard.unwrap_or(false)).await?;
+    let (_elem, (x, y)) = resolve_element_from(step, driver, Some(ctx), seen).await?;
 
     let duration = step.duration.unwrap_or(1000);
 
@@ -1039,6 +1045,51 @@ mod tests {
             driver.get_calls().iter().filter(|c| c.0 == "tap").count(),
             1,
             "tap SHALL still fire after the dismissal"
+        );
+    }
+
+    fn read_calls(driver: &MockPlatformDriver) -> usize {
+        driver
+            .get_calls()
+            .iter()
+            .filter(|c| c.0 == "get_hierarchy")
+            .count()
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn handle_tap_reads_the_screen_once_when_the_keyboard_is_down() {
+        let driver = MockPlatformDriver::new(root_with_button("Submit"));
+        let mut step = make_step("tap");
+        step.on_text = Some("Submit".to_string());
+
+        let ctx = test_ctx(Path::new("."));
+        handle_tap(&step, &driver, &ctx)
+            .await
+            .expect("tap succeeds");
+
+        assert_eq!(
+            read_calls(&driver),
+            1,
+            "the target SHALL be found in the tree the keyboard check read"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn handle_tap_reads_again_for_a_target_missing_from_the_first_tree() {
+        let driver = MockPlatformDriver::new(root_with_button("Submit"));
+        driver.push_hierarchy(root_with_button("Loading"));
+        let mut step = make_step("tap");
+        step.on_text = Some("Submit".to_string());
+
+        let ctx = test_ctx(Path::new("."));
+        handle_tap(&step, &driver, &ctx)
+            .await
+            .expect("a target that shows up later SHALL still be tapped");
+
+        assert_eq!(
+            read_calls(&driver),
+            2,
+            "the second look SHALL be a new read"
         );
     }
 
@@ -1673,7 +1724,6 @@ mod tests {
                 "get_hierarchy",
                 "type_text",
                 "hide_keyboard",
-                "get_hierarchy",
                 "get_hierarchy",
                 "tap",
             ]

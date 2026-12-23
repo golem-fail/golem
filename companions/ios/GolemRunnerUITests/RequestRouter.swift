@@ -566,7 +566,7 @@ final class RequestRouter {
             // same OS path the WKWebView gesture recognizer is wired
             // to receive.
             let win = application.windows.firstMatch
-            _ = win.waitForExistence(timeout: 2.0)
+            Self.waitForWindow(win)
             let normalized = win.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
             let target = normalized.withOffset(CGVector(dx: x, dy: y))
             // `press(forDuration:)` gives explicit touch-down + hold +
@@ -578,6 +578,14 @@ final class RequestRouter {
             return gatewayTimeout("tap")
         }
         return .json(["status": "ok"])
+    }
+
+    /// Wait up to 2 s for `win`. Asks `exists` first: `waitForExistence` takes
+    /// about a second to answer even for a window that is already there.
+    private static func waitForWindow(_ win: XCUIElement) {
+        if !win.exists {
+            _ = win.waitForExistence(timeout: 2.0)
+        }
     }
 
     private func handleLongPress(body: Data?, query: [String: String]) -> HTTPResponse {
@@ -593,7 +601,7 @@ final class RequestRouter {
         guard runOnMainVoid(timeout: timeout, {
             application.activate()
             let win = application.windows.firstMatch
-            _ = win.waitForExistence(timeout: 2.0)
+            Self.waitForWindow(win)
             let normalized = win.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
             let target = normalized.withOffset(CGVector(dx: x, dy: y))
             target.press(forDuration: duration)
@@ -750,7 +758,7 @@ final class RequestRouter {
         guard runOnMainVoid(timeout: Self.kTimeoutFast, {
             application.activate()
             let win = application.windows.firstMatch
-            _ = win.waitForExistence(timeout: 2.0)
+            Self.waitForWindow(win)
             let normalized = win.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
             let target = normalized.withOffset(CGVector(dx: 10, dy: 10))
             target.tap()

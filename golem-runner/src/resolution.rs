@@ -27,7 +27,7 @@ pub use coord::resolve_coord_public;
 pub(crate) use coord::{apply_coord_adjustments, safe_tap_coords};
 pub(crate) use selector_build::selector_label;
 pub use selector_build::{build_selector, build_selector_from_group};
-pub(crate) use settle::{wait_for_settle, wait_for_settle_extended};
+pub(crate) use settle::{wait_for_settle, wait_for_settle_extended, Settled};
 
 /// Default timeout for polling the hierarchy when resolving elements (10 seconds).
 const DEFAULT_POLL_TIMEOUT_MS: u64 = 10_000;
@@ -52,7 +52,22 @@ pub async fn resolve_element(
     driver: &dyn PlatformDriver,
     ctx: Option<&crate::context::ExecutionContext<'_>>,
 ) -> Result<(Element, (i32, i32))> {
-    resolve_element_with_keyboard(step, driver, ctx)
+    resolve_element_from(step, driver, ctx, None).await
+}
+
+/// A tree just read, with its metadata.
+pub(crate) type TreeRead = (Element, golem_driver::common::HierarchyMeta);
+
+/// [`resolve_element`], looking first in `first_look`: a tree the caller read
+/// for this same step, with nothing done to the app since. When the element
+/// isn't in it, the usual polling goes on with fresh reads.
+pub(crate) async fn resolve_element_from(
+    step: &Step,
+    driver: &dyn PlatformDriver,
+    ctx: Option<&crate::context::ExecutionContext<'_>>,
+    first_look: Option<TreeRead>,
+) -> Result<(Element, (i32, i32))> {
+    resolve_noting(step, driver, ctx, first_look)
         .await
         .map(|r| (r.element, r.coords))
 }
@@ -72,7 +87,17 @@ pub(crate) async fn resolve_element_with_keyboard(
     driver: &dyn PlatformDriver,
     ctx: Option<&crate::context::ExecutionContext<'_>>,
 ) -> Result<Resolved> {
-    let found = resolve(step, driver, ctx).await;
+    resolve_noting(step, driver, ctx, None).await
+}
+
+/// Resolve, and note on `ctx` that the step found its element.
+async fn resolve_noting(
+    step: &Step,
+    driver: &dyn PlatformDriver,
+    ctx: Option<&crate::context::ExecutionContext<'_>>,
+    first_look: Option<TreeRead>,
+) -> Result<Resolved> {
+    let found = resolve(step, driver, ctx, first_look).await;
     if let (Ok(_), Some(ctx)) = (&found, ctx) {
         ctx.resolved
             .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -84,6 +109,7 @@ async fn resolve(
     step: &Step,
     driver: &dyn PlatformDriver,
     ctx: Option<&crate::context::ExecutionContext<'_>>,
+    mut first_look: Option<TreeRead>,
 ) -> Result<Resolved> {
     let emitter = ctx.and_then(|c| c.emitter);
     let selector = build_selector(step);
@@ -138,7 +164,10 @@ async fn resolve(
         let group = step.on.as_ref();
         let has_coords = group.is_some_and(|g| g.x.is_some() || g.y.is_some());
         if has_coords {
-            let (root, meta) = get_hierarchy_bounded(driver).await?;
+            let (root, meta) = match first_look.take() {
+                Some(read) => read,
+                None => get_hierarchy_bounded(driver).await?,
+            };
             crate::record_tree_fetch(meta.node_count);
             let mut vp = Viewport::from_root(&root);
             if meta.keyboard_height > 0 {
@@ -170,7 +199,11 @@ async fn resolve(
     }
 
     let (last_root, last_viewport) = loop {
-        let (root, meta) = match get_hierarchy_bounded(driver).await {
+        let read = match first_look.take() {
+            Some(read) => Ok(read),
+            None => get_hierarchy_bounded(driver).await,
+        };
+        let (root, meta) = match read {
             Ok((root, meta)) => {
                 crate::record_tree_fetch(meta.node_count);
                 (root, meta)
