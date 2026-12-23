@@ -67,7 +67,7 @@ jobs:
             runner: ubuntu-latest
             targets: aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@v5
       - id: clips
