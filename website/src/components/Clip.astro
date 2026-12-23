@@ -1,0 +1,41 @@
+---
+// The recordings of one showcase block, one per platform.
+import fs from 'node:fs';
+interface Props { block: string; alt: string }
+const { block, alt } = Astro.props;
+const platforms = [['ios', 'iOS'], ['android', 'Android']] as const;
+const clips = platforms.filter(([p]) => fs.existsSync(`public/media/${p}/${block}.mp4`));
+if (process.env.REQUIRE_MEDIA && clips.length < platforms.length) throw new Error(`no recording of block "${block}" for every platform`);
+---
+
+<div class="clips">
+  {clips.map(([p, label]) => (
+    <figure>
+      <video src={`/media/${p}/${block}.mp4`} poster={`/media/${p}/${block}.jpg`} aria-label={`${label}: ${alt}`} muted loop playsinline controls preload="none"></video>
+      <figcaption>{label}</figcaption>
+    </figure>
+  ))}
+  {clips.length === 0 && <p class="missing">No recording. See website/README.md.</p>}
+</div>
+
+<script>
+  // Play a clip while it is on screen, unless the visitor asked for less motion.
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const seen = new IntersectionObserver((entries) => {
+      for (const { target, isIntersecting } of entries) {
+        const video = target as HTMLVideoElement;
+        if (isIntersecting) video.play().catch(() => {});
+        else video.pause();
+      }
+    }, { threshold: 0.4 });
+    document.querySelectorAll('.clips video').forEach((v) => seen.observe(v));
+  }
+</script>
+
+<style>
+  .clips { display: flex; gap: 1rem; justify-content: center; margin: 0; }
+  figure { margin: 0; flex: 0 1 13rem; }
+  video { display: block; width: 100%; height: auto; border-radius: 1.25rem; border: 1px solid var(--sl-color-gray-5); }
+  figcaption { text-align: center; font-size: var(--sl-text-sm); color: var(--sl-color-gray-3); margin-top: 0.5rem; }
+  .missing { color: var(--sl-color-gray-3); }
+</style>

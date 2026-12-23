@@ -1,0 +1,24 @@
+---
+// The annotated accessibility screenshot, one per platform.
+import fs from 'node:fs';
+const platforms = [['ios', 'iOS'], ['android', 'Android']] as const;
+const shots = platforms.filter(([p]) => fs.existsSync(`public/media/${p}/a11y.jpg`));
+if (process.env.REQUIRE_MEDIA && shots.length < platforms.length) throw new Error('no accessibility screenshot for every platform');
+---
+
+<div class="audit not-content">
+  {shots.map(([p, label]) => (
+    <figure>
+      <a href={`/media/${p}/a11y.jpg`}><img src={`/media/${p}/a11y.jpg`} alt={`${label}: a demo screen with numbered boxes around controls that are too small, unlabelled or low in contrast`} loading="lazy" /></a>
+      <figcaption>{label}</figcaption>
+    </figure>
+  ))}
+  {shots.length === 0 && <p>No screenshot. See website/README.md.</p>}
+</div>
+
+<style>
+  .audit { display: flex; gap: 2rem; justify-content: center; margin-block: 1.5rem; }
+  figure { margin: 0; flex: 0 1 20rem; }
+  img { display: block; width: 100%; height: auto; border-radius: 1.25rem; border: 1px solid var(--sl-color-gray-5); }
+  figcaption { text-align: center; font-size: var(--sl-text-sm); color: var(--sl-color-gray-3); margin-top: 0.5rem; }
+</style>

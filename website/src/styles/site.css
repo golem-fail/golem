@@ -1,0 +1,17 @@
+:root {
+  --sl-color-accent-low: #33270a;
+  --sl-color-accent: #b98900;
+  --sl-color-accent-high: #ffd44d;
+}
+:root[data-theme='light'] {
+  --sl-color-accent-low: #fff0c2;
+  --sl-color-accent: #805d00;
+  --sl-color-accent-high: #4a3600;
+}
+/* The home page: room for code beside the recordings. */
+[data-has-hero] {
+  --sl-content-width: 72rem;
+}
+[data-has-hero] .sl-markdown-content h2 {
+  margin-top: 4rem;
+}

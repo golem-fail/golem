@@ -1,0 +1,79 @@
+# Recorded by .github/workflows/website.yml for golem.fail. Each block with
+# `record = true` becomes a clip, and the home page shows that block's source
+# from this file. Keep those blocks short: they are read as example code. The
+# audit of the block `a11y` is the page's annotated screenshot.
+[flow]
+name = "Website showcase"
+tags = ["cross-platform", "site"]
+
+[flow.options]
+coverage = "min"
+a11y = "strict"
+
+[[flow.apps]]
+name = "app"
+[[flow.apps.devices]]
+os = ["ios:latest", "android:latest"]
+type = "phone"
+
+[[block]]
+name = "open_form"
+steps = [
+  { action = "tap", on_accessibility_label = "menu-toggle" },
+  { action = "tap", on_accessibility_label = "goto-text-fields" },
+]
+
+[[block]]
+name = "form"
+record = true
+steps = [
+  { action = "type", on_text = "Enter email", input = "${fake:email}" },
+  { action = "type", on_text = "Password", input = "correct horse" },
+  { action = "hide_keyboard" },
+  { action = "tap", on_text = "Reset fields" },
+  { action = "assert_visible", on_text = "Enter email" },
+]
+
+[[block]]
+name = "open_toggles"
+steps = [
+  { action = "tap", on_accessibility_label = "menu-toggle" },
+  { action = "tap", on_accessibility_label = "goto-toggles" },
+]
+
+[[block]]
+name = "selectors"
+record = true
+steps = [
+  { action = "tap", on_text = "Off", on_right_of = "Notifications" },
+  { action = "assert_visible", on_text = "On", on_right_of = "Notifications" },
+  { action = "tap", on_text = "Open Dialog A", auto_scroll = true },
+  { action = "tap", on_text = "Accept A" },
+  { action = "assert_visible", on_text = "Accepted A" },
+]
+
+[[block]]
+name = "open_gestures"
+steps = [
+  { action = "tap", on_accessibility_label = "menu-toggle" },
+  { action = "tap", on_accessibility_label = "goto-gesture-target" },
+]
+
+[[block]]
+name = "gestures"
+record = true
+steps = [
+  { action = "pinch", on_accessibility_label = "gesture-area", scale = 2.0 },
+  { action = "assert_visible", on_text = "Zoomed" },
+  { action = "rotate", on_accessibility_label = "gesture-area", rotation = 90.0 },
+  { action = "assert_visible", on_text = "Rot: 90 CW" },
+]
+
+[[block]]
+name = "a11y"
+steps = [
+  { action = "tap", on_accessibility_label = "menu-toggle" },
+  { action = "tap", on_accessibility_label = "goto-a11y-demo" },
+  { action = "tap", on_accessibility_label = "a11y-demo-toggle" },
+  { action = "assert_visible", on_text = "contrast warn line", auto_scroll = true },
+]

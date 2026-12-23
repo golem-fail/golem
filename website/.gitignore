@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.astro/
+# Written by scripts/sync-docs.mjs from docs/ at the release tag.
+src/content/docs/docs/
+src/release.json
+public/docs-images/
+# Written by scripts/collect-media.mjs from a golem run.
+public/media/
