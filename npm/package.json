@@ -1,6 +1,6 @@
 {
   "name": "@golem-fail/golem",
-  "version": "0.24.0",
+  "version": "0.25.0",
   "private": true,
   "description": "Mobile testing framework for iOS and Android. Mobile E2E and mobile UI testing from one TOML flow: React Native, Expo, Flutter, Tauri, native.",
   "homepage": "https://golem.fail",
