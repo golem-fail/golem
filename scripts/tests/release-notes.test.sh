@@ -186,6 +186,11 @@ packages:
 sdks:
   dart: ">=3.4.0 <4.0.0"
 EOF
+# The website has its own npm project, and none of it ships in the binary.
+mkdir -p website
+echo '{"dependencies": {"astro": "^7.0.0"}}' > website/package.json
+echo '{"lockfileVersion": 3, "packages": {"node_modules/astro": {"version": "7.0.0"}}}' \
+  > website/package-lock.json
 git add -A && git commit -qm "bump deps" && git tag v0.0.2
 
 OUT="$("$SCRIPT" v0.0.2 v0.0.1)"
@@ -214,11 +219,13 @@ assert_lacks "pub transitive is not listed by name" 'meta`'
 
 # Class grouping: direct main → runtime, direct dev → dev.
 RT="$(sed -n '/\*\*Runtime (embedded in the binary)\*\*/,/^$/p' <<< "$OUT")"
-DEV="$(sed -n '/\*\*Dev \/ test-app\*\*/,/^$/p' <<< "$OUT")"
+DEV="$(sed -n '/\*\*Dev \/ test-app \/ website\*\*/,/^$/p' <<< "$OUT")"
 if grep -qF 'http`' <<< "$RT"; then ok "pub direct main groups under runtime"
 else fail "pub direct main groups under runtime — runtime block was: $RT"; fi
 if grep -qF 'test`' <<< "$DEV"; then ok "pub direct dev groups under dev"
 else fail "pub direct dev groups under dev — dev block was: $DEV"; fi
+if grep -qF 'astro`' <<< "$DEV"; then ok "a website dep groups under dev"
+else fail "a website dep groups under dev — dev block was: $DEV"; fi
 
 # Transitive collapse: FirebaseCore, meta and the test app's `shared` changed
 # but are transitive.
