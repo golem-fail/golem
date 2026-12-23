@@ -88,10 +88,22 @@ jobs:
           cache-directories: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-      - if: ${{ steps.clips.outputs.cache-hit != 'true' }}
+      - if: ${{ steps.clips.outputs.cache-hit != 'true' && matrix.platform == 'android' }}
         uses: taiki-e/install-action@v2
         with:
           tool: tauri-cli
+      # The action installs the Intel build on Apple silicon.
+      - if: ${{ steps.clips.outputs.cache-hit != 'true' && matrix.platform == 'ios' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAURI_CLI: 2.13.1
+        run: |
+          set -euo pipefail
+          gh release download "tauri-cli-v$TAURI_CLI" -R tauri-apps/tauri \
+            -p cargo-tauri-aarch64-apple-darwin.zip -D "$RUNNER_TEMP"
+          unzip -oq "$RUNNER_TEMP/cargo-tauri-aarch64-apple-darwin.zip" -d ~/.cargo/bin
+          file ~/.cargo/bin/cargo-tauri | grep arm64
+          cargo tauri --version
       - if: ${{ steps.clips.outputs.cache-hit != 'true' }}
         uses: actions/setup-node@v4
         with:
