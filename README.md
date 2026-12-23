@@ -2,6 +2,8 @@
 
 *A golem of clay needs an inscribed word to move. Yours is TOML.*
 
+**GOLEM**: **G**raphical **O**rchestrated **L**ayout **E**valuation for **M**obile.
+
 **Cross-platform mobile UI testing.** Mold your tests once in TOML, animate them on iOS and Android — the same flow drives a simulator, an emulator, or a physical device.
 
 [![npm](https://img.shields.io/npm/v/%40golem-fail%2Fgolem?logo=npm)](https://www.npmjs.com/package/@golem-fail/golem)
