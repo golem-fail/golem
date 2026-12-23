@@ -1,8 +1,9 @@
 {
   "name": "@golem-fail/golem",
   "version": "0.24.0",
-  "description": "Mobile UI testing framework — prebuilt binary wrapper for npm/bun/yarn",
-  "homepage": "https://golem.fail",
+  "private": true,
+  "description": "Mobile testing framework for iOS and Android. Mobile E2E and mobile UI testing from one TOML flow: React Native, Expo, Flutter, Tauri, native.",
+  "homepage": "https://github.com/golem-fail/golem#readme",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/golem-fail/golem.git",
@@ -12,16 +13,26 @@
   "keywords": [
     "mobile",
     "testing",
+    "mobile-testing",
     "ui-testing",
     "e2e",
+    "e2e-testing",
+    "end-to-end-testing",
     "automation",
+    "test-automation",
+    "mobile-automation",
     "ios",
     "android",
     "simulator",
     "emulator",
     "react-native",
     "expo",
-    "tauri"
+    "flutter",
+    "tauri",
+    "capacitor",
+    "accessibility",
+    "mcp",
+    "mcp-server"
   ],
   "bugs": {
     "url": "https://github.com/golem-fail/golem/issues"
@@ -31,15 +42,10 @@
   },
   "files": [
     "bin/cli.js",
-    "install.js",
     "LICENSES/"
   ],
   "publishConfig": {
     "access": "public"
-  },
-  "scripts": {
-    "prepack": "cp ../LICENSE LICENSE && rm -rf LICENSES && cp -R ../LICENSES LICENSES",
-    "postinstall": "node install.js"
   },
   "os": [
     "darwin",

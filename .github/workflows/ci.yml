@@ -80,6 +80,7 @@ jobs:
             # suite copies the real allowlist into its fixture repo.
             scripts:
               - 'scripts/**'
+              - 'npm/**'
               - '.github/allowed-domains.txt'
             # A flow-only PR (`e2e/*.test.toml`, a mixin, golem.toml) runs
             # `golem check e2e/`, so a broken flow fails here, not on a device.

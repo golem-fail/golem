@@ -3,7 +3,7 @@
 # Only golem itself is worth automatic dependency PRs. `test-app`,
 # `test-app-c`, `test-app-e`, `test-app-n` and `test-app/src-tauri` are
 # FIXTURES: apps that exist to be driven by golem's own e2e on a simulator.
-# Nothing in them ships — the npm package contains `bin/` and `install.js`,
+# Nothing in them ships — the npm packages contain a launcher and the `golem` binary,
 # and the release tarballs contain the `golem` binary — so an advisory against
 # a fixture's dependency has no user-facing surface. It is a counter in the
 # security tab, not a risk.

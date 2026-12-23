@@ -43,7 +43,7 @@ sed -i '' "s/\"version\": \"[0-9]*\.[0-9]*\.[0-9]*\"/\"version\": \"$NEW_VERSION
     "$ROOT/test-app/src-tauri/tauri.conf.json"
 
 # npm wrapper package (@golem-fail/golem) — its version selects the release
-# asset its postinstall downloads, so it MUST track the release version.
+# tarballs package-npm.mjs packs, so it MUST track the release version.
 sed -i '' "s/\"version\": \"[0-9]*\.[0-9]*\.[0-9]*\"/\"version\": \"$NEW_VERSION\"/" \
     "$ROOT/npm/package.json"
 

@@ -36,14 +36,6 @@ findings/
 node_modules/
 dist/
 
-# npm wrapper: native binary fetched at install time
-npm/vendor/
-# npm wrapper: LICENSE + LICENSES/ copied from repo root by the `prepack` script
-# at pack time (the root copies stay the single source of truth; these are build
-# artifacts)
-npm/LICENSE
-npm/LICENSES/
-
 # Tauri generated platform projects (machine-specific) — ignored whole.
 #
 # There used to be a carve-out here tracking the test app's

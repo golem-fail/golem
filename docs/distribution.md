@@ -66,12 +66,17 @@ npx golem doctor
 npx golem run e2e/flow.test.toml
 ```
 
-A `postinstall` step downloads the platform-matched binary and verifies its
-checksum. **pnpm (v10+) and bun** don't run install scripts by default — allow
-this package:
+The binary for your platform is an optional dependency, so your lockfile pins it
+and there is no install script to allow. Don't install with `--omit=optional` or
+`--no-optional`: that leaves the binary out.
 
-- **pnpm** — `{ "pnpm": { "onlyBuiltDependencies": ["@golem-fail/golem"] } }` in your root `package.json` (or `pnpm approve-builds`).
-- **bun** — `{ "trustedDependencies": ["@golem-fail/golem"] }`.
+**0.24.0 and earlier** download the binary in a `postinstall` script, which
+current package managers block. Upgrade, or allow the script:
+
+- **npm 12+**: `{ "allowScripts": { "@golem-fail/golem": true } }` in `package.json`.
+- **pnpm 10+**: `pnpm approve-builds @golem-fail/golem`.
+- **Yarn 4**: `{ "dependenciesMeta": { "@golem-fail/golem": { "built": true } } }` in `package.json`.
+- **bun**: `{ "trustedDependencies": ["@golem-fail/golem"] }` in `package.json`.
 
 ## curl | sh
 

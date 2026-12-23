@@ -5,8 +5,8 @@ set -euo pipefail
 # release.sh (macOS) and build-linux.sh (Linux musl) so every channel gets the
 # same archive layout:
 #
-#   golem                      the binary, at the root (install.js and the
-#                              Homebrew formula both expect it there)
+#   golem                      the binary, at the root (package-npm.mjs and
+#                              the Homebrew formula expect it there)
 #   LICENSE, LICENSES/         golem's licence notice and texts
 #   companions/LICENSE         the companions' Apache-2.0 text
 #   docs/licenses/MIT-0.txt    the templates' and examples' MIT-0 text
