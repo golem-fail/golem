@@ -122,8 +122,7 @@ jobs:
 
   publish-npm:
     # Same gate. Runs only after BOTH platform jobs have uploaded their assets —
-    # the package's postinstall downloads the mac + linux binaries at install
-    # time, so publishing before every asset exists would ship a broken package.
+    # the npm packages are packed from the mac + linux tarballs.
     if: ${{ vars.RELEASE_ENABLED == 'true' }}
     needs: [release-macos, release-linux]
     runs-on: ubuntu-latest
@@ -147,17 +146,29 @@ jobs:
       # Node minor; 11.x satisfies Trusted Publishing and installs cleanly.
       - run: npm install -g npm@^11.5.1
 
-      # npm/package.json version tracks the tag via bump-version.sh. npm publish
-      # is NOT idempotent — republishing an existing version hard-fails, which is
-      # the desired guard against accidental double-publish.
+      - name: Pack the release tarballs into npm packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --dir dist --pattern 'golem-*.tar.gz*'
+          node scripts/package-npm.mjs dist dist/npm
+
+      # npm/package.json version tracks the tag via bump-version.sh. The main
+      # package goes last, so it never points at a platform version that is not
+      # published. A platform version already on the registry is skipped, so a
+      # job that failed halfway can be rerun; republishing the main version
+      # hard-fails, which guards against an accidental double-publish.
       #
       # The dist-tag is derived from the git tag, never left to default. Without
       # this, a prerelease (`v0.10.0-rc.1`, or the throwaway tag used to smoke-
       # test this pipeline) publishes to `latest` and every `npm i` gets it
       # until the next real release overwrites the tag. A SemVer prerelease
-      # carries a `-`; anything else is a real release.
+      # carries a `-`; anything else is a real release. A platform version gets
+      # its platform as the dist-tag, which keeps it off `latest` and `next`.
       - name: Publish @golem-fail/golem to npm (Trusted Publishing / OIDC)
-        working-directory: npm
+        working-directory: dist/npm
         env:
           TAG: ${{ github.event.inputs.tag || github.ref_name }}
         run: |
@@ -166,5 +177,13 @@ jobs:
             *-*) DIST_TAG=next ;;
             *)   DIST_TAG=latest ;;
           esac
+          for platform in darwin-arm64 linux-x64 linux-arm64; do
+            spec="@golem-fail/golem@$(node -p "require('./$platform/package.json').version")"
+            if [ -n "$(npm view "$spec" version 2>/dev/null || true)" ]; then
+              echo "$spec is already published; skipping"
+              continue
+            fi
+            npm publish "./$platform" --access public --tag "$platform"
+          done
           echo "publishing $TAG to dist-tag '$DIST_TAG'"
-          npm publish --access public --tag "$DIST_TAG"
+          npm publish ./main --access public --tag "$DIST_TAG"

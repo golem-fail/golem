@@ -1,52 +1,73 @@
-# @golem-fail/golem
+# Golem: mobile E2E testing for iOS and Android
 
 [![GitHub release](https://img.shields.io/github/v/release/golem-fail/golem?logo=github)](https://github.com/golem-fail/golem/releases/latest)
 [![GitHub stars](https://img.shields.io/github/stars/golem-fail/golem?logo=github)](https://github.com/golem-fail/golem/stargazers)
 [![license](https://img.shields.io/badge/license-AGPL--3.0--only%20OR%20FSL--1.1--ALv2-blue)](https://github.com/golem-fail/golem/blob/main/LICENSE)
 
-Prebuilt-binary wrapper for [golem](https://github.com/golem-fail/golem), a
-mobile UI testing framework. Install it as a **per-project dev dependency** so
-the version is pinned in your lockfile — which dovetails with golem's
-host↔companion version lock for reproducible local + CI runs.
+Golem is a mobile testing framework. Write one flow in TOML and run it on iOS
+simulators, Android emulators and physical devices. It works with React Native,
+Expo, Flutter, Tauri, Capacitor, NativeScript, Kotlin Multiplatform and native
+apps.
+
+```toml
+[[block]]
+name = "login"
+steps = [
+  { action = "type", on_text = "Email", input = "${fake:email}" },
+  { action = "type", on_text = "Password", input = "secret" },
+  { action = "tap", on_text = "Sign In" },
+  { action = "assert_visible", on_text = "Dashboard", timeout = 10000 },
+]
+```
+
+## Install
 
 ```sh
 npm install -D @golem-fail/golem
 # or
 pnpm add -D @golem-fail/golem
-bun add -d @golem-fail/golem
 yarn add -D @golem-fail/golem
+bun add -d @golem-fail/golem
 ```
 
-Then run it via `npx golem` (or a `package.json` script):
+There is no install script to allow. The binary for your platform is an optional
+dependency, so your lockfile pins it and every machine and CI job runs the same
+version.
+
+## First run
 
 ```sh
-npx golem doctor
-npx golem run e2e/flow.test.toml
+npx golem doctor         # check adb, Xcode and devices
+npx golem init           # scaffold a project
+npx golem create login   # create flows/login.test.toml
+npx golem run flows/
 ```
 
-`postinstall` downloads a self-contained `golem` binary (iOS/Android companions
-baked in) matched to your platform and verifies its sha256. Driving devices
-still needs host tooling (`adb`, Xcode/simulators) — `golem doctor` checks it.
+Golem drives devices through `adb` (Android) and Xcode (iOS), which you install
+yourself. `golem doctor` prints a fix for each one that is missing.
 
-Supported: macOS arm64, and Linux x86_64 + arm64 (static musl). iOS is
-macOS-only — Linux drives Android. The pinned version is downloaded by default;
-set `GOLEM_VERSION` to override.
+## Features
 
-## pnpm / bun
+- **Selectors that survive redesigns**: find elements by visible text, accessibility label or relative position, not XPath.
+- **Gestures and device control**: swipe, pinch, permissions, GPS location, dark mode, push notifications.
+- **WebView testing** inside native apps.
+- **Accessibility audit** on every run: touch targets, missing labels, contrast and text size.
+- **MCP server**: Claude Code, Codex, Cursor and other LLM clients can drive a device and export the steps as a flow.
+- **Test data**: fake names, addresses, phone numbers and cards, locale-aware and seedable.
+- **CI output**: JUnit XML, JSON and an error code on every failure.
 
-pnpm (v10+) and bun don't run dependency install scripts by default, so the
-`postinstall` download won't fire until you allow this package:
+## Platforms
 
-- **pnpm** — add to your root `package.json`:
-  ```json
-  { "pnpm": { "onlyBuiltDependencies": ["@golem-fail/golem"] } }
-  ```
-  (or run `pnpm approve-builds`).
-- **bun** — add to your root `package.json`:
-  ```json
-  { "trustedDependencies": ["@golem-fail/golem"] }
-  ```
+| Host | iOS | Android |
+|---|---|---|
+| macOS arm64 | ✓ | ✓ |
+| Linux x86_64, arm64 | – | ✓ |
 
-npm and Yarn run it by default. If a download was skipped, `npx golem` prints a
-clear "native binary missing — reinstall" error rather than failing obscurely.
+## Documentation
 
+- [Set up a project](https://github.com/golem-fail/golem/blob/main/docs/setup.md)
+- [Test structure](https://github.com/golem-fail/golem/blob/main/docs/test-structure.md)
+- [Selectors](https://github.com/golem-fail/golem/blob/main/docs/selectors.md)
+- [Actions](https://github.com/golem-fail/golem/blob/main/docs/actions-reference.md)
+- [MCP server](https://github.com/golem-fail/golem/blob/main/docs/mcp.md)
+- [Install channels and CI](https://github.com/golem-fail/golem/blob/main/docs/distribution.md)
