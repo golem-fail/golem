@@ -8,7 +8,7 @@ use golem_element::Element;
 use golem_element::{filter_viewport, Bounds, FindResult, Viewport};
 use tokio::time::Instant;
 
-use crate::resolution::wait_for_settle;
+use crate::resolution::{wait_for_settle, Settled};
 
 mod geometry;
 use geometry::{
@@ -219,7 +219,7 @@ pub async fn scroll_to_element(
     const NO_IMPROVE_LIMIT: u32 = 3;
 
     // Step 1: Check current viewport before any scrolling.
-    let (mut root, meta, _initial_stats) = wait_for_settle(driver).await?;
+    let Settled { mut root, meta, .. } = wait_for_settle(driver).await?;
     let mut viewport = Viewport::from_root(&root);
     // Compute the safe viewport from the RAW viewport: make_safe_viewport
     // already subtracts the keyboard (bottom_inset = max(safe_bottom, kb)).
@@ -423,9 +423,9 @@ pub async fn scroll_to_element(
         crate::resolution::scroll_swipe_bounded(driver, fx, fy, tx, ty).await?;
 
         // Check result
-        let settle_meta;
-        let iter_stats;
-        (root, settle_meta, iter_stats) = wait_for_settle(driver).await?;
+        let settled = wait_for_settle(driver).await?;
+        root = settled.root;
+        let (settle_meta, iter_stats) = (settled.meta, settled.stats);
         let mut vp = Viewport::from_root(&root);
         // Safe viewport from the raw vp — see the initial computation above
         // for why the keyboard must not be pre-subtracted here.

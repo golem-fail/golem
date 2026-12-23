@@ -425,9 +425,10 @@ async fn run_with_policy(
                     } else {
                         crate::resolution::wait_for_settle(driver).await
                     };
+                    let stable = matches!(&settled, Ok(s) if s.stable);
                     match settled {
-                        Ok((root, _meta, _stats)) => {
-                            ctx.cache_settled_tree(root, ctx.global_step_index);
+                        Ok(settled) => {
+                            ctx.cache_settled_tree(settled.root, ctx.global_step_index);
                         }
                         // The action already committed (we're on the Ok path);
                         // if the companion then died during post-settle, surface
@@ -445,11 +446,6 @@ async fn run_with_policy(
                         }
                     }
                     let elapsed = started.elapsed();
-                    // The settle's internal timeout is 1500ms (3000ms when
-                    // extended) — an elapsed close to that means it gave up
-                    // waiting for the UI to stop animating.
-                    let settle_budget_ms: u64 = if extended { 3000 } else { 1500 };
-                    let stable = elapsed < std::time::Duration::from_millis(settle_budget_ms - 200);
                     ctx.substep(golem_events::SubstepEvent::PostSettle {
                         action: step.action.clone(),
                         duration_ms: elapsed.as_millis() as u64,

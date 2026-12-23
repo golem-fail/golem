@@ -144,7 +144,8 @@ pub async fn evaluate_branch(
 /// the keyboard's height, which hides what lies under it.
 async fn read_tree(driver: &dyn PlatformDriver, settle: bool) -> Result<(Element, i32)> {
     if settle {
-        let (root, meta, _) = crate::resolution::wait_for_settle(driver).await?;
+        let crate::resolution::Settled { root, meta, .. } =
+            crate::resolution::wait_for_settle(driver).await?;
         return Ok((root, meta.keyboard_height));
     }
     let (root, meta) = crate::resolution::get_hierarchy_bounded(driver).await?;

@@ -75,26 +75,24 @@ pub(crate) fn has_empty_webview(element: &Element) -> bool {
     element.children.iter().any(has_empty_webview)
 }
 
+/// What a settle ended with.
+pub(crate) struct Settled {
+    pub root: Element,
+    pub meta: golem_driver::common::HierarchyMeta,
+    pub stats: golem_events::TreeStats,
+    /// Whether the last two trees matched. False when the budget ran out
+    /// while the UI still moved, or before a second tree was read.
+    pub stable: bool,
+}
+
 /// Wait for the UI hierarchy to stabilize using the normal budget.
-pub(crate) async fn wait_for_settle(
-    driver: &dyn PlatformDriver,
-) -> Result<(
-    Element,
-    golem_driver::common::HierarchyMeta,
-    golem_events::TreeStats,
-)> {
+pub(crate) async fn wait_for_settle(driver: &dyn PlatformDriver) -> Result<Settled> {
     wait_for_settle_with(driver, SETTLE_TIMEOUT, SETTLE_INTERVAL).await
 }
 
 /// Extended-budget settle for the one step following an un-verified
 /// `/type`/`/backspace` mutation (see `ExecutionContext::extend_next_settle`).
-pub(crate) async fn wait_for_settle_extended(
-    driver: &dyn PlatformDriver,
-) -> Result<(
-    Element,
-    golem_driver::common::HierarchyMeta,
-    golem_events::TreeStats,
-)> {
+pub(crate) async fn wait_for_settle_extended(driver: &dyn PlatformDriver) -> Result<Settled> {
     wait_for_settle_with(driver, SETTLE_TIMEOUT_EXTENDED, SETTLE_INTERVAL_EXTENDED).await
 }
 
@@ -102,11 +100,7 @@ async fn wait_for_settle_with(
     driver: &dyn PlatformDriver,
     settle_timeout: Duration,
     settle_interval: Duration,
-) -> Result<(
-    Element,
-    golem_driver::common::HierarchyMeta,
-    golem_events::TreeStats,
-)> {
+) -> Result<Settled> {
     let deadline = Instant::now() + settle_timeout;
     let mut stats = golem_events::TreeStats::default();
 
@@ -116,6 +110,7 @@ async fn wait_for_settle_with(
     let mut prev_fp = bounds_fingerprint(&root);
     let mut prev_root = root;
     let mut prev_meta = meta;
+    let mut stable = false;
 
     loop {
         if Instant::now() >= deadline {
@@ -137,6 +132,7 @@ async fn wait_for_settle_with(
                     crate::record_tree_fetch(meta.node_count);
                     if !has_empty_webview(&root) {
                         // Enrichment arrived — re-settle with enriched tree
+                        prev_fp = bounds_fingerprint(&root);
                         prev_root = root;
                         prev_meta = meta;
                         // Quick settle check on enriched tree
@@ -144,13 +140,28 @@ async fn wait_for_settle_with(
                         if let Ok((r2, m2)) = get_hierarchy_bounded(driver).await {
                             stats.record(m2.node_count);
                             crate::record_tree_fetch(m2.node_count);
-                            return Ok((r2, m2, stats));
+                            return Ok(Settled {
+                                stable: bounds_fingerprint(&r2) == prev_fp,
+                                root: r2,
+                                meta: m2,
+                                stats,
+                            });
                         }
-                        return Ok((prev_root, prev_meta, stats));
+                        return Ok(Settled {
+                            root: prev_root,
+                            meta: prev_meta,
+                            stats,
+                            stable: false,
+                        });
                     }
                 }
             }
-            return Ok((prev_root, prev_meta, stats));
+            return Ok(Settled {
+                root: prev_root,
+                meta: prev_meta,
+                stats,
+                stable,
+            });
         }
 
         tokio::time::sleep(settle_interval).await;
@@ -161,13 +172,21 @@ async fn wait_for_settle_with(
             // than returning the last (stale) tree as "settled", so it can't hide
             // as an EF408 timeout and recovery can fire.
             Err(e) if crate::recovery::is_companion_death_err(&e) => return Err(e),
-            Err(_) => return Ok((prev_root, prev_meta, stats)),
+            Err(_) => {
+                return Ok(Settled {
+                    root: prev_root,
+                    meta: prev_meta,
+                    stats,
+                    stable: false,
+                })
+            }
         };
         stats.record(meta.node_count);
         crate::record_tree_fetch(meta.node_count);
         let fp = bounds_fingerprint(&root);
 
-        if fp == prev_fp {
+        stable = fp == prev_fp;
+        if stable {
             // Settled — but if web_view is empty, keep polling for enrichment
             if has_empty_webview(&root) {
                 prev_root = root;
@@ -175,11 +194,62 @@ async fn wait_for_settle_with(
                 prev_fp = fp;
                 continue; // don't return yet, wait for enrichment
             }
-            return Ok((root, meta, stats));
+            return Ok(Settled {
+                root,
+                meta,
+                stats,
+                stable,
+            });
         }
 
         prev_fp = fp;
         prev_root = root;
         prev_meta = meta;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use golem_driver::MockPlatformDriver;
+    use golem_element::Bounds;
+
+    fn button_at(y: i32) -> Element {
+        serde_json::from_value(serde_json::json!({
+            "element_type": "button",
+            "text": "Submit",
+            "enabled": true,
+            "bounds": Bounds::new(10, y, 100, 40),
+        }))
+        .expect("element")
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_still_screen_settles_as_stable() {
+        let driver = MockPlatformDriver::new(button_at(100));
+        let settled = wait_for_settle(&driver).await.expect("settle");
+        assert!(settled.stable);
+        assert_eq!(settled.stats.fetches, 2);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_screen_that_keeps_moving_settles_as_not_stable() {
+        let driver = MockPlatformDriver::new(button_at(0));
+        for y in 1..50 {
+            driver.push_hierarchy(button_at(y * 10));
+        }
+        let settled = wait_for_settle(&driver).await.expect("settle");
+        assert!(!settled.stable, "no two trees matched");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_matching_read_is_still_stable() {
+        let driver = MockPlatformDriver::new(button_at(100));
+        driver.set_hierarchy_delay(Duration::from_millis(1200));
+        let settled = wait_for_settle(&driver).await.expect("settle");
+        assert!(
+            settled.stable,
+            "two matching trees SHALL count as stable however long the reads took"
+        );
     }
 }
