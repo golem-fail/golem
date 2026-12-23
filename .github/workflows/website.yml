@@ -105,7 +105,9 @@ jobs:
       - name: Record on an iOS simulator
         if: ${{ steps.clips.outputs.cache-hit != 'true' && matrix.platform == 'ios' }}
         run: |
-          brew install --quiet ffmpeg
+          # Tauri installs the last three itself when they are missing, but its
+          # prebuilt CLI runs under Rosetta, where Homebrew refuses to.
+          brew install --quiet ffmpeg xcodegen libimobiledevice cocoapods
           website/scripts/record.sh ios
 
       - name: Prepare for the Android emulator
