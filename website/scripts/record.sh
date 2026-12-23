@@ -26,22 +26,6 @@ boot_ios() {
   /usr/bin/vm_stat | head -5
 }
 
-# golem 0.24.0 claims no device while the host has under 2 GB free, and retries
-# without end or message. A hosted macOS runner has 7 GB, and its one simulator
-# is already up, so the limit protects nothing here: golem reads `vm_stat`, and
-# this one, for golem alone, reports 4 GB. Remove it when golem no longer holds
-# back a booted device.
-report_free_memory() {
-  SHIM="$(mktemp -d)"
-  cat > "$SHIM/vm_stat" <<'EOF'
-#!/bin/sh
-echo "Mach Virtual Memory Statistics: (page size of 16384 bytes)"
-echo "Pages free: 262144."
-EOF
-  chmod +x "$SHIM/vm_stat"
-  export PATH="$SHIM:$PATH"
-}
-
 case "$PLATFORM" in
   ios)
     UDID="${2:-}"
@@ -65,8 +49,6 @@ case "$PLATFORM" in
     # builds again when this build failed.
     xcrun simctl shutdown "$UDID" 2>/dev/null || true
     bash scripts/install-test-app.sh ios "$UDID" fail.golem.test || true
-    # Only on a throwaway runner: elsewhere the limit is there for a reason.
-    if [[ "${CI:-}" == true ]]; then report_free_memory; fi
     ;;
   android)
     # The app builds beside the idle emulator, which starves it: without this,
@@ -84,6 +66,12 @@ for try in 1 2 3; do
        ${GOLEM_ARGS[@]+"${GOLEM_ARGS[@]}"} --output human --output-dir "$OUT" &&
      node website/scripts/collect-media.mjs "$OUT" "$PLATFORM"; then
     exit 0
+  fi
+  # The next try starts with a clean run folder.
+  if [[ -d "$OUT" ]]; then
+    mkdir -p "$OUT-failed"
+    rm -rf "$OUT-failed/try-$try"
+    mv "$OUT" "$OUT-failed/try-$try"
   fi
   echo "── try $try failed; golem's log and the device commands still running:"
   tail -n 40 ~/.golem/golem.log 2>/dev/null || true

@@ -148,11 +148,12 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
           script: website/scripts/record.sh android
 
-      - if: ${{ failure() }}
+      # Also when a later try passed: a flaky try should be looked at.
+      - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v4
         with:
           name: failed-run-${{ matrix.platform }}
-          path: site-run
+          path: site-run-failed
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
