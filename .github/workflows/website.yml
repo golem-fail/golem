@@ -46,7 +46,7 @@ jobs:
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
-          INPUTS: ${{ hashFiles('test-app/**', 'e2e/site/**', 'scripts/install-app.sh', 'scripts/install-test-app.sh', 'scripts/patch-test-app-projects.sh', 'website/scripts/collect-media.mjs', '.github/workflows/website.yml') }}
+          INPUTS: ${{ hashFiles('test-app/**', 'e2e/site/**', 'scripts/install-app.sh', 'scripts/install-test-app.sh', 'scripts/patch-test-app-projects.sh', 'website/scripts/collect-media.mjs', 'website/scripts/record.sh', '.github/workflows/website.yml') }}
         run: |
           set -euo pipefail
           version="$(gh release view --json tagName --jq '.tagName | ltrimstr("v")')"
@@ -68,8 +68,6 @@ jobs:
             targets: aarch64-linux-android armv7-linux-androideabi i686-linux-android x86_64-linux-android
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
-    env:
-      GOLEM_RUN: golem run e2e/site/showcase.test.toml --platform ${{ matrix.platform }} --output human --output-dir site-run
     steps:
       - uses: actions/checkout@v5
       - id: clips
@@ -84,8 +82,12 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: test-app/src-tauri
-          key: site-${{ matrix.platform }}
+          key: website-${{ matrix.platform }}
           cache-on-failure: true
+          # Maven Central rate-limits the runners.
+          cache-directories: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
       - if: ${{ steps.clips.outputs.cache-hit != 'true' }}
         uses: taiki-e/install-action@v2
         with:
@@ -100,17 +102,11 @@ jobs:
           version: ${{ needs.plan.outputs.version }}
           doctor: "false"
 
-      # A first launch on a cold device can miss a tap, so each platform gets a
-      # second try, which reuses the installed app.
       - name: Record on an iOS simulator
         if: ${{ steps.clips.outputs.cache-hit != 'true' && matrix.platform == 'ios' }}
         run: |
-          set -euo pipefail
           brew install --quiet ffmpeg
-          udid="$(xcrun simctl list devices available --json | jq -r '[.devices | to_entries | sort_by(.key | capture("iOS-(?<a>\\d+)-(?<b>\\d+)") // {a:"0",b:"0"} | [(.a|tonumber), (.b|tonumber)])[] | .value[] | select(.name | test("^iPhone"))] | last | .udid')"
-          xcrun simctl boot "$udid"
-          xcrun simctl bootstatus "$udid"
-          $GOLEM_RUN --device "$udid" || { rm -rf site-run; $GOLEM_RUN --device "$udid" --no-build; }
+          website/scripts/record.sh ios
 
       - name: Prepare for the Android emulator
         if: ${{ steps.clips.outputs.cache-hit != 'true' && matrix.platform == 'android' }}
@@ -136,14 +132,8 @@ jobs:
           cores: 4
           ram-size: 4096M
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          # The app builds beside the idle emulator, which starves it: without
-          # the setting, "Pixel Launcher isn't responding" covers the app.
-          script: |
-            adb shell settings put global hide_error_dialogs 1
-            $GOLEM_RUN || { rm -rf site-run; $GOLEM_RUN --no-build; }
+          script: website/scripts/record.sh android
 
-      - if: ${{ steps.clips.outputs.cache-hit != 'true' }}
-        run: node website/scripts/collect-media.mjs site-run ${{ matrix.platform }}
       - if: ${{ failure() }}
         uses: actions/upload-artifact@v4
         with:
