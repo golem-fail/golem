@@ -4,7 +4,7 @@ import XCTest
 /// without a running app. It deliberately does not respond to `visibleFrame`, so
 /// `SnapshotHelper.visibleFrame(of:)` returns `CGRectNull` and the serializer
 /// falls back to `frame` for `visible_bounds`.
-final class MockSnapshot: NSObject, XCUIElementSnapshot {
+class MockSnapshot: NSObject, XCUIElementSnapshot {
     var identifier: String
     var frame: CGRect
     var value: Any?
@@ -48,4 +48,9 @@ final class MockSnapshot: NSObject, XCUIElementSnapshot {
         self.children = children
         super.init()
     }
+}
+
+/// A snapshot that answers `visibleFrame`, as XCUITest's own do.
+final class MockVisibleSnapshot: MockSnapshot {
+    @objc var visibleFrame: CGRect { frame }
 }

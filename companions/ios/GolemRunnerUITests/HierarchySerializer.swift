@@ -6,13 +6,34 @@ enum HierarchySerializer {
 
     /// Serialize the full element hierarchy for the given application.
     static func serialize(app: XCUIApplication) -> [[String: Any]] {
-        let snapshot: XCUIElementSnapshot
-        do {
-            snapshot = try app.snapshot()
-        } catch {
-            return []
+        guard let snapshot = try? app.snapshot() else { return [] }
+        return serialize(snapshot)
+    }
+
+    /// Serialize an application's snapshot: its windows and all in them.
+    static func serialize(_ app: any XCUIElementSnapshot) -> [[String: Any]] {
+        return app.children.map { serializeNode($0) }
+    }
+
+    /// How far the soft keyboard reaches up from the bottom of the screen, 0
+    /// when it is down. Counts the bar an app puts above the keys: a toolbar
+    /// in the lower half of the screen.
+    static func keyboardHeight(_ app: any XCUIElementSnapshot) -> Int {
+        let screenHeight = app.frame.height
+        var keyboardTop: CGFloat?
+        var toolbarTop = screenHeight
+        func visit(_ node: any XCUIElementSnapshot) {
+            let top = node.frame.minY
+            if node.elementType == .keyboard {
+                keyboardTop = min(keyboardTop ?? screenHeight, top)
+            } else if node.elementType == .toolbar && top > screenHeight / 2 {
+                toolbarTop = min(toolbarTop, top)
+            }
+            node.children.forEach(visit)
         }
-        return snapshot.children.map { serializeNode($0) }
+        visit(app)
+        guard let keyboardTop else { return 0 }
+        return Int(screenHeight - min(keyboardTop, toolbarTop))
     }
 
     /// The process that shows a browser sheet over an app: an
@@ -123,8 +144,12 @@ enum HierarchySerializer {
         return serializeNode(snap)
     }
 
-    /// Recursively serialize a single element snapshot node.
-    private static func serializeNode(_ snapshot: any XCUIElementSnapshot) -> [String: Any] {
+    /// Recursively serialize a single element snapshot node. `clip` is the
+    /// visible part of its parent, null when none of it shows, and nil for
+    /// the node the walk starts at.
+    private static func serializeNode(
+        _ snapshot: any XCUIElementSnapshot, clip: CGRect? = nil
+    ) -> [String: Any] {
         let frame = snapshot.frame
         // For HTML elements rendered inside a WKWebView, `snapshot.label`
         // is the computed accessibility name (i.e. `aria-label` when set,
@@ -166,15 +191,19 @@ enum HierarchySerializer {
             ]
         ]
 
-        // Access private visibleFrame via Objective-C helper (avoids Swift
-        // protocol existential issues with KVC on struct-returning properties).
-        let visibleFrame: CGRect
-        let vf = SnapshotHelper.visibleFrame(of: snapshot)
-        if !vf.isNull {
-            visibleFrame = vf
+        // XCUITest's own answer (private, and read through Objective-C: Swift
+        // can't read a struct-returning property) is the node's frame clipped
+        // by its ancestors. Asking for every node took a third of a whole
+        // /hierarchy read, so it is asked only where the walk starts, and for
+        // a node with an empty overlap: one that touches its parent's edge
+        // gets a zero-height part in some trees and none in others.
+        let visiblePart: CGRect
+        if let part = clip.map(frame.intersection), part.isNull || !part.isEmpty {
+            visiblePart = part
         } else {
-            visibleFrame = frame
+            visiblePart = SnapshotHelper.visibleFrame(of: snapshot)
         }
+        let visibleFrame = visiblePart.isNull ? frame : visiblePart
         node["visible_bounds"] = [
             "x": Int(visibleFrame.origin.x),
             "y": Int(visibleFrame.origin.y),
@@ -182,7 +211,7 @@ enum HierarchySerializer {
             "height": Int(visibleFrame.size.height)
         ]
 
-        let children = snapshot.children.map { serializeNode($0) }
+        let children = snapshot.children.map { serializeNode($0, clip: visiblePart) }
         if !children.isEmpty {
             node["children"] = children
         }
