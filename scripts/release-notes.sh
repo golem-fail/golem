@@ -404,7 +404,7 @@ done < <(git log --no-merges --format='%h%x1f%H%x1f%s' "$RANGE" 2>/dev/null || t
 # wins over dev if a dep is declared both ways.
 #
 # A class is keyed by scope as well as name — the scope is loc_class of the
-# manifest (rt = the shipped workspace, dev = the test apps). A lockfile is
+# manifest (rt = the shipped workspace, dev = the test apps and the website). A lockfile is
 # looked up in its own scope, so a crate the workspace declares directly but a
 # test app only pulls in transitively reads as transitive there, not runtime.
 declare -A DEPCLASS=()
@@ -415,8 +415,9 @@ set_class() {  # scope eco name class — runtime beats dev; never downgrade
   DEPCLASS["$k"]="$4"
 }
 
-# path → dev if it lives under a test-app* dir, else rt (workspace / npm wrapper).
-loc_class() { case "$1" in test-app*) echo dev ;; *) echo rt ;; esac; }
+# path → dev if it lives under a test-app* dir or website/, neither of which
+# ships, else rt (workspace / npm wrapper).
+loc_class() { case "$1" in test-app*|website/*) echo dev ;; *) echo rt ;; esac; }
 
 declare -a CARGO_LOCKS=() NPM_LOCKS=()
 if [[ -n "$PREV" ]]; then
@@ -436,7 +437,7 @@ if [[ -n "$PREV" ]]; then
   done < <(git ls-tree -r --name-only "$REF" 2>/dev/null \
              | grep -E '(^|/)Cargo\.toml$' | grep -v '/node_modules/' || true)
 
-  # package.json manifests: test-app* → dev, npm wrapper / root → rt.
+  # package.json manifests: test-app* and website → dev, npm wrapper / root → rt.
   while IFS= read -r m; do
     [[ -z "$m" ]] && continue
     cls="$(loc_class "$m")"
@@ -580,7 +581,7 @@ render_set() {  # name of an assoc array → its values, sorted by key
 if [[ "${#RT_CH[@]}" -gt 0 || "${#DEV_CH[@]}" -gt 0 || "$transitive" -gt 0 ]]; then
   out+="<details><summary>📦 Dependency updates</summary>"$'\n\n'
   [[ "${#RT_CH[@]}"  -gt 0 ]] && out+="**Runtime (embedded in the binary)**"$'\n'"$(render_set RT_CH)"$'\n\n'
-  [[ "${#DEV_CH[@]}" -gt 0 ]] && out+="**Dev / test-app**"$'\n'"$(render_set DEV_CH)"$'\n\n'
+  [[ "${#DEV_CH[@]}" -gt 0 ]] && out+="**Dev / test-app / website**"$'\n'"$(render_set DEV_CH)"$'\n\n'
   [[ "$transitive" -gt 0 ]] && out+="<sub>+${transitive} transitive</sub>"$'\n'
   out+=$'\n'"</details>"$'\n\n'
 fi
