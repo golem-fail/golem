@@ -101,6 +101,7 @@ jobs:
           set -euo pipefail
           gh release download "tauri-cli-v$TAURI_CLI" -R tauri-apps/tauri \
             -p cargo-tauri-aarch64-apple-darwin.zip -D "$RUNNER_TEMP"
+          mkdir -p ~/.cargo/bin
           unzip -oq "$RUNNER_TEMP/cargo-tauri-aarch64-apple-darwin.zip" -d ~/.cargo/bin
           file ~/.cargo/bin/cargo-tauri | grep arm64
           cargo tauri --version
