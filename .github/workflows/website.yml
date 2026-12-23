@@ -54,8 +54,10 @@ jobs:
           echo "key=$version-$INPUTS" >> "$GITHUB_OUTPUT"
 
   record:
+    name: record (${{ matrix.platform }})
     needs: plan
     strategy:
+      fail-fast: false
       matrix:
         include:
           - platform: ios
@@ -83,6 +85,7 @@ jobs:
         with:
           workspaces: test-app/src-tauri
           key: site-${{ matrix.platform }}
+          cache-on-failure: true
       - if: ${{ steps.clips.outputs.cache-hit != 'true' }}
         uses: taiki-e/install-action@v2
         with:
@@ -133,7 +136,11 @@ jobs:
           cores: 4
           ram-size: 4096M
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
-          script: $GOLEM_RUN || { rm -rf site-run; $GOLEM_RUN --no-build; }
+          # The app builds beside the idle emulator, which starves it: without
+          # the setting, "Pixel Launcher isn't responding" covers the app.
+          script: |
+            adb shell settings put global hide_error_dialogs 1
+            $GOLEM_RUN || { rm -rf site-run; $GOLEM_RUN --no-build; }
 
       - if: ${{ steps.clips.outputs.cache-hit != 'true' }}
         run: node website/scripts/collect-media.mjs site-run ${{ matrix.platform }}
