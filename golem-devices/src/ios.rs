@@ -123,10 +123,8 @@ fn parse_runtime_version(runtime: &str) -> Option<(u32, String)> {
 ///
 /// This performs an actual shell call and parses the resulting JSON.
 pub async fn discover_ios_devices() -> anyhow::Result<Vec<DeviceInfo>> {
-    let output = tokio::process::Command::new("xcrun")
-        .args(["simctl", "list", "devices", "-j"])
-        .output()
-        .await?;
+    let output =
+        golem_common::command::output_argv("xcrun", &["simctl", "list", "devices", "-j"]).await?;
 
     anyhow::ensure!(
         output.status.success(),

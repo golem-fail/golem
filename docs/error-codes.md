@@ -93,4 +93,5 @@ Codes appear in every output format:
 | `H502` | The connection to the golem daemon failed. | Restart the daemon, and check `GOLEM_SOCKET`. |
 | `H503` | `--dev`: no Expo or Metro dev server answers. | Start the dev server (`npx expo start`), or set `--dev-port`. |
 | `H505` | The browser lacks a feature that the flow needs (WebMCP). | Upgrade the browser; `golem doctor` checks it. |
+| `H507` | The host has too little free memory to boot a device. | Close other programs, boot the device yourself, or lower `min_free_ram_mb`. |
 | `X000` | golem did not classify this error. | Read the message, and report it to the golem maintainers. |

@@ -357,6 +357,7 @@ fn gallery() -> Vec<(DeviceId, EventKind)> {
         dev(),
         EventKind::ResourcesWaiting {
             platform: "ios".into(),
+            reason: Some("1861 MB of memory free, 2048 MB needed to boot a device".into()),
         },
     ));
     ev.push((

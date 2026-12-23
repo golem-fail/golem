@@ -13,6 +13,7 @@ base_url = "https://staging.example.com"
 step_timeout = 8000
 record = true
 max_device_wait = "30m"     # queue-wait cap; --max-device-wait beats it
+min_free_ram_mb = 2048      # free memory the host needs before golem boots a device
 
 [[apps]]                    # app registry — flows reference by name
 name = "app"

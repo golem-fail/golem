@@ -15,7 +15,8 @@ use anyhow::Result;
 pub struct ConcurrencyConfig {
     /// Hard upper bound on simultaneously running devices.
     pub max_concurrency: usize,
-    /// Minimum free RAM (MB) required before launching another device.
+    /// Minimum free RAM (MB) required before booting a device. 0 turns the
+    /// check off.
     pub min_free_ram_mb: u64,
     /// Minimum free disk space (MB) required before creating a new device.
     /// Default: 50,000 MB (50 GB) — safe for dev laptops. CI can lower this.
@@ -93,9 +94,11 @@ fn get_available_ram_mb_macos() -> Result<u64> {
 
 /// Parse `vm_stat` output into available RAM in megabytes.
 ///
-/// Sums the free/inactive/speculative page counts and multiplies by the page
-/// size declared on the first line (defaulting to 16384 if absent), then
-/// converts bytes to MiB. Missing fields contribute 0.
+/// Counts what macOS hands out without swapping: free pages, plus the larger
+/// of its two overlapping groups of reclaimable pages (inactive and
+/// speculative; file-backed and purgeable). `vm_stat` doesn't say how far they
+/// overlap, so adding them up would count pages twice. Page size comes from
+/// the first line (16384 if absent). Missing fields contribute 0.
 #[cfg(any(target_os = "macos", test))]
 fn parse_vm_stat(text: &str) -> u64 {
     // First line: "Mach Virtual Memory Statistics: (page size of NNNN bytes)"
@@ -125,7 +128,11 @@ fn parse_vm_stat(text: &str) -> u64 {
     let inactive = page_value("Pages inactive");
     let speculative = page_value("Pages speculative");
 
-    let available_bytes = (free + inactive + speculative) * page_size;
+    let file_backed = page_value("File-backed pages");
+    let purgeable = page_value("Pages purgeable");
+
+    let reclaimable = (inactive + speculative).max(file_backed + purgeable);
+    let available_bytes = (free + reclaimable) * page_size;
     available_bytes / (1024 * 1024)
 }
 
@@ -289,21 +296,30 @@ fn parse_df_output(text: &str) -> Option<u64> {
 // Decision logic
 // ---------------------------------------------------------------------------
 
-/// Determine whether it is safe to launch another device.
-///
-/// Returns `false` when either:
-/// * `current_running` already equals `config.max_concurrency`, or
-/// * the `ram_provider` reports less free RAM than `config.min_free_ram_mb`.
-pub fn can_launch_device(
-    config: &ConcurrencyConfig,
-    current_running: usize,
-    ram_provider: &dyn RamProvider,
-) -> Result<bool> {
-    if current_running >= config.max_concurrency {
-        return Ok(false);
+/// Too little free RAM to boot a device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RamShortage {
+    pub free_mb: u64,
+    pub needed_mb: u64,
+}
+
+impl std::fmt::Display for RamShortage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} MB of memory free, {} MB needed to boot a device",
+            self.free_mb, self.needed_mb
+        )
     }
-    let available = ram_provider.available_ram_mb()?;
-    Ok(available >= config.min_free_ram_mb)
+}
+
+/// The shortage that stops a device from booting, if there is one.
+///
+/// A failed RAM query reports none: the host may have plenty, and a refusal
+/// that no amount of waiting can lift would block every run on it.
+pub fn ram_shortage(needed_mb: u64, ram_provider: &dyn RamProvider) -> Option<RamShortage> {
+    let free_mb = ram_provider.available_ram_mb().ok()?;
+    (free_mb < needed_mb).then_some(RamShortage { free_mb, needed_mb })
 }
 
 // ---------------------------------------------------------------------------
@@ -377,36 +393,6 @@ mod tests {
         assert_eq!(cfg.launch_delay_ms, 2000);
     }
 
-    // 2. At max concurrency → cannot launch.
-    #[test]
-    fn cannot_launch_when_at_max_concurrency() {
-        let cfg = ConcurrencyConfig::default();
-        let ram = FixedRamProvider(8192);
-        let result = can_launch_device(&cfg, 4, &ram).expect("should not error");
-        assert!(!result);
-    }
-
-    // 3. RAM too low → cannot launch.
-    #[test]
-    fn cannot_launch_when_ram_too_low() {
-        let cfg = ConcurrencyConfig {
-            min_free_ram_mb: 4096,
-            ..ConcurrencyConfig::default()
-        };
-        let ram = FixedRamProvider(2048); // below threshold
-        let result = can_launch_device(&cfg, 0, &ram).expect("should not error");
-        assert!(!result);
-    }
-
-    // 4. Enough RAM and capacity → can launch.
-    #[test]
-    fn can_launch_when_capacity_and_ram_available() {
-        let cfg = ConcurrencyConfig::default();
-        let ram = FixedRamProvider(8192);
-        let result = can_launch_device(&cfg, 2, &ram).expect("should not error");
-        assert!(result);
-    }
-
     // 5. plan_launches respects max_concurrency.
     #[test]
     fn plan_launches_caps_at_max_concurrency() {
@@ -467,48 +453,29 @@ mod tests {
         assert_eq!(plan.max_parallel, 3);
     }
 
-    // 10. RAM provider error propagates through can_launch_device.
+    // 10. ram_shortage at, above and below the minimum.
     #[test]
-    fn ram_provider_error_propagates() {
-        let cfg = ConcurrencyConfig::default();
-        let result = can_launch_device(&cfg, 0, &FailingRamProvider);
-        assert!(result.is_err());
+    fn ram_shortage_only_below_the_minimum() {
+        assert_eq!(ram_shortage(2048, &FixedRamProvider(8192)), None);
+        assert_eq!(ram_shortage(2048, &FixedRamProvider(2048)), None);
+        assert_eq!(
+            ram_shortage(2048, &FixedRamProvider(2047)),
+            Some(RamShortage {
+                free_mb: 2047,
+                needed_mb: 2048
+            })
+        );
+        assert_eq!(
+            ram_shortage(0, &FixedRamProvider(0)),
+            None,
+            "a minimum of 0 SHALL turn the check off"
+        );
     }
 
-    // 11. Exactly at RAM threshold → can launch (boundary).
+    // 11. A host that can't be asked is not short.
     #[test]
-    fn can_launch_at_exact_ram_boundary() {
-        let cfg = ConcurrencyConfig {
-            min_free_ram_mb: 2048,
-            ..ConcurrencyConfig::default()
-        };
-        let ram = FixedRamProvider(2048); // exactly at threshold
-        let result = can_launch_device(&cfg, 0, &ram).expect("should not error");
-        assert!(result);
-    }
-
-    // 12. One below RAM threshold → cannot launch (boundary).
-    #[test]
-    fn cannot_launch_one_below_ram_boundary() {
-        let cfg = ConcurrencyConfig {
-            min_free_ram_mb: 2048,
-            ..ConcurrencyConfig::default()
-        };
-        let ram = FixedRamProvider(2047);
-        let result = can_launch_device(&cfg, 0, &ram).expect("should not error");
-        assert!(!result);
-    }
-
-    // 13. Over max concurrency also blocked (not just equal).
-    #[test]
-    fn cannot_launch_when_over_max_concurrency() {
-        let cfg = ConcurrencyConfig {
-            max_concurrency: 2,
-            ..ConcurrencyConfig::default()
-        };
-        let ram = FixedRamProvider(8192);
-        let result = can_launch_device(&cfg, 5, &ram).expect("should not error");
-        assert!(!result);
+    fn ram_shortage_is_none_when_the_query_fails() {
+        assert_eq!(ram_shortage(2048, &FailingRamProvider), None);
     }
 
     // 14. get_available_ram_mb returns a plausible value on the host OS.
@@ -645,6 +612,23 @@ mod tests {
             4,
             "1024 pages * 4096 bytes SHALL be 4 MiB"
         );
+    }
+
+    // 25b. File-backed and purgeable pages are reclaimable too, and overlap
+    // the inactive ones, so the larger group counts and never both.
+    #[test]
+    fn parse_vm_stat_counts_the_larger_reclaimable_group_once() {
+        let text = |inactive: u64, file_backed: u64| {
+            format!(
+                "Mach Virtual Memory Statistics: (page size of 4096 bytes)\n\
+                 Pages free:                                  256.\n\
+                 Pages inactive:                         {inactive}.\n\
+                 Pages purgeable:                             256.\n\
+                 File-backed pages:                    {file_backed}.\n"
+            )
+        };
+        assert_eq!(parse_vm_stat(&text(256, 512)), 4);
+        assert_eq!(parse_vm_stat(&text(1792, 512)), 8);
     }
 
     // 26. parse_vm_stat defaults page size to 16384 when first line lacks it.

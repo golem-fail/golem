@@ -2967,7 +2967,7 @@ Keys use the cross-platform permission names (`camera`, `microphone`, `location`
 
 </details>
 
-<details><summary><code>help("flow", "flow/options")</code> · Flow Options · 1984 chars</summary>
+<details><summary><code>help("flow", "flow/options")</code> · Flow Options · 2112 chars</summary>
 
 Source: [src/test-structure/10-flow/10-options.md](src/test-structure/10-flow/10-options.md)
 
@@ -2980,6 +2980,7 @@ step_timeout = 5000                 # Base timeout (ms), default: 5000. See Time
 max_steps = 10000                   # Fail the flow after this many steps (default: 10000)
 max_runtime = "30m"                 # Fail the flow after this long (default: "1h"). "5m", "2h", "500ms"
 max_device_wait = "30m"             # Fail if no device frees up within this time (default: wait forever). --max-device-wait overrides.
+min_free_ram_mb = 2048              # Free memory (MB) the host needs before golem boots a device (default: 2048, 0 = no check)
 app_lifecycle = "reset"             # "reset" (default), "launch", "manual" — see Lifecycle
 screenshot_on_failure = true        # Auto-capture screenshot on step failure (default: true)
 record = true                       # Default every block to record (block can opt out with `record = false`)
@@ -3824,7 +3825,7 @@ Emulators that golem boots on Android run headless — no window. To watch a dev
 
 </details>
 
-<details><summary><code>help("flow", "project-config")</code> · Project config (golem.toml) · 1668 chars</summary>
+<details><summary><code>help("flow", "project-config")</code> · Project config (golem.toml) · 1753 chars</summary>
 
 Source: [src/test-structure/130-project-config.md](src/test-structure/130-project-config.md)
 
@@ -3843,6 +3844,7 @@ base_url = "https://staging.example.com"
 step_timeout = 8000
 record = true
 max_device_wait = "30m"     # queue-wait cap; --max-device-wait beats it
+min_free_ram_mb = 2048      # free memory the host needs before golem boots a device
 
 [[apps]]                    # app registry — flows reference by name
 name = "app"
@@ -4998,7 +5000,7 @@ Items (help("codes", item)):
 - registry: Every code with its meaning and fix
 ```
 
-<details><summary><code>help("codes", "registry")</code> · Registry · 6765 chars</summary>
+<details><summary><code>help("codes", "registry")</code> · Registry · 6910 chars</summary>
 
 Source: [src/error-codes/10-registry.md](src/error-codes/10-registry.md)
 
@@ -5059,6 +5061,7 @@ Source: [src/error-codes/10-registry.md](src/error-codes/10-registry.md)
 | `H502` | The connection to the golem daemon failed. | Restart the daemon, and check `GOLEM_SOCKET`. |
 | `H503` | `--dev`: no Expo or Metro dev server answers. | Start the dev server (`npx expo start`), or set `--dev-port`. |
 | `H505` | The browser lacks a feature that the flow needs (WebMCP). | Upgrade the browser; `golem doctor` checks it. |
+| `H507` | The host has too little free memory to boot a device. | Close other programs, boot the device yourself, or lower `min_free_ram_mb`. |
 | `X000` | golem did not classify this error. | Read the message, and report it to the golem maintainers. |
 ```
 
